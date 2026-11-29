@@ -784,6 +784,12 @@ export interface StatsQuery {
   upstream_id?: string
   model?: string
   protocol?: string
+  /** 结果分组（success|4xx|5xx|429|degraded），与日志筛选同语义 */
+  status_group?: string
+  /** 仅统计流式 / 非流式请求 */
+  stream?: boolean
+  /** 仅统计降级 / 非降级请求 */
+  degraded?: boolean
   currency?: StatsCurrency
   granularity?: SeriesGranularity
   dimension?: SeriesDimension

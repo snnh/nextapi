@@ -29,6 +29,12 @@ struct StatsQuery {
     upstream_id: Option<String>,
     model: Option<String>,
     protocol: Option<String>,
+    /// 结果分组（success|4xx|5xx|429|degraded），与 /api/logs 同语义
+    status_group: Option<String>,
+    /// 流式筛选（true/false）
+    stream: Option<bool>,
+    /// 降级筛选（true/false）
+    degraded: Option<bool>,
     granularity: Option<String>,
     dimension: Option<String>,
     currency: Option<String>,
@@ -199,6 +205,13 @@ fn build_stats_filter(q: &StatsQuery, tz: &str) -> ApiResult<StatsFilter> {
         upstream_id,
         model: q.model.clone().filter(|s| !s.is_empty()),
         protocol: q.protocol.clone().filter(|s| !s.is_empty()),
+        // 与 /api/logs 同一白名单：非法值静默忽略（不报错，避免噪音）
+        status_group: q
+            .status_group
+            .clone()
+            .filter(|s| matches!(s.as_str(), "success" | "4xx" | "5xx" | "429" | "degraded")),
+        stream: q.stream,
+        degraded: q.degraded,
         billing_tz: tz.to_string(),
     })
 }

@@ -54,7 +54,7 @@
             v-model="range"
             class="filter-range"
             type="datetimerange"
-            :shortcuts="timeShortcuts"
+            :shortcuts="TIME_SHORTCUTS"
             format="MM-DD HH:mm"
             range-separator="~"
             start-placeholder="开始时间"
@@ -63,15 +63,10 @@
           />
         </div>
 
-        <!-- 维度与范围条件：移动端两列，桌面一行 -->
+        <!-- 主条件（与请求日志一致）：模型 / 密钥 / 上游 -->
         <div class="filter-row is-main">
           <span v-if="!isMobile" class="filter-meta">共 {{ fmtInt(summary?.requests) }} 次请求</span>
-          <el-select v-model="dimension" class="filter-select" placeholder="不分组（总量）" aria-label="分组维度">
-            <el-option v-for="o in DIMENSION_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-          </el-select>
-          <el-select v-model="currency" class="filter-currency" aria-label="币种">
-            <el-option v-for="c in CURRENCIES" :key="c" :label="c" :value="c" />
-          </el-select>
+          <el-input v-model="model" class="filter-input" placeholder="模型" clearable @keyup.enter="onQuery" />
           <el-select v-model="keyId" class="filter-select" filterable clearable placeholder="全部密钥" aria-label="密钥">
             <el-option v-for="k in keys" :key="k.id" :label="keyLabel(k)" :value="k.id" />
           </el-select>
@@ -83,6 +78,29 @@
             <el-button type="primary" :loading="loading" @click="onQuery">查询</el-button>
             <el-button :disabled="!hasActiveFilters" @click="onReset">重置</el-button>
           </template>
+        </div>
+
+        <!-- 补充条件（与请求日志一致）：结果 / 流式 / 降级 + 统计专属（维度 / 币种） -->
+        <div class="filter-row is-multi">
+          <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果">
+            <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+          <el-select v-model="streamOpt" class="filter-select filter-select--narrow" aria-label="流式">
+            <el-option label="流式：全部" value="" />
+            <el-option label="流式：是" value="true" />
+            <el-option label="流式：否" value="false" />
+          </el-select>
+          <el-select v-model="degradedOpt" class="filter-select filter-select--narrow" aria-label="降级">
+            <el-option label="降级：全部" value="" />
+            <el-option label="降级：是" value="true" />
+            <el-option label="降级：否" value="false" />
+          </el-select>
+          <el-select v-model="dimension" class="filter-select" placeholder="不分组（总量）" aria-label="分组维度">
+            <el-option v-for="o in DIMENSION_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+          <el-select v-model="currency" class="filter-currency" aria-label="币种">
+            <el-option v-for="c in CURRENCIES" :key="c" :label="c" :value="c" />
+          </el-select>
         </div>
 
         <!-- 移动端：操作放展开区底部，改完条件就地执行 -->
@@ -181,6 +199,35 @@
               <el-select v-model="rankLimit" size="small" class="rank-limit" aria-label="排行条数">
                 <el-option v-for="n in [10, 20, 50, 100]" :key="n" :label="`Top ${n}`" :value="n" />
               </el-select>
+              <el-popover placement="bottom-end" :width="224" trigger="click">
+                <template #reference>
+                  <el-button
+                    size="small"
+                    plain
+                    :icon="Setting"
+                    aria-label="选择显示列"
+                    title="选择显示列"
+                  />
+                </template>
+                <div class="rank-col-picker">
+                  <div class="rank-col-picker__head">
+                    <span>显示列</span>
+                    <el-button link type="primary" size="small" @click="resetRankColumns">
+                      恢复默认
+                    </el-button>
+                  </div>
+                  <el-checkbox-group
+                    v-model="rankColKeys"
+                    class="rank-col-picker__list"
+                    @change="onRankColsChange"
+                  >
+                    <el-checkbox v-for="c in RANK_COLUMNS" :key="c.key" :value="c.key">
+                      {{ c.pickerLabel ?? c.label }}
+                    </el-checkbox>
+                  </el-checkbox-group>
+                  <p class="hint">模型列固定显示，其余列可选；选择会记住。</p>
+                </div>
+              </el-popover>
               <el-tooltip content="导出排行 CSV" placement="top">
                 <el-button
                   size="small"
@@ -196,35 +243,38 @@
           </div>
         </template>
         <el-table v-if="rankRows.length" :data="rankRows" max-height="420" size="small">
-          <el-table-column label="模型" :min-width="isMobile ? 118 : isCompact ? 140 : splitLayout ? 130 : 180" show-overflow-tooltip>
+          <el-table-column label="模型" :min-width="isMobile ? 120 : isCompact ? 140 : splitLayout ? 130 : 180">
             <template #default="{ row }">
-              <el-link type="primary" :underline="false" @click="drillToLogs(row.model)">
+              <el-link
+                type="primary"
+                :underline="false"
+                class="model-link"
+                :title="row.model || ''"
+                @click="drillToLogs(row.model)"
+              >
                 {{ row.model || '—' }}
               </el-link>
             </template>
           </el-table-column>
-          <el-table-column label="请求数" :width="isMobile ? 72 : isCompact ? 78 : 100" align="right">
-            <template #default="{ row }">{{ fmtInt(row.requests) }}</template>
-          </el-table-column>
-          <el-table-column v-if="!isTablet && !splitLayout" label="错误" width="84" align="right">
-            <template #default="{ row }">{{ fmtInt(row.errors) }}</template>
-          </el-table-column>
-          <el-table-column v-if="!isMobile && !isCompact" label="Token（含缓存）" :width="splitLayout ? 112 : 150" align="right">
-            <template #default="{ row }">{{ fmtTokens(row.total_tokens) }}</template>
-          </el-table-column>
-          <el-table-column v-if="!isTablet && !splitLayout" label="缓存命中" width="116" align="right">
-            <template #default="{ row }">{{ fmtTokens(row.cache_read_tokens) }}</template>
-          </el-table-column>
-          <el-table-column v-if="!isTablet && !splitLayout" label="命中率" width="96" align="right">
-            <template #default="{ row }">{{ fmtPctOrNull(row.cache_hit_rate) }}</template>
-          </el-table-column>
-          <el-table-column v-if="!isTablet && !splitLayout" label="平均延迟" width="104" align="right">
-            <template #default="{ row }">{{ fmtDur(row.avg_latency_ms) }}</template>
-          </el-table-column>
-          <el-table-column label="成本" :width="isMobile ? 96 : isCompact ? 108 : 128" align="right">
+          <el-table-column
+            v-for="c in visibleRankColumns"
+            :key="c.key"
+            :label="c.label"
+            :width="c.width"
+            align="right"
+          >
             <template #default="{ row }">
-              {{ fmtMoney(row.cost_display) }}
-              <span v-if="row.cost_na_count > 0 && !isMobile" class="hint">（{{ row.cost_na_count }} 未计价）</span>
+              <template v-if="c.key === 'cost'">
+                {{ c.fmt(row) }}
+                <el-tooltip
+                  v-if="row.cost_na_count > 0"
+                  :content="`${row.cost_na_count} 条请求未计价`"
+                  placement="top"
+                >
+                  <span class="cost-na">{{ row.cost_na_count }}</span>
+                </el-tooltip>
+              </template>
+              <template v-else>{{ c.fmt(row) }}</template>
             </template>
           </el-table-column>
         </el-table>
@@ -243,11 +293,11 @@
 
 <script setup lang="ts">
 // 统计报表页（M8 §4.8）：汇总卡 + 趋势图 + 维度明细 + CSV 导出
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Download, Refresh } from '@element-plus/icons-vue'
+import { ArrowDown, Download, Refresh, Setting } from '@element-plus/icons-vue'
 import EChart from '@/components/EChart.vue'
 import StatCards from '@/components/stats/StatCards.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
@@ -271,40 +321,32 @@ import { CURRENCIES, DIMENSION_OPTIONS, PROTOCOL_IN_LABELS, RANGE_PRESET_LABELS 
 import { downloadBlob } from '@/utils/download'
 import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtTokens } from '@/utils/format'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { STATUS_GROUP_OPTIONS, TIME_SHORTCUTS, useUsageFilters } from '@/composables/useUsageFilters'
 
 /** 趋势图指标：请求数 / 总 Token（含缓存）/ 缓存命中 Token / 缓存命中率 / 成本 */
 type Metric = 'requests' | 'tokens' | 'cache' | 'hit' | 'cost'
 
-// —— 筛选状态 ——
-const range = ref<[Date, Date] | null>([
-  dayjs().subtract(7, 'day').toDate(),
-  dayjs().toDate(),
-])
+// —— 筛选状态：与「请求日志」段共享（时间/模型/密钥/上游/结果/流式/降级）——
+const {
+  range,
+  rangePreset,
+  model,
+  keyId,
+  upstreamId,
+  statusGroup,
+  streamOpt,
+  degradedOpt,
+  applyPreset,
+  resetSharedFilters,
+  syncUrl,
+  activeCount,
+  tick,
+  bump,
+} = useUsageFilters()
+
+// —— 统计段专属：分组维度与展示币种 ——
 const dimension = ref<SeriesDimension>('')
 const currency = ref<StatsCurrency>('CNY')
-
-/** 时间范围预设（比 datetimerange 控件窄一半，保证筛选条一横条不折行） */
-type RangePreset = 'today' | '7d' | '30d' | '90d' | 'all' | 'custom'
-const rangePreset = ref<RangePreset>('7d')
-let programmaticRange = false
-
-function applyPreset(v: string | number | boolean | undefined) {
-  const preset = typeof v === 'string' ? (v as RangePreset) : '7d'
-  rangePreset.value = preset
-  if (preset === 'custom') return
-  programmaticRange = true
-  if (preset === 'all') range.value = null
-  else if (preset === 'today') range.value = [dayjs().startOf('day').toDate(), dayjs().toDate()]
-  else {
-    const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90
-    range.value = [dayjs().subtract(days, 'day').toDate(), dayjs().toDate()]
-  }
-  void nextTick(() => {
-    programmaticRange = false
-  })
-}
-const keyId = ref('')
-const upstreamId = ref('')
 const keys = ref<ApiKeyRow[]>([])
 const upstreams = ref<UpstreamOut[]>([])
 const metric = ref<Metric>('requests')
@@ -315,7 +357,8 @@ const splitLayout = computed(() => !!dimension.value && !isTablet.value)
 
 // —— 模型排行（P5-a）——
 const route = useRoute()
-const router = useRouter()
+
+const emit = defineEmits<{ 'drill-logs': [] }>()
 const rankOrder = ref<ModelRankOrder>('total_tokens')
 const rankLimit = ref(10)
 const rankRows = ref<ModelRankRow[]>([])
@@ -323,6 +366,167 @@ const rankRows = ref<ModelRankRow[]>([])
 const rankLoading = ref(false)
 /** 排行加载失败原因（失败即清空行，空态常驻展示原因；错误期间禁用 CSV 导出） */
 const rankError = ref('')
+
+/** 排行可选列 key：与 `ModelRankRow` 字段同名（`cost` 对应 cost_display），便于通用渲染 */
+type RankColKey =
+  | 'requests'
+  | 'errors'
+  | 'total_tokens'
+  | 'prompt_tokens'
+  | 'completion_tokens'
+  | 'cache_read_tokens'
+  | 'cache_write_tokens'
+  | 'cache_hit_rate'
+  | 'avg_latency_ms'
+  | 'cost'
+
+interface RankColDef {
+  key: RankColKey
+  label: string
+  /** 列选择器里的短标签（表头仍用 label，窄弹层不换行） */
+  pickerLabel?: string
+  width: number
+  fmt: (r: ModelRankRow) => string
+}
+
+/** 列定义（顺序即表头顺序）；模型列固定在首位，不在此表内 */
+const RANK_COLUMNS: RankColDef[] = [
+  { key: 'requests', label: '请求数', width: 84, fmt: (r) => fmtInt(r.requests) },
+  { key: 'errors', label: '错误', width: 72, fmt: (r) => fmtInt(r.errors) },
+  {
+    key: 'total_tokens',
+    label: 'Token（含缓存）',
+    pickerLabel: '总 Token',
+    width: 132,
+    fmt: (r) => fmtTokens(r.total_tokens),
+  },
+  {
+    key: 'prompt_tokens',
+    label: '输入 Token',
+    pickerLabel: '输入',
+    width: 108,
+    fmt: (r) => fmtTokens(r.prompt_tokens),
+  },
+  {
+    key: 'completion_tokens',
+    label: '输出 Token',
+    pickerLabel: '输出',
+    width: 108,
+    fmt: (r) => fmtTokens(r.completion_tokens),
+  },
+  {
+    key: 'cache_read_tokens',
+    label: '缓存命中',
+    width: 104,
+    fmt: (r) => fmtTokens(r.cache_read_tokens),
+  },
+  {
+    key: 'cache_write_tokens',
+    label: '缓存写',
+    width: 104,
+    fmt: (r) => fmtTokens(r.cache_write_tokens),
+  },
+  { key: 'cache_hit_rate', label: '命中率', width: 88, fmt: (r) => fmtPctOrNull(r.cache_hit_rate) },
+  {
+    key: 'avg_latency_ms',
+    label: '平均延迟',
+    pickerLabel: '延迟',
+    width: 100,
+    fmt: (r) => fmtDur(r.avg_latency_ms),
+  },
+  { key: 'cost', label: '成本', width: 112, fmt: (r) => fmtMoney(r.cost_display) },
+]
+
+const RANK_COLS_KEY = 'nextapi.usage.rankCols'
+
+/** 是否已有本地保存的列选择（有 = 用户自定义，不随断点自动变） */
+function hasStoredRankCols(): boolean {
+  try {
+    return !!localStorage.getItem(RANK_COLS_KEY)
+  } catch {
+    return false
+  }
+}
+
+/** true = 列集合仍跟随断点默认（用户未自定义）；断点变化时自动切默认集合 */
+let rankColsAuto = !hasStoredRankCols()
+
+/** 默认列：窄屏只留三列（避免横向滚动），宽屏接近原有的完整信息密度 */
+function defaultRankCols(): RankColKey[] {
+  if (isMobile.value) return ['requests', 'cost']
+  if (isCompact.value) return ['requests', 'total_tokens', 'cost']
+  return [
+    'requests',
+    'errors',
+    'total_tokens',
+    'cache_read_tokens',
+    'cache_hit_rate',
+    'avg_latency_ms',
+    'cost',
+  ]
+}
+
+/** 读本地选择：脏数据/隐私模式下回退默认（不抛错） */
+function readRankCols(): RankColKey[] {
+  try {
+    const raw = localStorage.getItem(RANK_COLS_KEY)
+    if (raw) {
+      const arr: unknown = JSON.parse(raw)
+      if (Array.isArray(arr)) {
+        const valid = arr.filter((k): k is RankColKey =>
+          RANK_COLUMNS.some((c) => c.key === k),
+        )
+        if (valid.length) return valid
+      }
+    }
+  } catch {
+    /* 隐私模式或脏数据 → 用默认 */
+  }
+  return defaultRankCols()
+}
+
+const rankColKeys = ref<RankColKey[]>(readRankCols())
+const visibleRankColumns = computed(() =>
+  RANK_COLUMNS.filter((c) => rankColKeys.value.includes(c.key)),
+)
+
+/** 用户手动勾选后不再跟随断点默认 */
+function onRankColsChange() {
+  rankColsAuto = false
+}
+
+function resetRankColumns() {
+  rankColsAuto = true
+  rankColKeys.value = defaultRankCols()
+  try {
+    localStorage.removeItem(RANK_COLS_KEY)
+  } catch {
+    /* 隐私模式下忽略 */
+  }
+}
+
+// 未自定义时列集合跟随断点（首个 mounted 才拿到真实断点）
+watch([isMobile, isCompact], () => {
+  if (rankColsAuto) rankColKeys.value = defaultRankCols()
+})
+
+// 至少保留一列（取消勾选最后一列会回填请求数）；自定义列写入本地
+watch(
+  rankColKeys,
+  (v) => {
+    if (!v.length) {
+      rankColKeys.value = ['requests']
+      return
+    }
+    if (rankColsAuto) return
+    try {
+      localStorage.setItem(RANK_COLS_KEY, JSON.stringify(v))
+    } catch {
+      /* 隐私模式下写入失败忽略 */
+    }
+  },
+  { deep: true },
+)
 
 /** 总 Token（含缓存）：明细行与序列行同形状，统一在此计算 */
 function totalTokensOf(r: {
@@ -359,15 +563,12 @@ function fmtPctOrNull(v: number | null | undefined): string {
 }
 
 /** 钻取：跳转日志页并带上当前区间/筛选 + 模型名（Logs 页挂载时从 URL query 恢复） */
-function drillToLogs(model: string) {
-  const q: Record<string, string> = { model }
-  if (range.value) {
-    q.from_ts = dayjs(range.value[0]).toISOString()
-    q.to_ts = dayjs(range.value[1]).toISOString()
-  }
-  if (keyId.value) q.key_id = keyId.value
-  if (upstreamId.value) q.upstream_id = upstreamId.value
-  router.push({ name: 'logs', query: q })
+function drillToLogs(m: string) {
+  // 直接写共享筛选：日志段据此自动重载，条件与当前统计口径完全一致
+  model.value = m
+  syncUrlOnly()
+  bump()
+  emit('drill-logs')
 }
 
 // —— 数据状态 ——
@@ -379,13 +580,6 @@ const exportingRank = ref(false)
 const loadedOnce = ref(false)
 const summary = ref<StatsSummary | null>(null)
 const points = ref<SeriesPoint[]>([])
-
-const timeShortcuts = [
-  { text: '今天', value: () => [dayjs().startOf('day').toDate(), dayjs().toDate()] },
-  { text: '近 7 天', value: () => [dayjs().subtract(7, 'day').toDate(), dayjs().toDate()] },
-  { text: '近 30 天', value: () => [dayjs().subtract(30, 'day').toDate(), dayjs().toDate()] },
-  { text: '近 90 天', value: () => [dayjs().subtract(90, 'day').toDate(), dayjs().toDate()] },
-]
 
 // —— 粒度/数据源自动推断（仅用于前端 UI 提示与 x 轴格式，不随请求发送） ——
 /** 明细卡头显示当前维度（总览时留空，避免重复「总览」） */
@@ -417,23 +611,8 @@ function qv(key: string): string {
   return v ?? ''
 }
 
-function canonicalQuery(q: Record<string, string>): string {
-  return Object.keys(q)
-    .filter((k) => q[k] !== '')
-    .sort()
-    .map((k) => `${k}=${q[k]}`)
-    .join('&')
-}
-
+/** 只恢复统计段专属键（共享条件由 useUsageFilters 统一恢复） */
 function restoreFromQuery() {
-  const from = qv('from_ts')
-  const to = qv('to_ts')
-  const d1 = new Date(from)
-  const d2 = new Date(to)
-  if (from && to && !Number.isNaN(d1.getTime()) && !Number.isNaN(d2.getTime())) {
-    range.value = [d1, d2]
-  }
-
   const dim = qv('dimension')
   if (DIMENSION_OPTIONS.some((o) => o.value === dim)) {
     dimension.value = dim as SeriesDimension
@@ -443,9 +622,6 @@ function restoreFromQuery() {
   if ((CURRENCIES as readonly string[]).includes(cur)) {
     currency.value = cur as StatsCurrency
   }
-
-  keyId.value = qv('key_id')
-  upstreamId.value = qv('upstream_id')
 
   const m = qv('metric')
   if (['requests', 'tokens', 'cache', 'hit', 'cost'].includes(m)) {
@@ -463,21 +639,15 @@ function restoreFromQuery() {
   }
 }
 
-function syncUrl() {
-  const q: Record<string, string> = {}
-  if (range.value) {
-    q.from_ts = dayjs(range.value[0]).toISOString()
-    q.to_ts = dayjs(range.value[1]).toISOString()
-  }
-  if (dimension.value) q.dimension = dimension.value
-  q.currency = currency.value
-  if (keyId.value) q.key_id = keyId.value
-  if (upstreamId.value) q.upstream_id = upstreamId.value
-  q.metric = metric.value
-  q.rank_order = rankOrder.value
-  q.rank_limit = String(rankLimit.value)
-  if (canonicalQuery(q) === canonicalQuery(route.query as Record<string, string>)) return
-  router.replace({ path: route.path, query: q })
+/** URL 同步：共享键由 useUsageFilters 合并写入，这里只写统计段专属键 */
+function syncUrlOnly() {
+  syncUrl({
+    dimension: dimension.value || undefined,
+    currency: currency.value,
+    metric: metric.value,
+    rank_order: rankOrder.value,
+    rank_limit: String(rankLimit.value),
+  })
 }
 
 restoreFromQuery()
@@ -506,19 +676,14 @@ const mobileFilterOpen = ref(false)
 /** 生效的筛选条件数：移动端收起时也要能看到「有几条生效」 */
 const activeFilterCount = computed(
   () =>
-    [dimension.value, keyId.value, upstreamId.value].filter((v) => v !== '').length +
-    (currency.value !== 'CNY' ? 1 : 0) +
-    (rangePreset.value !== '7d' ? 1 : 0),
+    activeCount.value +
+    [dimension.value, currency.value !== 'CNY' ? currency.value : ''].filter((v) => v !== '')
+      .length,
 )
 const presetLabel = computed(() => RANGE_PRESET_LABELS[rangePreset.value] ?? '自定义区间')
 
 const hasActiveFilters = computed(
-  () =>
-    dimension.value !== '' ||
-    keyId.value !== '' ||
-    upstreamId.value !== '' ||
-    currency.value !== 'CNY' ||
-    rangePreset.value !== '7d',
+  () => activeCount.value > 0 || dimension.value !== '' || currency.value !== 'CNY',
 )
 
 function buildBaseQuery(): StatsQuery {
@@ -527,8 +692,12 @@ function buildBaseQuery(): StatsQuery {
     q.from_ts = dayjs(range.value[0]).toISOString()
     q.to_ts = dayjs(range.value[1]).toISOString()
   }
+  if (model.value) q.model = model.value
   if (keyId.value) q.key_id = keyId.value
   if (upstreamId.value) q.upstream_id = upstreamId.value
+  if (statusGroup.value) q.status_group = statusGroup.value
+  if (streamOpt.value) q.stream = streamOpt.value === 'true'
+  if (degradedOpt.value) q.degraded = degradedOpt.value === 'true'
   return q
 }
 
@@ -596,12 +765,12 @@ async function loadRank() {
 
 /** 并发触发两路查询，互不阻塞（各自维护 loading 与错误态） */
 function loadData() {
-  syncUrl()
+  syncUrlOnly()
   void loadMain()
   void loadRank()
 }
 
-/** 「查询」按钮：手动立即触发（先取消待执行的自动防抖查询） */
+/** 「查询」按钮：立即重载并写入 URL（共享条件的变化也会由广播自动触发） */
 let autoTimer: ReturnType<typeof setTimeout> | null = null
 let rankTimer: ReturnType<typeof setTimeout> | null = null
 function onQuery() {
@@ -613,45 +782,44 @@ function onQuery() {
     clearTimeout(rankTimer)
     rankTimer = null
   }
-  loadData()
+  syncUrlOnly()
+  bump()
 }
 
 function onReset() {
   if (autoTimer) clearTimeout(autoTimer)
   if (rankTimer) clearTimeout(rankTimer)
-  applyPreset('7d')
+  resetSharedFilters()
   dimension.value = ''
   currency.value = 'CNY'
-  keyId.value = ''
-  upstreamId.value = ''
   metric.value = 'requests'
   rankOrder.value = 'total_tokens'
   rankLimit.value = 10
+  syncUrlOnly()
+  bump()
 }
 
-// 时间/币种/维度/Key/上游 变化 → 主查询 + 排行都刷新：300ms 防抖
-watch(
-  range,
-  () => {
-    if (!programmaticRange) rangePreset.value = 'custom'
-  },
-  { deep: true },
-)
-
-watch([range, currency, dimension, keyId, upstreamId], () => {
+// 段专属条件（币种/维度/指标）变化 → 主查询 + 排行刷新：300ms 防抖
+watch([currency, dimension, metric], () => {
   if (autoTimer) clearTimeout(autoTimer)
   autoTimer = setTimeout(loadData, 300)
 })
-
-watch(metric, syncUrl)
 
 // 排行的排序字段/条数变化 → 只刷新排行，不重拉 summary/series（后者可能走明细 + 百分位，代价高）
 watch([rankOrder, rankLimit], () => {
   if (rankTimer) clearTimeout(rankTimer)
   rankTimer = setTimeout(() => {
-    syncUrl()
+    syncUrlOnly()
     loadRank()
   }, 300)
+})
+
+// 共享条件变化（任一段改动）→ 两段联动重载；自身 onQuery 不 bump，避免重复请求
+let lastTick = tick.value
+watch(tick, () => {
+  if (tick.value === lastTick) return
+  lastTick = tick.value
+  loadData()
 })
 
 onMounted(() => {
@@ -983,7 +1151,8 @@ async function exportRankCsv() {
   }
 }
 // 供 /usage 页头「刷新全部」调用
-defineExpose({ refresh: onQuery })
+// 「刷新全部」直接重载数据，不走 bump（否则日志段会被广播多刷一次）
+defineExpose({ refresh: loadData })
 </script>
 
 <style scoped>
@@ -1023,6 +1192,60 @@ defineExpose({ refresh: onQuery })
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+/* 模型名：单行省略（长模型名不再被硬切），完整名称走 title 原生提示 */
+.model-link,
+.model-link :deep(.el-link__inner) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 未计价条目：成本后的轻量计数标记 */
+.cost-na {
+  display: inline-block;
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--nx-text-3);
+  background: var(--nx-subtle);
+  cursor: help;
+}
+
+/* 列选择器 */
+.rank-col-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rank-col-picker__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rank-col-picker__list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 8px;
+}
+
+.rank-col-picker__list :deep(.el-checkbox) {
+  margin-right: 0;
+  height: 28px;
+}
+
+.rank-col-picker .hint {
+  margin: 0;
+  font-size: 12px;
 }
 
 .rank-actions {

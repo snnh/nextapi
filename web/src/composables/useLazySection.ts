@@ -11,6 +11,7 @@ export function useLazySection(target: Ref<HTMLElement | null>) {
   let observer: IntersectionObserver | null = null
 
   onMounted(() => {
+    if (ready.value) return
     if (typeof IntersectionObserver === 'undefined' || !target.value) {
       ready.value = true
       return
@@ -32,5 +33,12 @@ export function useLazySection(target: Ref<HTMLElement | null>) {
     observer = null
   })
 
-  return { ready }
+  /** 立即加载（跳转/钻取时不等滚动到视口） */
+  function forceReady() {
+    ready.value = true
+    observer?.disconnect()
+    observer = null
+  }
+
+  return { ready, forceReady }
 }

@@ -26,6 +26,12 @@ pub struct StatsFilter {
     pub model: Option<String>,
     /// protocol 匹配 usage_logs.protocol_in
     pub protocol: Option<String>,
+    /// 状态分组：success|4xx|5xx|429|degraded（与 /api/logs 同语义）
+    pub status_group: Option<String>,
+    /// 仅统计流式 / 非流式请求
+    pub stream: Option<bool>,
+    /// 仅统计降级 / 非降级请求
+    pub degraded: Option<bool>,
     pub billing_tz: String,
 }
 
@@ -309,7 +315,14 @@ pub async fn series(
     };
 
     let mut src = pick_source(g, f.from_ts, f.to_ts, dimension);
-    if f.key_id.is_some() || f.upstream_id.is_some() || non_empty(f.protocol.as_deref()) {
+    // usage_hourly 无 key/upstream/protocol/status/stream/degraded 维度：带这些条件必须回明细源
+    if f.key_id.is_some()
+        || f.upstream_id.is_some()
+        || non_empty(f.protocol.as_deref())
+        || f.status_group.is_some()
+        || f.stream.is_some()
+        || f.degraded.is_some()
+    {
         src = "detail";
     }
 
@@ -535,6 +548,22 @@ fn push_stats_where(qb: &mut QueryBuilder<Postgres>, f: &StatsFilter) {
     }
     if let Some(p) = f.protocol.as_ref().filter(|s| !s.is_empty()) {
         qb.push(" AND protocol_in = ").push_bind(p.clone());
+    }
+    if let Some(group) = f.status_group.as_deref() {
+        match group {
+            "success" => qb.push(" AND status < 400"),
+            "4xx" => qb.push(" AND status >= 400 AND status < 500"),
+            "5xx" => qb.push(" AND status >= 500 AND status < 600"),
+            "429" => qb.push(" AND status = 429"),
+            "degraded" => qb.push(" AND degraded = TRUE"),
+            _ => qb,
+        };
+    }
+    if let Some(v) = f.stream {
+        qb.push(" AND stream = ").push_bind(v);
+    }
+    if let Some(v) = f.degraded {
+        qb.push(" AND degraded = ").push_bind(v);
     }
 }
 

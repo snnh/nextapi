@@ -12,7 +12,7 @@
 
     <!-- ① 用量统计 -->
     <div id="usage-overview" class="usage-section">
-      <OverviewSection ref="overviewRef" />
+      <OverviewSection ref="overviewRef" @drill-logs="scrollToLogs" />
     </div>
 
     <!-- ② 请求日志：进入视口前 200px 才挂载，避免首屏并发全部请求 -->
@@ -26,7 +26,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import OverviewSection from '@/views/usage/OverviewSection.vue'
@@ -37,10 +37,17 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 const overviewRef = ref<InstanceType<typeof OverviewSection> | null>(null)
 const logsRef = ref<InstanceType<typeof LogsSection> | null>(null)
 const logsAnchor = ref<HTMLElement | null>(null)
-const { ready: logsReady } = useLazySection(logsAnchor)
+const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnchor)
 const { isMobile } = useBreakpoint()
 
 const refreshing = ref(false)
+
+/** 排行钻取：条件已由共享筛选带入，这里只负责展开日志段并滚过去 */
+async function scrollToLogs() {
+  forceLogsReady()
+  await nextTick()
+  document.getElementById('usage-logs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 /** 刷新全部：唯一跨段联动入口，先确认再执行 */
 async function refreshAll() {

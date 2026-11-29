@@ -40,7 +40,7 @@
       </div>
     </div>
 
-    <!-- 筛选工具栏：默认保留 时间/模型/request_id，Key/上游/状态码/流式/降级 归入「高级筛选」（默认折叠） -->
+    <!-- 筛选：两行紧凑条（时间 / 共享条件 + 日志专属），与「用量统计」同一套条件 -->
     <el-card shadow="never" class="section-card filter-card">
       <!-- 移动端：默认收起，只留「预设 · 结果数」与筛选/查询 -->
       <div v-if="isMobile" class="filter-mobile-bar">
@@ -69,8 +69,8 @@
           v-model="range"
           class="filter-range"
           type="datetimerange"
-          :shortcuts="timeShortcuts"
-          :format="isMobile ? 'MM-DD HH:mm' : 'MM-DD HH:mm'"
+          :shortcuts="TIME_SHORTCUTS"
+          format="MM-DD HH:mm"
           range-separator="~"
           start-placeholder="开始时间"
           end-placeholder="结束时间"
@@ -78,67 +78,56 @@
         />
       </div>
 
-      <!-- 结果 / 模型 + 操作：移动端两列，底部只留重置 -->
-      <div class="filter-row is-main is-main-2col">
+      <!-- 主条件（与用量统计一致）：模型 / 密钥 / 上游 -->
+      <div class="filter-row is-main">
         <span v-if="!isMobile" class="filter-meta">{{ resultCountLabel }}</span>
-        <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果" @change="onQuery">
-          <el-option label="成功" value="success" />
-          <el-option label="客户端错误" value="4xx" />
-          <el-option label="服务端错误" value="5xx" />
-          <el-option label="限流 429" value="429" />
-          <el-option label="已降级" value="degraded" />
-        </el-select>
         <el-input v-model="model" class="filter-input" placeholder="模型" clearable @keyup.enter="onQuery" />
+        <el-select v-model="keyId" class="filter-select" filterable clearable placeholder="全部密钥" aria-label="密钥">
+          <el-option v-for="k in keys" :key="k.id" :label="keyLabel(k)" :value="k.id" />
+        </el-select>
+        <el-select v-model="upstreamId" class="filter-select" filterable clearable placeholder="全部上游" aria-label="上游">
+          <el-option v-for="u in upstreams" :key="u.id" :label="u.name" :value="u.id" />
+        </el-select>
         <span class="spacer" />
         <template v-if="!isMobile">
           <el-button type="primary" :loading="loading" @click="onQuery">查询</el-button>
           <el-button :disabled="!hasAnyFilter" @click="onReset">重置</el-button>
         </template>
-        <el-tooltip v-if="!isMobile" content="请求 ID、密钥、上游、状态码、流式、降级" placement="top">
-          <el-button
-            link
-            class="adv-toggle"
-            :type="hasAdvancedFilter() ? 'primary' : 'info'"
-            @click="advancedOpen = !advancedOpen"
-          >
-            高级筛选
-            <span v-if="advancedFilterCount" class="adv-count">{{ advancedFilterCount }}</span>
-            <el-icon :class="{ 'is-open': advancedOpen }"><ArrowDown /></el-icon>
-          </el-button>
-        </el-tooltip>
       </div>
 
-      <el-collapse-transition>
-        <div v-show="advancedOpen" class="filter-bar advanced-bar">
-          <el-input v-model="requestId" class="filter-input" placeholder="request_id" clearable @keyup.enter="onQuery" />
-          <el-select v-model="keyId" class="filter-select" filterable clearable placeholder="全部密钥" aria-label="密钥">
-            <el-option v-for="k in keys" :key="k.id" :label="keyLabel(k)" :value="k.id" />
-          </el-select>
-          <el-select v-model="upstreamId" class="filter-select" filterable clearable placeholder="全部上游" aria-label="上游">
-            <el-option v-for="u in upstreams" :key="u.id" :label="u.name" :value="u.id" />
-          </el-select>
-          <el-input v-model="statusStr" class="filter-input" type="number" placeholder="精确状态码" clearable @keyup.enter="onQuery" />
-          <el-select v-model="streamOpt" class="filter-select" aria-label="流式">
-            <el-option label="流式：全部" value="" />
-            <el-option label="流式：是" value="true" />
-            <el-option label="流式：否" value="false" />
-          </el-select>
-          <el-select v-model="degradedOpt" class="filter-select" aria-label="降级">
-            <el-option label="降级：全部" value="" />
-            <el-option label="降级：是" value="true" />
-            <el-option label="降级：否" value="false" />
-          </el-select>
-        </div>
-      </el-collapse-transition>
-
-      <!-- 移动端：高级筛选入口 + 操作行，都在展开区底部 -->
-      <div v-if="isMobile" class="filter-row filter-adv-line">
-        <el-button link class="adv-toggle" :type="hasAdvancedFilter() ? 'primary' : 'info'" @click="advancedOpen = !advancedOpen">
-          高级筛选
-          <span v-if="advancedFilterCount" class="filter-count">{{ advancedFilterCount }}</span>
-          <el-icon :class="{ 'is-open': advancedOpen }"><ArrowDown /></el-icon>
-        </el-button>
+      <!-- 补充条件（与用量统计一致）：结果 / 流式 / 降级 + 日志专属排查项 -->
+      <div class="filter-row is-multi">
+        <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果">
+          <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
+        <el-select v-model="streamOpt" class="filter-select filter-select--narrow" aria-label="流式">
+          <el-option label="流式：全部" value="" />
+          <el-option label="流式：是" value="true" />
+          <el-option label="流式：否" value="false" />
+        </el-select>
+        <el-select v-model="degradedOpt" class="filter-select filter-select--narrow" aria-label="降级">
+          <el-option label="降级：全部" value="" />
+          <el-option label="降级：是" value="true" />
+          <el-option label="降级：否" value="false" />
+        </el-select>
+        <el-input
+          v-model="statusStr"
+          class="filter-input filter-input--narrow"
+          type="number"
+          placeholder="精确状态码"
+          clearable
+          @keyup.enter="onQuery"
+        />
+        <el-input
+          v-model="requestId"
+          class="filter-input filter-input--narrow"
+          placeholder="request_id"
+          clearable
+          @keyup.enter="onQuery"
+        />
       </div>
+
+      <!-- 移动端：操作放展开区底部，改完条件就地执行 -->
       <div v-if="isMobile" class="filter-actions-mobile">
         <el-button :disabled="!hasAnyFilter" @click="onReset">重置</el-button>
         <el-button type="primary" :loading="loading" @click="onQuery">查询</el-button>
@@ -539,17 +528,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, nextTick, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Delete, Download, QuestionFilled, Sort } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { keyApi, logApi, upstreamApi, type LogListQuery } from '@/api'
 import { errMsg } from '@/api/http'
 import type { ApiKeyRow, CleanupSummary, LogItem, PartitionInfo, UpstreamOut } from '@/api/types'
 import { PROTOCOL_IN_LABELS, statusType } from '@/utils/consts'
 import { downloadBlob } from '@/utils/download'
-import { fmtBytes, fmtDur, fmtInt, fmtMoney, fmtTime, fmtTokens, todayRange } from '@/utils/format'
+import { fmtBytes, fmtDur, fmtInt, fmtMoney, fmtTime, fmtTokens } from '@/utils/format'
 import { RANGE_PRESET_LABELS } from '@/utils/consts'
 import { confirmDanger } from '@/utils/confirm'
 import { copyText } from '@/utils/clipboard'
@@ -558,115 +547,53 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-
-type TriState = '' | 'true' | 'false'
-
-const timeShortcuts = [
-  {
-    text: '今天',
-    value: () => [dayjs().startOf('day').toDate(), dayjs().toDate()],
-  },
-  {
-    text: '昨天',
-    value: () => [
-      dayjs().startOf('day').subtract(1, 'day').toDate(),
-      dayjs().endOf('day').subtract(1, 'day').toDate(),
-    ],
-  },
-  {
-    text: '近 7 天',
-    value: () => [dayjs().subtract(7, 'day').toDate(), dayjs().toDate()],
-  },
-  {
-    text: '近 30 天',
-    value: () => [dayjs().subtract(30, 'day').toDate(), dayjs().toDate()],
-  },
-]
+import {
+  STATUS_GROUP_OPTIONS,
+  TIME_SHORTCUTS,
+  useUsageFilters,
+  type TriState,
+} from '@/composables/useUsageFilters'
 
 // —— 路由（筛选同步到 URL query）——
 const route = useRoute()
-const router = useRouter()
 
-// —— 筛选状态 ——
-/** 默认时间范围：今天 00:00 ~ 现在（用户清空后仍可恢复服务端默认语义） */
-function defaultRange(): [Date, Date] {
-  const [s, e] = todayRange()
-  return [new Date(s), new Date(e)]
-}
-
-const range = ref<[Date, Date] | null>(defaultRange())
-
-/** 时间范围预设：筛选条保持一横条，自定义区间才展开宽日期控件 */
-type RangePreset = 'today' | '7d' | '30d' | '90d' | 'all' | 'custom'
-const rangePreset = ref<RangePreset>('today')
-let programmaticRange = false
-
-function applyPreset(v: string | number | boolean | undefined) {
-  const preset = typeof v === 'string' ? (v as RangePreset) : 'today'
-  rangePreset.value = preset
-  if (preset === 'custom') return
-  programmaticRange = true
-  if (preset === 'all') range.value = null
-  else if (preset === 'today') range.value = [dayjs().startOf('day').toDate(), dayjs().toDate()]
-  else {
-    const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90
-    range.value = [dayjs().subtract(days, 'day').toDate(), dayjs().toDate()]
-  }
-  void nextTick(() => {
-    programmaticRange = false
-  })
-}
-
-watch(
+// —— 筛选状态：与「用量统计」段共享（时间/模型/密钥/上游/结果/流式/降级）——
+const {
   range,
-  () => {
-    if (!programmaticRange) rangePreset.value = 'custom'
-  },
-  { deep: true },
-)
-const keyId = ref('')
-const upstreamId = ref('')
-const model = ref('')
-const statusGroup = ref('')
+  rangePreset,
+  model,
+  keyId,
+  upstreamId,
+  statusGroup,
+  streamOpt,
+  degradedOpt,
+  applyPreset,
+  resetSharedFilters,
+  syncUrl,
+  activeCount,
+  tick,
+  bump,
+} = useUsageFilters()
+
+// —— 日志段专属条件 ——
 const requestId = ref('')
 const statusStr = ref('')
-const streamOpt = ref<TriState>('')
-const degradedOpt = ref<TriState>('')
-/** 高级筛选（Key/上游/状态码/流式/降级）是否展开；默认收起，URL 带高级条件时自动展开 */
-const advancedOpen = ref(false)
+/** 段专属条件数（共享条件另计 activeCount） */
+const advancedFilterCount = computed(
+  () => [statusStr.value, requestId.value].filter((v) => v !== '').length,
+)
 
-/** 是否存在任意高级筛选条件（用于 URL 恢复自动展开与按钮态提示） */
-function hasAdvancedFilter(): boolean {
-  return (
-    keyId.value !== '' ||
-    upstreamId.value !== '' ||
-    statusStr.value !== '' ||
-    streamOpt.value !== '' ||
-    degradedOpt.value !== ''
-  )
-}
-
-/** 主/高级筛选任一非默认 → 才允许重置 */
 /** 移动端筛选区展开状态（默认收起） */
 const mobileFilterOpen = ref(false)
 const presetLabel = computed(() => RANGE_PRESET_LABELS[rangePreset.value] ?? '自定义区间')
-/** 生效条件总数：主筛选 + 高级筛选，收起时也能看出有几条 */
-const activeFilterCount = computed(
-  () => advancedFilterCount.value + (model.value !== '' ? 1 : 0) + (statusGroup.value !== '' ? 1 : 0) + (rangePreset.value !== 'today' ? 1 : 0),
-)
+/** 生效条件总数：共享条件 + 日志专属，收起时也能看出有几条 */
+const activeFilterCount = computed(() => activeCount.value + advancedFilterCount.value)
 
-const hasAnyFilter = computed(
-  () => hasAdvancedFilter() || model.value !== '' || statusGroup.value !== '' || rangePreset.value !== 'today',
-)
+const hasAnyFilter = computed(() => activeFilterCount.value > 0)
 
 /** 结果统计：分页模式看总数，游标模式只能报已加载条数 */
 const resultCountLabel = computed(() =>
   cursorMode.value ? `已加载 ${fmtInt(cursorRows.value.length)} 条` : `共 ${fmtInt(total.value)} 条`,
-)
-
-/** 已启用的高级筛选条件数（按钮上显示，避免收起的条件被遗忘） */
-const advancedFilterCount = computed(
-  () => [keyId.value, upstreamId.value, statusStr.value, streamOpt.value, degradedOpt.value].filter((v) => v !== '').length,
 )
 
 // —— 列表状态 ——
@@ -818,44 +745,28 @@ function resetPage() {
 }
 
 /** 仅「查询」动作与分页变化时把当前筛选写入 URL query */
+/** URL 同步：共享键由 useUsageFilters 合并写入，这里只附加日志段专属键 */
 function syncQueryToUrl() {
   const f = buildFilterQuery()
-  const q: Record<string, string | number> = {}
-  if (f.from_ts) q.from_ts = f.from_ts
-  if (f.to_ts) q.to_ts = f.to_ts
-  if (f.key_id) q.key_id = f.key_id
-  if (f.upstream_id) q.upstream_id = f.upstream_id
-  if (f.model) q.model = f.model
-  if (f.request_id) q.request_id = f.request_id
-  if (f.status_group) q.status_group = f.status_group
-  if (f.status !== undefined) q.status = f.status
-  if (f.stream !== undefined) q.stream = f.stream ? 'true' : 'false'
-  if (f.degraded !== undefined) q.degraded = f.degraded ? 'true' : 'false'
-  q.page = currentPage.value
-  q.page_size = pageSize.value
-  // 内容相同则跳过 replace，避免冗余导航
-  if (canonicalQuery(q) === canonicalQuery(route.query)) return
-  router.replace({ path: route.path, query: q })
+  syncUrl({
+    request_id: f.request_id,
+    status: f.status,
+    page: currentPage.value,
+    page_size: pageSize.value,
+  })
 }
 
+/** 查询：条件改动后由共享广播统一驱动两段重载，这里只负责回到第一页并同步 URL */
 function onQuery() {
   resetPage()
   syncQueryToUrl()
-  if (cursorMode.value) loadCursorFirstPage()
-  else loadLogs()
+  bump()
 }
 
 function onReset() {
-  range.value = defaultRange()
-  keyId.value = ''
-  upstreamId.value = ''
-  model.value = ''
+  resetSharedFilters()
   requestId.value = ''
-  statusGroup.value = ''
   statusStr.value = ''
-  streamOpt.value = ''
-  degradedOpt.value = ''
-  advancedOpen.value = false
   onQuery()
 }
 
@@ -872,59 +783,22 @@ function onSizeChange() {
 }
 
 // —— URL query 同步辅助 ——
-function canonicalQuery(q: Record<string, unknown>): string {
-  return Object.keys(q)
-    .filter((k) => q[k] !== undefined && q[k] !== null && q[k] !== '')
-    .sort()
-    .map((k) => {
-      const v = q[k]
-      const val = Array.isArray(v) ? v[0] : v
-      return `${k}=${String(val)}`
-    })
-    .join('&')
-}
-
 function qv(key: string): string {
   const v = route.query[key]
   if (Array.isArray(v)) return v[0] ?? ''
   return v ?? ''
 }
 
-/** 挂载时从 URL query 恢复筛选（page/status 转数字，stream/degraded 转布尔） */
+/** 挂载时恢复日志段专属键（共享键由 useUsageFilters 统一恢复） */
 function restoreFromQuery() {
-  const from = qv('from_ts')
-  const to = qv('to_ts')
-  if (from && to) {
-    const d1 = new Date(from)
-    const d2 = new Date(to)
-    if (!Number.isNaN(d1.getTime()) && !Number.isNaN(d2.getTime())) {
-      range.value = [d1, d2]
-    }
-  }
-  keyId.value = qv('key_id')
-  upstreamId.value = qv('upstream_id')
-  model.value = qv('model')
   requestId.value = qv('request_id')
-
-  const statusGroupRaw = qv('status_group')
-  const statusGroups = ['success', '4xx', '5xx', '429', 'degraded']
-  statusGroup.value = statusGroups.includes(statusGroupRaw) ? statusGroupRaw : ''
-
   const status = qv('status')
   statusStr.value = /^\d+$/.test(status) ? status : ''
-
-  const stream = qv('stream')
-  streamOpt.value = stream === 'true' || stream === 'false' ? stream : ''
-
-  const degraded = qv('degraded')
-  degradedOpt.value = degraded === 'true' || degraded === 'false' ? degraded : ''
 
   const page = Number.parseInt(qv('page'), 10)
   if (Number.isFinite(page) && page > 0) currentPage.value = page
   const size = Number.parseInt(qv('page_size'), 10)
   if (Number.isFinite(size) && size > 0) pageSize.value = size
-
-  advancedOpen.value = hasAdvancedFilter()
 }
 
 async function loadKeys() {
@@ -943,11 +817,22 @@ async function loadUpstreams() {
   }
 }
 
+/** 共享筛选变化（任一段改动）→ 本段重载；自身 onQuery 也会 bump，故用 flush 前的微任务避免重复 */
+let lastTick = tick.value
+watch(tick, () => {
+  if (tick.value === lastTick) return
+  lastTick = tick.value
+  syncQueryToUrl()
+  if (cursorMode.value) loadCursorFirstPage()
+  else loadLogs()
+})
+
 onMounted(() => {
   restoreFromQuery()
   loadKeys()
   loadUpstreams()
-  loadLogs()
+  if (cursorMode.value) loadCursorFirstPage()
+  else loadLogs()
 })
 
 // —— 展示辅助 ——
@@ -1361,21 +1246,6 @@ defineExpose({ refresh: loadLogs })
   white-space: nowrap;
   color: var(--nx-danger);
   font-size: var(--nx-font-caption);
-}
-.adv-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  margin-left: 4px;
-  padding: 0 4px;
-  border-radius: var(--nx-radius-round);
-  background: var(--nx-accent-soft);
-  color: var(--nx-accent);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
 }
 
 /* 数字列右对齐（对齐 M20 密度规范） */

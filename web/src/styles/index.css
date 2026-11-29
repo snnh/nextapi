@@ -493,14 +493,6 @@ body {
 .filter-row + .filter-row {
   margin-top: var(--nx-space-2);
 }
-
-/* 高级筛选等附加行 */
-.filter-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--nx-space-2);
-  flex-wrap: wrap;
-}
 /* 弹性字段：按可用宽度自动伸展（最多 200/420px），宽屏铺满、窄屏自然折行 */
 .filter-select,
 .filter-input {
@@ -513,6 +505,17 @@ body {
   width: auto;
   min-width: 0;
   max-width: 420px;
+}
+/* 窄条件（流式/降级/精确状态码/request_id）：不伸展，避免挤占主条件的空间 */
+.filter-select--narrow,
+.filter-input--narrow {
+  flex: 0 1 auto;
+  width: 118px;
+  max-width: 118px;
+}
+.filter-input--narrow {
+  width: 132px;
+  max-width: 132px;
 }
 .filter-preset {
   flex: 0 0 auto;
@@ -609,15 +612,6 @@ body {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.filter-bar .spacer {
-  flex: 1;
-  min-width: 0;
-}
-.advanced-bar {
-  margin-top: var(--nx-space-2);
-  padding-top: var(--nx-space-2);
-  border-top: 1px dashed var(--nx-border-subtle);
-}
 
 @media (max-width: 800px) {
   .filter-range,
@@ -628,24 +622,23 @@ body {
     width: 100%;
     max-width: none;
   }
-  .filter-bar .spacer {
-    display: none;
-  }
-  /* 主条件两列：下拉左、币种右；再次排两列放下一个下拉 */
+  /* 主条件行（模型 / 密钥 / 上游）：单列铺满，避免窄屏挤成两列 */
   .filter-row.is-main {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 88px;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--nx-space-2);
   }
   .filter-row.is-main > .spacer {
     display: none;
   }
-  /* 两个等宽控件的行（结果 + 模型），不套用币种的窄列 */
+  /* 补充条件行（结果 / 流式 / 降级 / 段专属）：两列等宽，条件多时不至于拉成长条 */
+  .filter-row.is-multi {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--nx-space-2);
+  }
   .filter-row.is-main-2col {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .filter-adv-line {
-    margin-top: var(--nx-space-1);
   }
   /* 移动端操作行：重置 + 查询 各占一半 */
   .filter-actions-mobile {
