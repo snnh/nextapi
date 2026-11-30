@@ -21,7 +21,7 @@
 - **日志与前端**：流式响应中途断流记 502/error，并计入熔断与错误指标；使用量 tooltip 对模型名与
   数值做 HTML 转义；改密后强制退出；登出清理本地凭据并调用服务端 logout 递增
   `session_version`（旧 token 立即失效）；OAuth 新窗口加 `noopener,noreferrer`；
-  `X-Forwarded-Prefix` 拒绝协议相对/点段/百分号编码前缀。
+  登录 redirect 拒绝协议相对/反斜杠/编码点段；`X-Forwarded-Prefix` 拒绝协议相对/点段/百分号编码前缀。
 - **依赖审计**：`curve25519-dalek` 升级到 5.1.0，修复 AVX-512 标量乘法缺陷
   （RUSTSEC-2026-0620）；`sha2` 升级到 0.11.3，修复 yanked 版本；`cargo audit`
   当前无漏洞告警，余 3 条 unmaintained 提示（chrono / chrono-tz / unsafe-libyaml，

@@ -109,7 +109,9 @@ function safeRedirect(raw: unknown): string {
     s.startsWith('//') ||
     s.includes('\\') ||
     lower.startsWith('/%2f') ||
-    lower.startsWith('/%5c')
+    lower.startsWith('/%5c') ||
+    // %2e 可被浏览器归一为 ..，配合后续 // 变成协议相对地址。
+    /%(2e|2f|5c)/i.test(s)
   )
     return '/usage'
   return s
