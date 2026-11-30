@@ -34,15 +34,11 @@
       <el-button @click="toggleAll">{{ allOpen ? '全部收起' : '全部展开' }}</el-button>
     </div>
 
-    <el-empty v-if="!groups.length" description="暂无运行参数" />
+    <EmptyState v-if="!groups.length" title="暂无运行参数" />
 
     <template v-else>
       <!-- 搜索无命中 -->
-      <el-empty
-        v-if="searching && !filteredItems.length"
-        :image-size="80"
-        :description="emptySearchDesc"
-      />
+      <EmptyState v-if="searching && !filteredItems.length" :title="emptySearchDesc" />
 
       <!-- 分组展示：普通模式折叠分组，搜索模式平铺命中项 -->
       <el-collapse
@@ -231,6 +227,7 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {

@@ -37,7 +37,7 @@
     <el-card shadow="never" class="section-card">
       <el-table :data="filtered" v-loading="loading" size="small">
         <template #empty>
-          <el-empty :description="keyword.trim() ? '无匹配的代理' : '暂无代理'" :image-size="60" />
+          <EmptyState :title="keyword.trim() ? '无匹配的代理' : '暂无代理'" />
         </template>
         <el-table-column prop="name" label="名称" :min-width="isNarrow ? 120 : 160" :show-overflow-tooltip="!isNarrow">
           <template #default="{ row }">
@@ -197,6 +197,7 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, ArrowDown, InfoFilled, Refresh, Search } from '@element-plus/icons-vue'

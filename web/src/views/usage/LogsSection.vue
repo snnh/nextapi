@@ -521,7 +521,7 @@
           </el-collapse>
         </template>
         <ErrorState v-else-if="detailError" title="详情加载失败" :message="detailError" @retry="retryDetail" />
-        <el-empty v-else-if="!detailLoading" description="无详情" :image-size="80" />
+        <EmptyState v-else-if="!detailLoading" title="无详情" />
       </div>
     </el-drawer>
 
@@ -575,7 +575,7 @@
             <template #default="{ row }">{{ fmtInt(row.row_estimate) }}</template>
           </el-table-column>
         </el-table>
-        <el-empty v-else description="没有可清理的分区" :image-size="80" />
+        <EmptyState v-else title="没有可清理的分区" />
       </div>
 
       <template #footer>

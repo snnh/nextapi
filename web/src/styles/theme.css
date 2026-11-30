@@ -756,9 +756,6 @@ html.dark .el-tag--dark.el-tag--primary {
 .el-loading-mask {
   background-color: var(--nx-loading-mask);
 }
-.el-empty__description p {
-  color: var(--nx-text-3);
-}
 
 /* 描述列表 / 分割线 */
 .el-descriptions__label.el-descriptions__cell.is-bordered-label {

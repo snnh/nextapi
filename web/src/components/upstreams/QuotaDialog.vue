@@ -90,10 +90,9 @@
           <div v-if="quota.reset_at" class="hint footnote">
             上游返回的重置时间：{{ fmtReset(quota.reset_at) }}
           </div>
-          <el-empty
+          <EmptyState
             v-if="!quota.balances?.length && !quota.windows?.length && !quota.details?.length"
-            :image-size="70"
-            description="上游未返回可展示的余额字段"
+            title="上游未返回可展示的余额字段"
           />
         </template>
 
@@ -159,10 +158,9 @@
           </div>
         </template>
       </template>
-      <el-empty
+      <EmptyState
         v-else-if="!probing"
-        :image-size="70"
-        :description="
+        :title="
           row?.kind === 'codex'
             ? '暂无额度快照；点击「立即探测」，或等真实流量自动抓取'
             : '暂无余额/额度快照；点击「立即探测」'
@@ -177,6 +175,7 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { upstreamApi } from '@/api'

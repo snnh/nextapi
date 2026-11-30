@@ -57,7 +57,7 @@
             </el-tag>
           </div>
         </div>
-        <el-empty v-if="!filteredPresets.length" description="没有匹配的供应商预设" :image-size="80" />
+        <EmptyState v-if="!filteredPresets.length" title="没有匹配的供应商预设" />
       </div>
     </div>
 
@@ -270,6 +270,7 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CircleCheckFilled, Refresh, Search } from '@element-plus/icons-vue'

@@ -59,7 +59,7 @@
         </el-table>
       </template>
     </template>
-    <el-empty v-else description="无报告数据" :image-size="60" />
+    <EmptyState v-else title="无报告数据" />
 
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">关闭</el-button>
@@ -77,6 +77,7 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import { computed } from 'vue'
 import type { ImportReport } from '@/api/types'
 
