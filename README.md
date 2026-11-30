@@ -37,20 +37,21 @@ NextAPI 是一个自托管的 LLM 网关，Rust + axum + PostgreSQL 写就，管
 **桌面端**
 
 <p align="center">
-  <a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" width="250" alt="仪表盘"></a>
+  <a href="docs/screenshots/usage.png"><img src="docs/screenshots/usage.png" width="250" alt="用量与日志"></a>
   <a href="docs/screenshots/upstreams.png"><img src="docs/screenshots/upstreams.png" width="250" alt="上游供应商"></a>
   <a href="docs/screenshots/request-logs.png"><img src="docs/screenshots/request-logs.png" width="250" alt="请求日志"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/pricing.png"><img src="docs/screenshots/pricing.png" width="250" alt="价格管理"></a>
+  <a href="docs/screenshots/keys.png"><img src="docs/screenshots/keys.png" width="250" alt="密钥"></a>
+  <a href="docs/screenshots/pricing.png"><img src="docs/screenshots/pricing.png" width="250" alt="价格规则"></a>
   <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="250" alt="系统设置"></a>
 </p>
 
 **移动端**
 
 <p align="center">
-  <a href="docs/screenshots/mobile-dashboard.png"><img src="docs/screenshots/mobile-dashboard.png" width="150" alt="移动端仪表盘"></a>
-  <a href="docs/screenshots/mobile-menu.png"><img src="docs/screenshots/mobile-menu.png" width="150" alt="移动端侧栏菜单"></a>
+  <a href="docs/screenshots/mobile-usage.png"><img src="docs/screenshots/mobile-usage.png" width="150" alt="移动端用量"></a>
+  <a href="docs/screenshots/mobile-models.png"><img src="docs/screenshots/mobile-models.png" width="150" alt="移动端模型接入"></a>
   <a href="docs/screenshots/mobile-logs.png"><img src="docs/screenshots/mobile-logs.png" width="150" alt="移动端请求日志"></a>
 </p>
 
