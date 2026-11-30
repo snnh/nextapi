@@ -9,7 +9,7 @@
 // 共享键（两段都能筛）：时间区间、模型、密钥、上游、结果、流式、降级。
 // 段内专属：统计的币种/分组维度/指标，日志的 request_id/精确状态码/分页。
 // ============================================================================
-import { computed, ref, watch } from 'vue'
+import { computed, effectScope, ref, watch, type EffectScope } from 'vue'
 import dayjs from 'dayjs'
 import { useRoute, useRouter } from 'vue-router'
 import { todayRange } from '@/utils/format'
@@ -77,10 +77,10 @@ const sharedTick = ref(0)
 const resetNonce = ref(0)
 /** URL 恢复只做一次（两段都会调 useUsageFilters） */
 let restored = false
-/** 已安装一次全局监听（防抖广播） */
-let watching = false
 /** 待触发的防抖广播（手动「查询」会取消它，避免一次点击触发两次加载） */
 let tickTimer: ReturnType<typeof setTimeout> | null = null
+/** 脱离组件生命周期的监听作用域：两段组件卸载后仍保留，重新进入页面继续联动。 */
+let filterScope: EffectScope | null = null
 
 function applyPreset(v: string | number | boolean | undefined) {
   const preset = typeof v === 'string' ? (v as RangePreset) : 'today'
@@ -191,20 +191,22 @@ export function useUsageFilters() {
     degradedOpt.value = dg === 'true' || dg === 'false' ? dg : ''
   }
 
-  if (!watching) {
-    watching = true
-    // 共享条件变化 → 防抖后广播（输入模型名时不会每个字符都打一次请求）
-    watch(
-      [range, rangePreset, model, keyId, upstreamId, statusGroup, streamOpt, degradedOpt],
-      () => {
-        if (tickTimer) clearTimeout(tickTimer)
-        tickTimer = setTimeout(() => {
-          tickTimer = null
-          sharedTick.value += 1
-        }, 400)
-      },
-      { deep: true },
-    )
+  if (!filterScope) {
+    filterScope = effectScope(true)
+    // 在 restore 之后安装，避免首屏 URL 还原触发的 ref 变更多打一轮请求。
+    filterScope.run(() => {
+      watch(
+        [range, rangePreset, model, keyId, upstreamId, statusGroup, streamOpt, degradedOpt],
+        () => {
+          if (tickTimer) clearTimeout(tickTimer)
+          tickTimer = setTimeout(() => {
+            tickTimer = null
+            sharedTick.value += 1
+          }, 400)
+        },
+        { deep: true },
+      )
+    })
   }
 
   const activeCount = computed(
@@ -229,7 +231,7 @@ export function useUsageFilters() {
       else q[k] = String(v)
     }
     if (canonical(q) === canonical(route.query)) return
-    router.replace({ path: route.path, query: q })
+    router.replace({ path: route.path, query: q, hash: route.hash })
   }
 
   return {

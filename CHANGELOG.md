@@ -1,6 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-01
+
+### Upgrade Notes
+- 生产环境 `server.admin_jwt_secret` / `NEXTAPI_ADMIN_JWT_SECRET` 必须至少 32 字节，
+  否则启动失败；旧的短密钥请用 `openssl rand -base64 48` 重新生成。
+- HTTPS 反向代理必须传递 `X-Forwarded-Proto: https`，否则会话 Cookie 不会带 `Secure`；
+  建议同时配置 `server.trusted_proxies`，让登录限速与审计使用真实客户端 IP。
+- `media_download.enabled` 现在同时控制请求侧 URL→Gemini inlineData；仍默认关闭，
+  未开启时跨协议转 Gemini 会降级丢弃 URL 图片（日志 `degraded` 可见）。
+- 浏览器会话改为 HttpOnly Cookie；脚本/CLI 仍可继续使用登录响应中的 Bearer token。
 
 ### Security
 - **统一安全响应头**：所有响应补 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、
@@ -9,8 +18,9 @@
   `X-Forwarded-Proto: https` 时补 HSTS（一年，不含子域）。
 - **未认证 body 预检**：网关入口先校验 Key 再读取请求体，登录/改密路由限制 64KiB，
   避免未认证请求用大 body 消耗内存。
-- **登录防爆破**：按来源 IP 在密码校验前限速，用户名桶只在失败后计数，避免攻击者用
-  错误密码把唯一管理员锁在 429 之外。
+- **登录防爆破**：在能区分来源时按 IP 在密码校验前限速（公网直连或已配置可信代理；
+  本机/内网共享反向代理未配置 `trusted_proxies` 时跳过，避免全站共用一个 IP 桶），
+  用户名桶只在失败后计数，正确密码始终有机会通过。
 - **SSRF 加固**：补齐 0/8、benchmark、TEST-NET、组播/保留段、IPv4-compatible/6to4/
   NAT64/Teredo 等地址；出站 client 构建失败不再降级为未钉住 DNS 的直连；汇率拉取
   （手动/定时）与代理探测地址也走 netguard：仅 https、DNS 钉住、禁重定向，拒绝内网/回环。
@@ -27,9 +37,9 @@
   `session_version`（旧 token 立即失效）；OAuth 新窗口加 `noopener,noreferrer`；
   登录 redirect 拒绝协议相对/反斜杠/编码点段；`X-Forwarded-Prefix` 拒绝协议相对/点段/百分号编码前缀。
 - **依赖审计**：`curve25519-dalek` 升级到 5.1.0，修复 AVX-512 标量乘法缺陷
-  （RUSTSEC-2026-0620）；`sha2` 升级到 0.11.3，修复 yanked 版本；`cargo audit`
-  当前无漏洞告警，余 3 条 unmaintained 提示（chrono / chrono-tz / unsafe-libyaml，
-  暂无修复版本）。
+  （RUSTSEC-2026-0620）；传递依赖 `sha2` 0.11.2 → 0.11.3（修复 yanked 版本；显式依赖仍为 0.10）；
+  `cargo audit` 当前 0 漏洞，3 条无修复版本的 unmaintained 公告已显式接受
+  （chrono / chrono-tz / unsafe-libyaml）。
 - **前端依赖审计**：`echarts` 升级到 6.1.0（修复 tooltip XSS）；Vite 5 → 7.3.8、
   `@vitejs/plugin-vue` 6、Vue 3.5.46、TypeScript 5.9.3、axios 1.21.1、Element Plus
   2.14.9；`follow-redirects` 1.16.3、`source-map-js` 1.3.0 收紧；`vue-tsc` 3.3.13
@@ -92,6 +102,14 @@
   未命中的模型继续使用渠道级声明。
 - **不主动添加默认上限**：仅保留 Anthropic `max_tokens` 协议必填的既有 65536 兜底；
   其余协议与透传路径不注入任何默认 max token 值。
+
+### Fixed
+- **官方工具误判**：`web_search_options: null`、缺 `type` 但带 `function` 的普通工具、
+  Anthropic 无 `input_schema` 的无参工具、Responses `custom` 工具不再被误判为服务端
+  工具，避免本可转换的请求被错误拒绝为 503。
+- **代理后登录锁死**：登录前的 IP 限速只在公网直连或可信代理命中时启用；本机/内网
+  反向代理未配置 `trusted_proxies` 时不再共享 IP 桶，避免匿名请求打满桶把管理员锁在
+  429 之外。username 失败桶与正确密码放行逻辑保持不变。
 
 ### Docs
 - 反向代理指南补充安全响应头表、HSTS 前提与代理缓存注意事项。

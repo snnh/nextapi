@@ -41,23 +41,28 @@ pub fn detect(entry: Protocol, body: &Value) -> ServerToolUse {
 fn declares_server_tools(entry: Protocol, body: &Value, tools: Option<&Vec<Value>>) -> bool {
     match entry {
         Protocol::OpenaiChat => {
-            // Chat 的联网搜索是顶层 web_search_options；tools[] 中非 function 的条目
-            // 也是官方工具（function 工具要求 type=function）。
-            body.get("web_search_options").is_some()
+            // Chat 的联网搜索是顶层 web_search_options；显式 null 表示未启用。
+            // tools[] 中只有显式非 function 类型才算官方工具；缺 type 但带 function
+            // 的请求常见于宽松客户端，按普通函数工具处理，避免误判成 503。
+            body.get("web_search_options").is_some_and(|v| !v.is_null())
                 || tools.is_some_and(|ts| {
-                    ts.iter().any(|t| {
-                        t.get("type")
-                            .and_then(Value::as_str)
-                            .is_none_or(|ty| ty != "function")
-                    })
+                    ts.iter()
+                        .any(|t| match t.get("type").and_then(Value::as_str) {
+                            Some("function") => false,
+                            Some(_) => true,
+                            None => t.get("function").is_none(),
+                        })
                 })
         }
         Protocol::OpenaiResponses => tools.is_some_and(|ts| {
-            ts.iter().any(|t| {
-                t.get("type")
-                    .and_then(Value::as_str)
-                    .is_none_or(|ty| ty != "function")
-            })
+            ts.iter()
+                .any(|t| match t.get("type").and_then(Value::as_str) {
+                    // function 由 IR 转换；custom 是客户端自由格式工具，不是服务端托管工具。
+                    Some("function") | Some("custom") => false,
+                    Some(_) => true,
+                    // 缺 type 时不强制透传，交给既有转换/降级路径处理。
+                    None => false,
+                })
         }),
         Protocol::Anthropic => {
             body.get("mcp_servers").is_some()
@@ -76,9 +81,17 @@ fn declares_server_tools(entry: Protocol, body: &Value, tools: Option<&Vec<Value
 }
 
 fn anthropic_server_tool(t: &Value) -> bool {
-    // 普通自定义工具必须带 input_schema；没有 schema 的条目（含未来官方工具和
-    // DeepSeek `deepseek_*`）一律按服务端工具兜底。
-    t.get("input_schema").and_then(Value::as_object).is_none()
+    // 普通自定义工具必须带 input_schema；显式 type 但无 schema 的条目（web_search_*、
+    // DeepSeek `deepseek_*` 等）按服务端工具处理。缺 type 且只有 name 的无参工具
+    // 仍按普通工具，不让宽松客户端被误判成必须同协议透传。
+    if t.get("input_schema").and_then(Value::as_object).is_some() {
+        return false;
+    }
+    match t.get("type").and_then(Value::as_str) {
+        Some("function") | Some("custom") => false,
+        Some(_) => true,
+        None => false,
+    }
 }
 
 fn carries_server_tool_artifacts(entry: Protocol, body: &Value) -> bool {
@@ -199,6 +212,16 @@ mod tests {
             &json!({"tools":[{"type":"function","function":{"name":"f"}}]})
         )
         .requires_passthrough());
+        // 兼容性边界：null / 缺 type 的普通函数 / 无 schema 的无参工具不应误判为官方工具。
+        assert!(
+            !detect(Protocol::OpenaiChat, &json!({"web_search_options": null}))
+                .requires_passthrough()
+        );
+        assert!(!detect(
+            Protocol::OpenaiChat,
+            &json!({"tools":[{"function":{"name":"f"}}]})
+        )
+        .requires_passthrough());
 
         assert!(
             detect(
@@ -225,6 +248,13 @@ mod tests {
             !detect(
                 Protocol::OpenaiResponses,
                 &json!({"tools":[{"type":"function","name":"f"}]})
+            )
+            .declared
+        );
+        assert!(
+            !detect(
+                Protocol::OpenaiResponses,
+                &json!({"tools":[{"type":"custom","name":"freeform"}]})
             )
             .declared
         );
@@ -257,6 +287,7 @@ mod tests {
             )
             .declared
         );
+        assert!(!detect(Protocol::Anthropic, &json!({"tools":[{"name":"f"}]})).declared);
         assert!(
             detect(
                 Protocol::Anthropic,

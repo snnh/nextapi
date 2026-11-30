@@ -182,22 +182,33 @@ async fn login(
     headers: HeaderMap,
     Json(body): Json<LoginReq>,
 ) -> ApiResult<Response> {
-    // 1. 防爆破：按 username 的 1 分钟滑动窗口限速
+    // 1. 防爆破：来源 IP 预检 + username 失败桶
     // M15：审计 IP 结合 TCP 对端（ConnectInfo）判定——仅对端命中 trusted_proxies
     // 时才解析转发头，否则一律使用对端 IP（转发头视为可伪造，直接忽略）。
-    let ip = client_ip(&state, &headers, peer.map(|Extension(c)| c.0.ip()));
+    let peer_ip = peer.as_ref().map(|Extension(c)| c.0.ip());
+    let ip = client_ip(&state, &headers, peer_ip);
+    let trusted_proxies = state
+        .file_config
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .server
+        .trusted_proxies
+        .clone();
     let limit = state.hot.load().gateway.admin_login_rate_limit_per_min;
     // 限速分两层：
-    // - IP 桶在密码校验前检查，挡住同一来源的 Argon2 CPU 消耗；IP 来自可信代理
-    //   解析结果，不直接信任可伪造的 XFF（M15）。
-    // - username 桶只在密码/TOTP 校验失败后检查，避免攻击者用错误密码把唯一管理员
-    //   锁在 429 之外；正确密码始终有机会通过，同时仍限制失败尝试。
+    // - IP 桶在密码校验前检查，挡住同一来源的 Argon2 CPU 消耗。只在「能区分来源」时
+    //   启用：公网直连对端，或已配置且命中的可信代理。本机/内网对端未配置可信代理时
+    //   往往意味着前置了 Nginx/Docker 代理，所有客户端共享同一个 peer，启用了反而会
+    //   被任意人打满、把唯一管理员锁在 429 之外。
+    // - username 桶只在密码/TOTP 校验失败后检查，正确密码始终有机会通过。
     let ip_key = format!(
         "ip:{}",
         ip.map(|v| v.to_string())
             .unwrap_or_else(|| "unknown".to_string())
     );
-    if !login_rate_limiter().check(&ip_key, limit) {
+    if should_precheck_login_ip(peer_ip, &trusted_proxies)
+        && !login_rate_limiter().check(&ip_key, limit)
+    {
         return Err(ApiError::RateLimited);
     }
     let rate_key = format!("user:{}", body.username.trim().to_ascii_lowercase());
@@ -709,6 +720,23 @@ pub(crate) async fn sensitive_verify(
         return Err(ApiError::bad_request("二次验证码已使用，请稍后重新获取"));
     }
     Ok(())
+}
+
+/// 登录前的 IP 桶是否可用：只有公网直连或「可信代理已正确配置并命中」时才启用。
+///
+/// 反向代理未配置 `trusted_proxies` 时，TCP 对端是代理本身（常见为 127.0.0.1 /
+/// 172.16/12），所有来访者共享同一个 IP 桶；若仍用它做预检，任何匿名请求都能把
+/// 管理员锁在 429 之外。内网直连客户端因此也跳过 IP 预检，仍受 username 失败桶
+/// 与 Argon2 校验约束。
+fn should_precheck_login_ip(peer: Option<IpAddr>, trusted_proxies: &[String]) -> bool {
+    let Some(peer) = peer else {
+        return false;
+    };
+    let nets = parse_trusted_nets(trusted_proxies);
+    if !nets.is_empty() && ip_in_trusted(&peer, &nets) {
+        return true;
+    }
+    !crate::netguard::is_internal_ip(peer)
 }
 
 /// 审计用客户端 IP：读取 trusted_proxies 配置并结合 TCP 对端解析（M15）。
@@ -1508,6 +1536,29 @@ mod tests {
         let clear = clear.to_str().unwrap();
         assert!(clear.contains("Max-Age=0"));
         assert!(!clear.contains('\\'));
+    }
+
+    #[test]
+    fn login_ip_precheck_requires_distinguishable_source() {
+        let public = "8.8.8.8".parse().unwrap();
+        let private = "10.0.0.2".parse().unwrap();
+        let loopback = "127.0.0.1".parse().unwrap();
+        // 无 ConnectInfo / 本机或内网对端 + 未配置可信代理：无法区分来源，跳过 IP 桶。
+        assert!(!should_precheck_login_ip(None, &[]));
+        assert!(!should_precheck_login_ip(Some(loopback), &[]));
+        assert!(!should_precheck_login_ip(Some(private), &[]));
+        // 公网直连：可区分，启用。
+        assert!(should_precheck_login_ip(Some(public), &[]));
+        // 已配置并命中的可信代理：使用解析后的客户端 IP，启用。
+        assert!(should_precheck_login_ip(
+            Some(private),
+            &["10.0.0.0/8".to_string()]
+        ));
+        // 配置了可信代理但当前对端不在其中：仍按内网共享 peer 处理，跳过。
+        assert!(!should_precheck_login_ip(
+            Some(private),
+            &["192.168.0.0/16".to_string()]
+        ));
     }
 
     #[test]

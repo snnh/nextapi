@@ -29,19 +29,30 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import OverviewSection from '@/views/usage/OverviewSection.vue'
 import LogsSection from '@/views/usage/LogsSection.vue'
 import UsageFilterBar from '@/views/usage/UsageFilterBar.vue'
 import { useLazySection } from '@/composables/useLazySection'
+import { useRoute } from 'vue-router'
 
 const overviewRef = ref<InstanceType<typeof OverviewSection> | null>(null)
 const logsRef = ref<InstanceType<typeof LogsSection> | null>(null)
 const logsAnchor = ref<HTMLElement | null>(null)
 const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnchor)
+const route = useRoute()
 
 const refreshing = ref(false)
+
+onMounted(async () => {
+  // 深链/状态徽标直达日志段：跳过懒加载等待，挂载后滚到目标。
+  if (route.hash === '#usage-logs') {
+    forceLogsReady()
+    await nextTick()
+    document.getElementById('usage-logs')?.scrollIntoView({ block: 'start' })
+  }
+})
 
 /** 排行钻取：条件已由共享筛选带入，这里只负责展开日志段并滚过去 */
 async function scrollToLogs() {
