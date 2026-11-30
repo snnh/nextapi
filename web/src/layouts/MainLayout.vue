@@ -1,69 +1,76 @@
 <template>
   <a class="skip-link" href="#main">跳到主内容</a>
-  <el-container class="layout">
+  <el-container class="layout" :class="{ 'layout-phone': isPhone }">
     <el-aside
-      :width="isMobile ? '248px' : collapsed ? '64px' : '220px'"
+      v-if="!isPhone"
+      :width="asideWidth"
       class="aside"
-      :class="{ 'aside-mobile': isMobile, 'aside-mobile-open': navOpen }"
-      :role="isMobile ? 'dialog' : undefined"
-      :aria-modal="isMobile && navOpen ? 'true' : undefined"
-      :aria-hidden="isMobile && !navOpen ? 'true' : undefined"
-      :aria-label="isMobile ? '导航菜单' : undefined"
-      :inert="isMobile && !navOpen ? '' : undefined"
+      :class="{ 'aside-rail': isRail }"
       id="app-nav"
+      aria-label="主导航"
     >
-      <div ref="asideRef" class="aside-inner">
-        <el-button
-          v-if="isMobile"
-          class="drawer-close"
-          link
-          :icon="Close"
-          aria-label="关闭菜单"
-          @click="closeNav"
-        />
-        <div class="brand" :class="{ 'brand-collapsed': collapsed && !isMobile }">
+      <div class="aside-inner">
+        <div class="brand" :class="{ 'brand-collapsed': isRail || collapsed }">
           <AppLogo class="brand-mark" :size="32" />
-          <div v-show="!collapsed || isMobile" class="brand-text"><strong>NextAPI</strong><small>网关控制台</small></div>
+          <div v-show="!isRail && !collapsed" class="brand-text">
+            <strong>NextAPI</strong><small>网关控制台</small>
+          </div>
         </div>
+
+        <!-- 平板/小屏笔记本：图标 + 短标签的窄侧栏 -->
+        <nav v-if="isRail" class="rail-menu" aria-label="模块导航">
+          <RouterLink
+            v-for="m in menus"
+            :key="m.path"
+            :to="m.path"
+            class="rail-item"
+            :class="{ 'is-active': active === m.path }"
+            :aria-current="active === m.path ? 'page' : undefined"
+          >
+            <el-icon><component :is="m.icon" /></el-icon>
+            <span>{{ m.short }}</span>
+          </RouterLink>
+        </nav>
+
+        <!-- 桌面：完整侧栏，可收起为图标栏 -->
         <el-menu
+          v-else
           :default-active="active"
           router
-          :collapse="collapsed && !isMobile"
+          :collapse="collapsed"
           :collapse-transition="false"
           class="menu"
           popper-class="aside-menu-popup"
-          @select="onMenuSelect"
         >
-          <!-- M20：4 个模块平铺（不再折叠分组），一次点击直达 -->
-          <el-menu-item v-for="m in menus" :key="m.path" :index="m.path">
+          <el-menu-item v-for="m in menus" :key="m.path" :index="m.path" :title="m.title">
             <el-icon><component :is="m.icon" /></el-icon>
             <template #title><span>{{ m.title }}</span></template>
           </el-menu-item>
         </el-menu>
-        <div v-show="!collapsed || isMobile" class="aside-version">v{{ version }}</div>
+
+        <div v-show="!isRail && !collapsed" class="aside-version">v{{ version }}</div>
       </div>
     </el-aside>
-    <transition name="mask-fade">
-      <div v-if="isMobile && navOpen" class="nav-mask" @click="closeNav" />
-    </transition>
+
     <el-container>
       <el-header class="header">
         <div class="header-left">
           <el-button
+            v-if="isDesktop"
             class="collapse-btn"
             link
             :icon="menuBtnIcon"
-            :title="isMobile ? '打开菜单' : collapsed ? '展开侧栏' : '收起侧栏'"
-            :aria-label="isMobile ? '打开菜单' : collapsed ? '展开侧栏' : '收起侧栏'"
-            :aria-expanded="isMobile ? navOpen : !collapsed"
+            :title="collapsed ? '展开侧栏' : '收起侧栏'"
+            :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+            :aria-expanded="!collapsed"
             aria-controls="app-nav"
-            @click="onMenuBtn"
+            @click="toggleCollapsed"
           />
           <h1 class="page-title" tabindex="-1">{{ route.meta.title ?? '' }}</h1>
         </div>
         <div class="header-right">
           <SystemStatusBadge />
-          <DensityToggle />
+          <span v-if="!isPhone" class="density-slot"><DensityToggle /></span>
           <ThemeToggle />
           <el-dropdown @command="onCommand" trigger="click">
             <el-button class="user" link :aria-label="`用户菜单：${auth.username ?? 'admin'}`">
@@ -80,20 +87,35 @@
           </el-dropdown>
         </div>
       </el-header>
-      <el-main id="main" class="main" tabindex="-1">
+      <el-main id="main" class="main" :class="{ 'main-phone': isPhone }" tabindex="-1">
         <router-view />
       </el-main>
     </el-container>
   </el-container>
 
+  <!-- 手机：底部主导航，4 个模块一屏直达 -->
+  <nav v-if="isPhone" class="bottom-nav" aria-label="主导航">
+    <RouterLink
+      v-for="m in menus"
+      :key="m.path"
+      :to="m.path"
+      class="bottom-item"
+      :class="{ 'is-active': active === m.path }"
+      :aria-current="active === m.path ? 'page' : undefined"
+    >
+      <el-icon><component :is="m.icon" /></el-icon>
+      <span>{{ m.short }}</span>
+    </RouterLink>
+  </nav>
+
   <ChangePwdDialog ref="pwdDlg" />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { ArrowDown, Close, Expand, Fold, Menu as MenuIcon, UserFilled } from '@element-plus/icons-vue'
+import { ArrowDown, Expand, Fold, UserFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { systemApi } from '@/api'
 import ChangePwdDialog from '@/components/common/ChangePwdDialog.vue'
@@ -111,28 +133,42 @@ const auth = useAuthStore()
 interface MenuItem {
   path: string
   title: string
+  short: string
   icon: string
+}
+
+const NAV_SHORT: Record<string, string> = {
+  '/usage': '用量',
+  '/models': '模型',
+  '/keys': '密钥',
+  '/settings': '设置',
 }
 
 const menus = computed<MenuItem[]>(() => {
   const root = router.options.routes.find((r) => r.path === '/')
   return (root?.children ?? [])
     .filter((c) => typeof c.path === 'string' && c.meta?.title)
-    .map((c) => ({
-      path: `/${c.path}`,
-      title: c.meta!.title as string,
-      icon: (c.meta!.icon as string) ?? 'Menu',
-    }))
+    .map((c) => {
+      const path = `/${c.path}`
+      return {
+        path,
+        title: c.meta!.title as string,
+        short: NAV_SHORT[path] ?? (c.meta!.title as string),
+        icon: (c.meta!.icon as string) ?? 'Menu',
+      }
+    })
 })
 
 const active = computed(() => route.path)
 const NAV_COLLAPSED_KEY = 'nextapi.nav.collapsed'
 const collapsed = ref(readCollapsed())
-const navOpen = ref(false)
 const pwdDlg = ref<InstanceType<typeof ChangePwdDialog>>()
-const asideRef = ref<HTMLElement | null>(null)
 
-// 桌面侧栏收起偏好持久化；移动端抽屉状态不落盘（两种形态互不影响）
+const { isPhone, isDesktop } = useBreakpoint()
+/** 平板/小屏笔记本走窄图标栏；桌面才显示可折叠的完整侧栏 */
+const isRail = computed(() => !isPhone.value && !isDesktop.value)
+const asideWidth = computed(() => (isDesktop.value ? (collapsed.value ? '64px' : '220px') : '76px'))
+
 function readCollapsed(): boolean {
   try {
     return localStorage.getItem(NAV_COLLAPSED_KEY) === '1'
@@ -147,12 +183,6 @@ function saveCollapsed(v: boolean) {
     /* 忽略：隐私模式等场景 localStorage 不可用 */
   }
 }
-
-// 移动端（≤800px）侧栏改为滑出式抽屉；断点与全站 useBreakpoint 同源
-const { isMobile } = useBreakpoint()
-watch(isMobile, (mobile) => {
-  if (!mobile) navOpen.value = false
-})
 
 // 路由切换：把滚动容器 #main 复位；带 hash 时滚到目标锚点（如 #usage-logs）
 async function resetMainScroll() {
@@ -183,83 +213,12 @@ onMounted(async () => {
   }
 })
 
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onDrawerKeydown)
-})
+const menuBtnIcon = computed(() => (collapsed.value ? Expand : Fold))
 
-const menuBtnIcon = computed(() => {
-  if (isMobile.value) return MenuIcon
-  return collapsed.value ? Expand : Fold
-})
-
-function onMenuBtn() {
-  if (isMobile.value) {
-    if (navOpen.value) closeNav()
-    else openNav()
-  } else {
-    collapsed.value = !collapsed.value
-    saveCollapsed(collapsed.value)
-  }
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  saveCollapsed(collapsed.value)
 }
-
-function onMenuSelect() {
-  if (isMobile.value) closeNav()
-}
-
-// 移动端抽屉：Esc 关闭、焦点陷阱、关闭后焦点回归触发按钮
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-let lastFocused: HTMLElement | null = null
-
-function focusableNodes(): HTMLElement[] {
-  const root = asideRef.value
-  if (!root) return []
-  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (el) => el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0,
-  )
-}
-
-function openNav() {
-  lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  navOpen.value = true
-}
-
-function closeNav() {
-  navOpen.value = false
-}
-
-function onDrawerKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    closeNav()
-    return
-  }
-  if (event.key !== 'Tab') return
-  const nodes = focusableNodes()
-  if (!nodes.length) return
-  const first = nodes[0]
-  const last = nodes[nodes.length - 1]
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
-
-watch([navOpen, isMobile], async ([open, mobile]) => {
-  document.removeEventListener('keydown', onDrawerKeydown)
-  if (!mobile) return
-  if (open) {
-    await nextTick()
-    focusableNodes()[0]?.focus()
-    document.addEventListener('keydown', onDrawerKeydown)
-  } else {
-    await nextTick()
-    lastFocused?.focus()
-  }
-})
 
 async function onCommand(cmd: string) {
   if (cmd === 'logout') {
@@ -296,20 +255,6 @@ async function onCommand(cmd: string) {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-}
-.drawer-close {
-  position: absolute;
-  top: 12px;
-  right: 8px;
-  z-index: 1;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  color: var(--nx-sidebar-text);
-}
-.drawer-close:hover {
-  background: var(--nx-sidebar-hover);
-  color: var(--nx-sidebar-strong);
 }
 .brand {
   display: flex;
@@ -380,32 +325,50 @@ async function onCommand(cmd: string) {
   outline-offset: -2px;
 }
 
-/* ---------- 移动端：侧栏变滑出抽屉 ---------- */
-.aside-mobile {
-  position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  z-index: var(--nx-z-nav);
-  transform: translateX(-100%);
-  transition: transform var(--nx-dur-slow) var(--nx-ease);
+/* ---------- 平板/小屏笔记本：图标 + 短标签 ---------- */
+.aside-rail .brand {
+  padding: 16px 0;
 }
-.aside-mobile-open {
-  transform: translateX(0);
+.rail-menu {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 4px 8px;
+  overflow-y: auto;
 }
-.nav-mask {
-  position: fixed;
-  inset: 0;
-  z-index: var(--nx-z-nav-mask);
-  background: var(--nx-mask);
+.rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 58px;
+  padding: 6px 4px;
+  border-radius: var(--nx-radius-md);
+  color: var(--nx-sidebar-text);
+  font-size: 11px;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background-color var(--nx-dur-fast) var(--nx-ease),
+    color var(--nx-dur-fast) var(--nx-ease);
 }
-.mask-fade-enter-active,
-.mask-fade-leave-active {
-  transition: opacity var(--nx-dur-slow) var(--nx-ease);
+.rail-item :deep(.el-icon) {
+  font-size: 20px;
 }
-.mask-fade-enter-from,
-.mask-fade-leave-to {
-  opacity: 0;
+.rail-item:hover {
+  background: var(--nx-sidebar-hover);
+  color: var(--nx-sidebar-strong);
+}
+.rail-item.is-active {
+  background: var(--nx-sidebar-active-bg);
+  color: var(--nx-sidebar-active-text);
+  box-shadow: inset 3px 0 0 var(--nx-sidebar-accent);
+}
+.rail-item:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: -2px;
 }
 
 /* ---------- 顶栏 ---------- */
@@ -431,6 +394,9 @@ async function onCommand(cmd: string) {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+.density-slot {
+  display: inline-flex;
 }
 .collapse-btn {
   width: var(--el-component-size);
@@ -475,20 +441,69 @@ async function onCommand(cmd: string) {
   background: var(--nx-canvas);
   outline: none;
 }
+.main-phone {
+  padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+}
 
-@media (max-width: 800px) {
+/* ---------- 手机：底部主导航 ---------- */
+.bottom-nav {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--nx-z-nav);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: calc(58px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--nx-border);
+  background: var(--nx-surface);
+  box-shadow: 0 -4px 16px rgba(15, 36, 41, 0.06);
+}
+.bottom-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  border-radius: var(--nx-radius-md);
+  color: var(--nx-text-3);
+  font-size: 11px;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background-color var(--nx-dur-fast) var(--nx-ease),
+    color var(--nx-dur-fast) var(--nx-ease);
+}
+.bottom-item :deep(.el-icon) {
+  font-size: 21px;
+}
+.bottom-item:hover {
+  color: var(--nx-text);
+  background: var(--nx-hover);
+}
+.bottom-item.is-active {
+  color: var(--nx-accent);
+  background: var(--nx-accent-soft);
+  font-weight: 600;
+}
+.bottom-item:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 599px) {
   .header {
     padding: 0 12px;
   }
   .header-left {
-    gap: 8px;
+    gap: 0;
+  }
+  .header-right {
+    gap: 4px;
   }
   .page-title {
-    font-size: var(--nx-font-body);
-  }
-  .collapse-btn {
-    width: 40px;
-    height: 40px;
+    font-size: var(--nx-font-title);
   }
 }
 @media (max-width: 400px) {
@@ -498,7 +513,7 @@ async function onCommand(cmd: string) {
 }
 </style>
 
-<!-- 收起态（仅图标 64px）菜单项提示浮层渲染到 body，需非 scoped 才能命中 -->
+<!-- 收起态（仅图标）菜单项提示浮层渲染到 body，需非 scoped 才能命中 -->
 <style>
 .aside-menu-popup.el-popper {
   border: 1px solid var(--nx-border);

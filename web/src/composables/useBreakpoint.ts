@@ -7,6 +7,8 @@ const TABLET_MQ = '(max-width: 1400px)'
 const PHONE_MQ = '(max-width: 599px)'
 /** 宽屏断点：设置等双栏布局的下限；窄于此时走列表→详情，避免双栏挤成窄条 */
 const WIDE_MQ = '(min-width: 1100px)'
+/** 桌面断点：侧栏从图标栏切为完整侧栏 */
+const DESKTOP_MQ = '(min-width: 1280px)'
 
 /**
  * 全站断点（单一来源）：
@@ -16,6 +18,7 @@ const WIDE_MQ = '(min-width: 1100px)'
  * - desktop >1400：完整列
  * - phone   <600：设置等页面走「列表 → 详情」
  * - wide    ≥1100：设置等页面走左右双栏
+ * - nav     ≥1280：侧栏展开为完整导航
  * CSS 媒体查询与本文件的 800 / 1400 保持一致；1000 仅用于表格列收敛。
  *
  * 模块加载时同步读取一次 matchMedia：首帧渲染前就拿到正确断点，
@@ -26,12 +29,14 @@ const isCompact = ref(false)
 const isTablet = ref(false)
 const isPhone = ref(false)
 const isWide = ref(false)
+const isDesktop = ref(false)
 
 const mobileRO = readonly(isMobile)
 const compactRO = readonly(isCompact)
 const tabletRO = readonly(isTablet)
 const phoneRO = readonly(isPhone)
 const wideRO = readonly(isWide)
+const desktopRO = readonly(isDesktop)
 
 let initialized = false
 
@@ -45,6 +50,7 @@ function init() {
   const tabletMq = window.matchMedia(TABLET_MQ)
   const phoneMq = window.matchMedia(PHONE_MQ)
   const wideMq = window.matchMedia(WIDE_MQ)
+  const desktopMq = window.matchMedia(DESKTOP_MQ)
 
   const sync = () => {
     isMobile.value = mobileMq.matches
@@ -52,10 +58,11 @@ function init() {
     isTablet.value = tabletMq.matches
     isPhone.value = phoneMq.matches
     isWide.value = wideMq.matches
+    isDesktop.value = desktopMq.matches
   }
 
   sync()
-  for (const mq of [mobileMq, compactMq, tabletMq, phoneMq, wideMq]) {
+  for (const mq of [mobileMq, compactMq, tabletMq, phoneMq, wideMq, desktopMq]) {
     if (typeof mq.addEventListener === 'function') mq.addEventListener('change', sync)
     else mq.addListener(sync)
   }
@@ -71,5 +78,6 @@ export function useBreakpoint() {
     isTablet: tabletRO,
     isPhone: phoneRO,
     isWide: wideRO,
+    isDesktop: desktopRO,
   }
 }

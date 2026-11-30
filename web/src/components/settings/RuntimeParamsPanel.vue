@@ -1248,4 +1248,19 @@ html[data-density='relaxed'] .setting-row {
     display: none;
   }
 }
+/* 手机：保存条固定在底部导航上方，内容区留出可滚动空间 */
+@media (max-width: 599px) {
+  .runtime-panel {
+    padding-bottom: 72px;
+  }
+  .savebar {
+    position: fixed;
+    right: 0;
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    left: 0;
+    margin: 0;
+    padding: 10px 12px;
+    z-index: 5;
+  }
+}
 </style>
