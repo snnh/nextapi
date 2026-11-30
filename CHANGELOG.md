@@ -26,9 +26,9 @@
   （RUSTSEC-2026-0620）；`cargo audit` 当前无漏洞告警，余 3 条 unmaintained 提示。
 - **前端依赖审计**：`echarts` 升级到 6.1.0（修复 tooltip XSS）；Vite 5 → 7.3.8、
   `@vitejs/plugin-vue` 6、Vue 3.5.46、TypeScript 5.9.3、axios 1.21.1、Element Plus
-  2.14.9；`follow-redirects` 1.16.3、`source-map-js` 1.3.0 收紧。`npm audit --omit=dev`
-  当前 0 漏洞；完整审计仅剩 vue-tsc 2.x 的 3 条 dev-only moderate（3.x 对本项目表单
-  模板存在 `.value` 误判，暂保留 2.2.12）。
+  2.14.9；`follow-redirects` 1.16.3、`source-map-js` 1.3.0 收紧；`vue-tsc` 3.3.13
+  精确锁定（3.3.14 对静态组件属性中含 `//` 的模板存在 `.value` 误报回归）。
+  `npm audit` 完整审计当前 0 漏洞。
 - **管理 API 禁止缓存**：`/api/*` 与 `/healthz`、`/readyz` 返回 `Cache-Control: no-store`，
   避免登录 token、上游配置和探针结果被浏览器或中间缓存保存。
 
