@@ -1,6 +1,7 @@
 <template>
   <div class="page set-page" v-loading="settingsLoading">
-    <div class="page-head">
+    <!-- 宽屏：页级说明与刷新；手机/平板把刷新放进首页工具条/详情头部 -->
+    <div v-if="isWide" class="page-head">
       <div class="page-head-copy">
         <p class="page-desc">
           集中管理运行参数、代理、更新检查、审计与安全设置。热生效项保存后立即应用，标注「下次启动」的项需重启服务。
@@ -17,24 +18,111 @@
       </div>
     </div>
 
-    <div class="settings-layout">
-      <SectionNav
-        v-model:list-open="navListOpen"
+    <!-- 初始加载失败：列表页和详情页都要能看到 -->
+    <el-alert v-if="loadError" class="load-error" type="error" show-icon :closable="false">
+      <div class="load-error-body">
+        <span class="err-text">设置加载失败：{{ loadError }}</span>
+        <el-button size="small" type="primary" plain :loading="settingsLoading" @click="loadSettings">
+          重试
+        </el-button>
+      </div>
+    </el-alert>
+
+    <!-- 手机/平板：设置首页（分组列表） -->
+    <div v-if="showHome" class="settings-home">
+      <div class="settings-home-tools">
+        <el-input
+          v-model="keyword"
+          class="settings-search"
+          clearable
+          :prefix-icon="Search"
+          placeholder="搜索设置"
+          aria-label="搜索设置"
+        />
+        <el-button
+          class="settings-refresh"
+          :icon="Refresh"
+          :loading="settingsLoading"
+          circle
+          title="刷新设置"
+          aria-label="刷新设置"
+          @click="refreshSettings"
+        />
+      </div>
+
+      <div v-if="settings.length" class="settings-summary" aria-label="设置项概览">
+        <span><b>{{ settings.length }}</b> 项可配置</span>
+        <span>热生效 <b>{{ hotCount }}</b></span>
+        <span v-if="restartCount">需重启 <b>{{ restartCount }}</b></span>
+        <span v-if="envCount">环境锁定 <b>{{ envCount }}</b></span>
+      </div>
+
+      <SettingsNav
+        v-if="filteredNavItems.length"
+        :items="filteredNavItems"
+        active=""
+        @select="onNavSelect"
+      />
+      <EmptyState
+        v-else
+        title="没有匹配的设置"
+        description="换个关键词，或清空搜索查看全部分类。"
+        :icon="Search"
+      >
+        <template #actions>
+          <el-button @click="keyword = ''">清空搜索</el-button>
+        </template>
+      </EmptyState>
+
+      <p class="settings-home-hint">
+        运行参数保存后立即生效；标注「下次启动」的项需重启服务。
+      </p>
+    </div>
+
+    <!-- 宽屏双栏 / 窄屏详情 -->
+    <div v-if="showContent" class="settings-layout" :class="{ 'is-wide': isWide }">
+      <SettingsNav
+        v-if="isWide"
+        class="settings-side"
         :items="navItems"
         :active="activeTab"
         @select="onNavSelect"
       />
 
-      <div v-if="!isCompact || !navListOpen" class="settings-content page-card">
-        <!-- 初始加载失败：错误条 + 重试 -->
-        <el-alert v-if="loadError" class="load-error" type="error" show-icon :closable="false">
-          <div class="load-error-body">
-            <span class="err-text">运行参数加载失败：{{ loadError }}</span>
-            <el-button size="small" type="primary" plain :loading="settingsLoading" @click="loadSettings">
-              重试
-            </el-button>
+      <div class="settings-content">
+        <div class="settings-detail-head" :class="{ 'is-wide': isWide }">
+          <!-- 手机/平板：返回 + 刷新 -->
+          <div v-if="!isWide" class="settings-detail-bar">
+            <el-button class="settings-back" link :icon="ArrowLeft" @click="goHome">全部设置</el-button>
+            <el-button
+              :icon="Refresh"
+              :loading="settingsLoading"
+              circle
+              title="刷新设置"
+              aria-label="刷新设置"
+              @click="refreshSettings"
+            />
           </div>
-        </el-alert>
+
+          <div class="settings-detail-title">
+            <span class="settings-detail-icon">
+              <el-icon><component :is="currentTab.icon" /></el-icon>
+            </span>
+            <div class="settings-detail-copy">
+              <h2>{{ currentTab.label }}</h2>
+              <p>{{ currentTab.summary }}</p>
+            </div>
+            <el-tag
+              v-if="activeTab === 'runtime' && runtimeDirty > 0"
+              class="settings-dirty"
+              size="small"
+              type="warning"
+              effect="plain"
+            >
+              未保存 {{ runtimeDirty }}
+            </el-tag>
+          </div>
+        </div>
 
         <div v-if="visited.has('runtime')" v-show="activeTab === 'runtime'">
           <RuntimeParamsPanel
@@ -66,15 +154,26 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import type { Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { Connection, Document, Lock, Monitor, Operation, Refresh } from '@element-plus/icons-vue'
-import { settingsApi } from '@/api'
+import {
+  ArrowLeft,
+  Connection,
+  Document,
+  Lock,
+  Monitor,
+  Operation,
+  Refresh,
+  Search,
+} from '@element-plus/icons-vue'
+import { authApi, settingsApi } from '@/api'
 import { errMsg } from '@/api/http'
 import type { SettingItem } from '@/api/types'
 import { STARTUP_ONLY_KEYS } from '@/components/settings/fields'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import SectionNav, { type SectionNavItem } from '@/components/common/SectionNav.vue'
+import SettingsNav, { type SettingsNavItem } from '@/components/settings/SettingsNav.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import RuntimeParamsPanel from '@/components/settings/RuntimeParamsPanel.vue'
 import ProxyPanel from '@/components/settings/ProxyPanel.vue'
 import UpdateCheckPanel from '@/components/settings/UpdateCheckPanel.vue'
@@ -82,56 +181,177 @@ import AuditPanel from '@/components/settings/AuditPanel.vue'
 import SystemInfoPanel from '@/components/settings/SystemInfoPanel.vue'
 import TotpPanel from '@/components/settings/TotpPanel.vue'
 
-/** 设置分类名，用于左侧导航与 ?tab= 深链恢复 */
+/** 设置分类名，用于侧栏/列表与 ?tab= 深链恢复 */
 const TAB_NAMES = ['runtime', 'proxy', 'update', 'audit', 'security', 'system'] as const
 type TabName = (typeof TAB_NAMES)[number]
+
+interface SettingsTab {
+  name: TabName
+  label: string
+  icon: Component
+  group: 'config' | 'ops' | 'system'
+  summary: string
+  /** 设置首页搜索的补充关键词 */
+  keywords: string
+}
+
+const SETTINGS_TABS: readonly SettingsTab[] = [
+  {
+    name: 'runtime',
+    label: '运行参数',
+    icon: Operation,
+    group: 'config',
+    summary: '网关、日志、计费等运行项',
+    keywords: '网关 日志 计费 参数 端口 并发 超时',
+  },
+  {
+    name: 'proxy',
+    label: '代理管理',
+    icon: Connection,
+    group: 'config',
+    summary: '出站代理与直连规则',
+    keywords: '代理 直连 出站 网络',
+  },
+  {
+    name: 'update',
+    label: '更新检查',
+    icon: Refresh,
+    group: 'ops',
+    summary: '版本检查频率与来源',
+    keywords: '版本 更新 升级 GitHub',
+  },
+  {
+    name: 'audit',
+    label: '审计日志',
+    icon: Document,
+    group: 'ops',
+    summary: '管理端操作记录',
+    keywords: '审计 操作 登录 记录 日志',
+  },
+  {
+    name: 'security',
+    label: '安全',
+    icon: Lock,
+    group: 'system',
+    summary: '两步验证与登录保护',
+    keywords: '安全 密码 二次验证 TOTP 登录 验证码',
+  },
+  {
+    name: 'system',
+    label: '系统',
+    icon: Monitor,
+    group: 'system',
+    summary: '版本、运行环境与反向代理诊断',
+    keywords: '版本 运行环境 反向代理 诊断 状态 数据库 修改密码',
+  },
+]
 
 const route = useRoute()
 const router = useRouter()
 
-const SETTINGS_TABS = [
-  { name: 'runtime', label: '运行参数', icon: Operation, group: 'config', summary: '网关、日志、计费等运行项' },
-  { name: 'proxy', label: '代理管理', icon: Connection, group: 'config', summary: '出站代理与场景开关' },
-  { name: 'update', label: '更新检查', icon: Refresh, group: 'ops', summary: '版本检查频率与来源' },
-  { name: 'audit', label: '审计日志', icon: Document, group: 'ops', summary: '管理操作记录' },
-  { name: 'security', label: '安全', icon: Lock, group: 'system', summary: '两步验证与登录保护' },
-  { name: 'system', label: '系统', icon: Monitor, group: 'system', summary: '版本与运行环境' },
-] as const
+const { isWide } = useBreakpoint()
 
 const runtimePanelRef = ref<InstanceType<typeof RuntimeParamsPanel> | null>(null)
 const runtimeDirty = ref(0)
 const activeTab = ref<TabName>('runtime')
-/** 窄屏：是否停在分类列表（false 时显示当前分类详情） */
+/** 窄屏是否停在分类列表；宽屏忽略此值 */
 const navListOpen = ref(true)
-const { isCompact } = useBreakpoint()
-/** 二级导航数据（桌面竖列 / 窄屏卡片共用；运行参数带未保存计数徽标） */
-const navItems = computed<SectionNavItem[]>(() =>
-  SETTINGS_TABS.map((t) => ({
-    key: t.name,
-    label: t.label,
-    icon: t.icon,
-    desc: t.summary,
-    group: t.group,
-    badge: t.name === 'runtime' && runtimeDirty.value > 0 ? runtimeDirty.value : undefined,
-    badgeTitle: `${runtimeDirty.value} 项未保存`,
-  })),
-)
+const keyword = ref('')
+const totpEnabled = ref<boolean | null>(null)
+
 /** 已访问过的分类才挂载，避免一次性渲染全部设置面板 */
 const visited = reactive(new Set<TabName>(['runtime']))
 const settings = ref<SettingItem[]>([])
 const settingsLoading = ref(false)
 const loadError = ref('')
 
+const showHome = computed(() => !isWide.value && navListOpen.value)
+const showContent = computed(() => isWide.value || !navListOpen.value)
+
+const currentTab = computed<SettingsTab>(
+  () => SETTINGS_TABS.find((t) => t.name === activeTab.value) ?? SETTINGS_TABS[0],
+)
+
 const needsRestart = (it: SettingItem) => it.restart_required || STARTUP_ONLY_KEYS.has(it.key)
 const hotCount = computed(() => settings.value.filter((it) => !needsRestart(it)).length)
 const restartCount = computed(() => settings.value.filter((it) => needsRestart(it)).length)
 const envCount = computed(() => settings.value.filter((it) => it.source === 'env').length)
 
-/** 从 URL query 解析初始页签，非法/缺失回退 runtime */
-function tabFromQuery(): TabName {
+const defaultProxyId = computed(() => {
+  const v = settings.value.find((it) => it.key === 'proxy.default_proxy_id')?.value
+  return typeof v === 'string' ? v.trim() : ''
+})
+
+const updateEnabled = computed(() => {
+  const v = settings.value.find((it) => it.key === 'update_check.enabled')?.value
+  return v === true || v === 'true'
+})
+
+/** 分类行尾状态：只展示已有数据，避免为了状态额外请求一堆接口 */
+function categoryStatus(t: SettingsTab): Pick<SettingsNavItem, 'status' | 'tone'> {
+  if (t.name === 'runtime') {
+    if (runtimeDirty.value > 0) return { status: `未保存 ${runtimeDirty.value}`, tone: 'warning' }
+    return settings.value.length ? { status: `${settings.value.length} 项`, tone: 'neutral' } : {}
+  }
+  if (t.name === 'proxy') {
+    if (!settings.value.length) return {}
+    return defaultProxyId.value
+      ? { status: '默认代理已设', tone: 'success' }
+      : { status: '默认直连', tone: 'neutral' }
+  }
+  if (t.name === 'update') {
+    if (!settings.value.length) return {}
+    return updateEnabled.value
+      ? { status: '自动检查开', tone: 'success' }
+      : { status: '自动检查关', tone: 'neutral' }
+  }
+  if (t.name === 'security') {
+    if (totpEnabled.value === null) return {}
+    return totpEnabled.value
+      ? { status: '已启用', tone: 'success' }
+      : { status: '未启用', tone: 'warning' }
+  }
+  return {}
+}
+
+const navItems = computed<SettingsNavItem[]>(() =>
+  SETTINGS_TABS.map((t) => ({
+    key: t.name,
+    label: t.label,
+    icon: t.icon,
+    desc: t.summary,
+    group: t.group,
+    ...categoryStatus(t),
+  })),
+)
+
+const filteredNavItems = computed<SettingsNavItem[]>(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return navItems.value
+  return navItems.value.filter((it) => {
+    const tab = SETTINGS_TABS.find((t) => t.name === it.key)
+    const haystack = `${it.label} ${it.desc ?? ''} ${tab?.keywords ?? ''}`.toLowerCase()
+    return haystack.includes(q)
+  })
+})
+
+/** 从 URL query 解析页签；非法或缺失返回 null */
+function tabFromQuery(): TabName | null {
   const raw = route.query.tab
   const v = typeof raw === 'string' ? raw : ''
-  return (TAB_NAMES as readonly string[]).includes(v) ? (v as TabName) : 'runtime'
+  return (TAB_NAMES as readonly string[]).includes(v) ? (v as TabName) : null
+}
+
+function queryWithoutTab() {
+  const q = { ...route.query }
+  delete q.tab
+  return q
+}
+
+function scrollMainTop() {
+  nextTick(() => {
+    document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' })
+  })
 }
 
 async function loadSettings() {
@@ -143,6 +363,16 @@ async function loadSettings() {
     loadError.value = errMsg(e)
   } finally {
     settingsLoading.value = false
+  }
+}
+
+/** 侧栏行尾的安全状态；失败静默，不影响设置页主体 */
+async function loadTotpStatus() {
+  try {
+    const s = await authApi.totpStatus()
+    totpEnabled.value = !!s.enabled
+  } catch {
+    totpEnabled.value = null
   }
 }
 
@@ -167,20 +397,13 @@ async function refreshSettings() {
   await loadSettings()
 }
 
-/** 页签同步到 URL query（刷新 / 深链保持） */
-watch(activeTab, (v) => {
-  if (route.query.tab === v) return
-  router.replace({ query: { ...route.query, tab: v } })
-})
-
-/** 切换页签前：运行参数有未保存修改时二次确认 */
-async function onBeforeLeave(newName: string | number): Promise<boolean> {
-  if (newName === activeTab.value) return true
+/** 分类间切换：未保存修改仍保留在已挂载的面板里，只做提醒不强制丢弃 */
+async function onBeforeLeave(): Promise<boolean> {
   const dirty = runtimePanelRef.value?.isDirty ?? false
   if (!dirty) return true
   try {
     await ElMessageBox.confirm(
-      '「运行参数」存在未保存的修改，建议先保存。仍要切换到其他页签吗？',
+      '「运行参数」存在未保存的修改，切换后仍会保留，但不会自动保存。仍要切换吗？',
       '未保存的修改',
       {
         type: 'warning',
@@ -195,21 +418,59 @@ async function onBeforeLeave(newName: string | number): Promise<boolean> {
   }
 }
 
-/** 切换设置分类；运行参数有未保存改动时先确认。返回是否切换成功 */
+/** 返回设置列表：同样保留已挂载的运行参数面板，不丢未保存修改 */
+async function onBeforeHome(): Promise<boolean> {
+  const dirty = runtimePanelRef.value?.isDirty ?? false
+  if (!dirty) return true
+  try {
+    await ElMessageBox.confirm(
+      '「运行参数」存在未保存的修改，返回列表后仍会保留，可稍后继续编辑。仍要返回吗？',
+      '未保存的修改',
+      {
+        type: 'warning',
+        confirmButtonText: '返回列表',
+        cancelButtonText: '继续编辑',
+        closeOnClickModal: false,
+      },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 切换设置分类；返回是否切换成功 */
 async function switchTab(name: TabName): Promise<boolean> {
   if (name === activeTab.value) return true
-  if (!(await onBeforeLeave(name))) return false
+  if (!(await onBeforeLeave())) return false
   activeTab.value = name
   visited.add(name)
   return true
 }
 
-/** 窄屏点分类卡片：切换成功才收起列表进入详情（未保存确认可拦下） */
+/** 选择分类：窄屏列表 → 详情，宽屏只切换右侧内容 */
 async function onNavSelect(name: string) {
-  if (!(await switchTab(name as TabName))) return
-  navListOpen.value = false
-  // 列表可能已经滚动过，进入详情回到顶部
-  nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+  if (!(TAB_NAMES as readonly string[]).includes(name)) return
+  const target = name as TabName
+  const fromHome = !isWide.value && navListOpen.value
+  if (!(await switchTab(target))) return
+
+  if (isWide.value) {
+    await router.replace({ query: { ...route.query, tab: target } })
+  } else {
+    navListOpen.value = false
+    if (fromHome) await router.push({ query: { ...route.query, tab: target } })
+    else await router.replace({ query: { ...route.query, tab: target } })
+  }
+  scrollMainTop()
+}
+
+/** 返回设置首页：用 replace 保证「全部设置」始终回到列表，而不是上一条分类 */
+async function goHome() {
+  if (!(await onBeforeHome())) return
+  navListOpen.value = true
+  await router.replace({ query: queryWithoutTab() })
+  scrollMainTop()
 }
 
 /** 离开设置页时同样保护未保存修改（SPA 路由跳转） */
@@ -232,21 +493,45 @@ onBeforeRouteLeave(async () => {
   }
 })
 
+/** 浏览器前进/后退或外部深链改变 ?tab 时，同步列表/详情形态 */
+watch(
+  () => route.query.tab,
+  (raw) => {
+    const v = typeof raw === 'string' && (TAB_NAMES as readonly string[]).includes(raw)
+      ? (raw as TabName)
+      : null
+    if (v) {
+      if (v !== activeTab.value) {
+        activeTab.value = v
+        visited.add(v)
+      }
+      if (!isWide.value) navListOpen.value = false
+      return
+    }
+    if (!isWide.value) navListOpen.value = true
+  },
+)
+
+// 从宽屏缩到平板/手机时，按 URL 决定停在列表还是详情
+watch(isWide, (wide) => {
+  if (!wide) navListOpen.value = !tabFromQuery()
+})
+
 onMounted(() => {
-  // 深链 / 刷新恢复页签
   const initial = tabFromQuery()
   const raw = route.query.tab
   // query 中存在但非法 → 移除 tab 参数避免污染 URL
-  if (typeof raw === 'string' && raw !== initial) {
-    const q = { ...route.query }
-    delete q.tab
-    router.replace({ query: q })
+  if (typeof raw === 'string' && !initial) {
+    void router.replace({ query: queryWithoutTab() })
   }
-  activeTab.value = initial
-  visited.add(initial)
-  // 窄屏从深链（合法 tab）进入时，直接展示详情而不是分类列表
-  if (isCompact.value && raw === initial) navListOpen.value = false
-  loadSettings()
+  if (initial) {
+    activeTab.value = initial
+    visited.add(initial)
+  }
+  // 窄屏：无 tab 时停在分组列表；深链/刷新带 tab 时直接进入详情
+  if (!isWide.value) navListOpen.value = !initial
+  void loadSettings()
+  void loadTotpStatus()
 })
 </script>
 
@@ -257,41 +542,202 @@ onMounted(() => {
 .page-head-summary {
   margin-top: 6px;
 }
-.settings-layout {
-  display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-.settings-content {
-  min-width: 0;
-  margin-bottom: 0;
+
+/* ---------- 手机/平板设置首页 ---------- */
+.settings-home {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
 }
 
-@media (max-width: 1000px) {
-  .settings-layout {
-    grid-template-columns: 1fr;
-  }
-  /* 手机：页头说明可省，卡片内边距收紧 */
-  .set-page :deep(.page-desc) {
-    display: none;
-  }
-  .settings-content {
-    padding: var(--nx-space-4);
-  }
+.settings-home-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  margin-bottom: var(--nx-space-3);
 }
+
+.settings-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-refresh {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.settings-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 var(--nx-space-4);
+  padding: 0 4px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-summary b {
+  color: var(--nx-text-2);
+  font-weight: 600;
+}
+
+.settings-home-hint {
+  margin: var(--nx-space-4) 4px 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+
+/* ---------- 宽屏双栏 / 窄屏详情 ---------- */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: var(--nx-space-5);
+  align-items: start;
+}
+
+.settings-layout:not(.is-wide) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-side {
+  min-width: 0;
+}
+
+.settings-content {
+  min-width: 0;
+}
+
+.settings-detail-head {
+  margin-bottom: var(--nx-space-4);
+}
+
+.settings-detail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nx-space-2);
+  margin-bottom: 2px;
+}
+
+.settings-back {
+  min-height: 36px;
+  padding-left: 0;
+  font-size: var(--nx-font-small);
+}
+
+.settings-detail-title {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-3);
+  min-width: 0;
+}
+
+.settings-detail-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--nx-accent-soft);
+  color: var(--nx-accent);
+  font-size: var(--nx-font-lg);
+}
+
+.settings-detail-copy {
+  min-width: 0;
+}
+
+.settings-detail-copy h2 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.settings-detail-copy p {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-dirty {
+  flex: none;
+  margin-left: auto;
+}
+
 .load-error {
-  margin-bottom: 14px;
+  margin-bottom: var(--nx-space-4);
 }
+
 .load-error-body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--nx-space-3);
   width: 100%;
 }
+
 .err-text {
   font-size: var(--nx-font-small);
   word-break: break-all;
+}
+
+@media (max-width: 1099px) {
+  /* 详情头部吸顶：滚到表单深处仍能看到当前分类与返回入口 */
+  .settings-detail-head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin: 0 0 var(--nx-space-4);
+    padding: 4px 0 10px;
+    background: var(--nx-canvas);
+  }
+
+  .settings-content {
+    padding-bottom: calc(var(--nx-space-6) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 599px) {
+  .settings-home {
+    max-width: none;
+  }
+
+  .settings-summary {
+    gap: 3px 12px;
+  }
+
+  .settings-detail-title {
+    gap: 10px;
+  }
+
+  .settings-detail-icon {
+    width: 38px;
+    height: 38px;
+  }
+
+  .settings-detail-copy h2 {
+    font-size: var(--nx-font-title);
+  }
+
+  .settings-detail-copy p {
+    max-width: 60vw;
+  }
+
+  .load-error-body {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
 </style>

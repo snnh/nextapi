@@ -3,6 +3,10 @@ import { readonly, ref } from 'vue'
 const MOBILE_MQ = '(max-width: 800px)'
 const COMPACT_MQ = '(max-width: 1000px)'
 const TABLET_MQ = '(max-width: 1400px)'
+/** 手机断点：设置页等需要严格区分手机/平板的页面使用 */
+const PHONE_MQ = '(max-width: 599px)'
+/** 宽屏断点：设置等双栏布局的下限；窄于此时走列表→详情，避免双栏挤成窄条 */
+const WIDE_MQ = '(min-width: 1100px)'
 
 /**
  * 全站断点（单一来源）：
@@ -10,6 +14,8 @@ const TABLET_MQ = '(max-width: 1400px)'
  * - compact ≤1000：平板窄区间，表格再隐藏低优先列
  * - tablet  ≤1400：紧凑表格列，隐藏次要列
  * - desktop >1400：完整列
+ * - phone   <600：设置等页面走「列表 → 详情」
+ * - wide    ≥1100：设置等页面走左右双栏
  * CSS 媒体查询与本文件的 800 / 1400 保持一致；1000 仅用于表格列收敛。
  *
  * 模块加载时同步读取一次 matchMedia：首帧渲染前就拿到正确断点，
@@ -18,10 +24,14 @@ const TABLET_MQ = '(max-width: 1400px)'
 const isMobile = ref(false)
 const isCompact = ref(false)
 const isTablet = ref(false)
+const isPhone = ref(false)
+const isWide = ref(false)
 
 const mobileRO = readonly(isMobile)
 const compactRO = readonly(isCompact)
 const tabletRO = readonly(isTablet)
+const phoneRO = readonly(isPhone)
+const wideRO = readonly(isWide)
 
 let initialized = false
 
@@ -33,15 +43,19 @@ function init() {
   const mobileMq = window.matchMedia(MOBILE_MQ)
   const compactMq = window.matchMedia(COMPACT_MQ)
   const tabletMq = window.matchMedia(TABLET_MQ)
+  const phoneMq = window.matchMedia(PHONE_MQ)
+  const wideMq = window.matchMedia(WIDE_MQ)
 
   const sync = () => {
     isMobile.value = mobileMq.matches
     isCompact.value = compactMq.matches
     isTablet.value = tabletMq.matches
+    isPhone.value = phoneMq.matches
+    isWide.value = wideMq.matches
   }
 
   sync()
-  for (const mq of [mobileMq, compactMq, tabletMq]) {
+  for (const mq of [mobileMq, compactMq, tabletMq, phoneMq, wideMq]) {
     if (typeof mq.addEventListener === 'function') mq.addEventListener('change', sync)
     else mq.addListener(sync)
   }
@@ -55,5 +69,7 @@ export function useBreakpoint() {
     isMobile: mobileRO,
     isCompact: compactRO,
     isTablet: tabletRO,
+    isPhone: phoneRO,
+    isWide: wideRO,
   }
 }

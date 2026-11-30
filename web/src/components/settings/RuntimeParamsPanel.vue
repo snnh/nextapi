@@ -1195,7 +1195,7 @@ html[data-density='relaxed'] .setting-row {
 /* ---------------------------------------------------------------------------
    响应式：≤1400 单列；≤1000 收紧分组说明；≤800 工具栏与控件全宽
    --------------------------------------------------------------------------- */
-@media (max-width: 1000px) {
+@media (max-width: 1399px) {
   .setting-row {
     grid-template-columns: 1fr;
     gap: 9px;
@@ -1207,7 +1207,7 @@ html[data-density='relaxed'] .setting-row {
     justify-content: flex-start;
   }
 }
-@media (max-width: 1000px) {
+@media (max-width: 1399px) {
   .group-desc {
     display: none;
   }
