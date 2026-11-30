@@ -171,7 +171,7 @@ fx_rates:
 fx_auto_fetch:
   enabled: true
   provider: "frankfurter"           # frankfurter|ecb|custom
-  base: "USD"
+  base: "USD"                      # custom 时为域名/路径（仅 https，禁止内网/回环地址）
   symbols: ["CNY"]
   refresh_interval_minutes: 60
   cache_ttl_minutes: 60

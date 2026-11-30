@@ -306,6 +306,15 @@ pub async fn fetch_and_store(
     cfg: &crate::config::FxAutoFetchCfg,
 ) -> ApiResult<serde_json::Value> {
     let timeout = std::time::Duration::from_secs(cfg.timeout_secs.max(1));
+    // custom provider 的 base 由管理员配置，仍按出站 URL 做 SSRF 校验：
+    // 禁止 http、回环、私网、云元数据等地址；否则汇率刷新可被用作内网探测。
+    let custom_url = if cfg.provider == "custom" {
+        let url = format!("https://{}", cfg.base);
+        crate::netguard::check_outbound_url(&url).await?;
+        Some(url)
+    } else {
+        None
+    };
     let (pairs, prices): (Vec<String>, Vec<(String, String, Decimal)>) = match cfg.provider.as_str()
     {
         "ecb" => {
@@ -315,15 +324,13 @@ pub async fn fetch_and_store(
         }
         _ => {
             // frankfurter（默认）与 custom：同形状 JSON，仅 URL 不同。
-            let url = if cfg.provider == "custom" {
-                format!("https://{}", cfg.base)
-            } else {
+            let url = custom_url.unwrap_or_else(|| {
                 format!(
                     "https://api.frankfurter.app/latest?base={}&symbols={}",
                     cfg.base,
                     cfg.symbols.join(",")
                 )
-            };
+            });
             let bytes = fetch_bytes(client, &url, timeout).await?;
             let json: serde_json::Value = serde_json::from_slice(&bytes)
                 .map_err(|e| ApiError::internal(format!("汇率 JSON 解析失败: {e}")))?;

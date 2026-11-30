@@ -319,6 +319,14 @@ async fn test_proxy(
     }
 
     let probe_url = state.hot.load().proxy.probe_url.clone();
+    // 探测地址虽由管理员配置，仍拒绝 http/内网/回环：避免代理测试端点被当作内网探测器。
+    if let Err(e) = crate::netguard::check_outbound_url(&probe_url).await {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "latency_ms": 0u64,
+            "error": e.to_string(),
+        })));
+    }
 
     // 代理 URL 解析失败 / Client 构建失败 → ok:false + error（不发探测请求）。
     let proxy = match reqwest::Proxy::all(row.proxy_url()) {
