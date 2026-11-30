@@ -23,7 +23,9 @@
   `session_version`（旧 token 立即失效）；OAuth 新窗口加 `noopener,noreferrer`；
   `X-Forwarded-Prefix` 拒绝协议相对/点段/百分号编码前缀。
 - **依赖审计**：`curve25519-dalek` 升级到 5.1.0，修复 AVX-512 标量乘法缺陷
-  （RUSTSEC-2026-0620）；`cargo audit` 当前无漏洞告警，余 3 条 unmaintained 提示。
+  （RUSTSEC-2026-0620）；`sha2` 升级到 0.11.3，修复 yanked 版本；`cargo audit`
+  当前无漏洞告警，余 3 条 unmaintained 提示（chrono / chrono-tz / unsafe-libyaml，
+  暂无修复版本）。
 - **前端依赖审计**：`echarts` 升级到 6.1.0（修复 tooltip XSS）；Vite 5 → 7.3.8、
   `@vitejs/plugin-vue` 6、Vue 3.5.46、TypeScript 5.9.3、axios 1.21.1、Element Plus
   2.14.9；`follow-redirects` 1.16.3、`source-map-js` 1.3.0 收紧；`vue-tsc` 3.3.13
