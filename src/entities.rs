@@ -139,6 +139,14 @@ impl UpstreamRow {
             .unwrap_or(true)
     }
 
+    /// 是否转发客户端的 `openai-beta` 头（默认 true；兼容渠道不接受时置 false）。
+    pub fn forward_openai_beta(&self) -> bool {
+        self.extra
+            .get("forward_openai_beta")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+    }
+
     /// Anthropic API 版本头：extra.anthropic_version 覆盖 > 全局默认（gateway.anthropic_version）。
     /// 官方按日期发版（如 2026-10-21），支持不发版随时调整某个渠道。
     pub fn anthropic_version<'a>(&'a self, fallback: &'a str) -> &'a str {
@@ -601,6 +609,8 @@ mod base_url_tests {
         assert!(up(serde_json::json!({})).forward_anthropic_beta());
         assert!(!up(serde_json::json!({"forward_anthropic_beta": false})).forward_anthropic_beta());
         assert!(up(serde_json::json!({"forward_anthropic_beta": true})).forward_anthropic_beta());
+        assert!(up(serde_json::json!({})).forward_openai_beta());
+        assert!(!up(serde_json::json!({"forward_openai_beta": false})).forward_openai_beta());
     }
 
     #[test]

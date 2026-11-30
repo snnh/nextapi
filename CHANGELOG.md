@@ -23,8 +23,20 @@
     可直接走 `/v1/images/generations`。
 - **Anthropic 兼容渠道**：默认透传客户端 `anthropic-beta`（prompt caching、context
   editing 等），渠道可用 `extra.forward_anthropic_beta=false` 关闭。
+- **各渠道官方工具透传**：识别 OpenAI Chat/Responses、Anthropic、Gemini 的原生工具
+  （web search、code execution、computer use 等），以及 DeepSeek 的 `deepseek_web_search` /
+  `deepseek_read_url`；带官方工具的请求只路由到支持入口协议的上游，同协议原样透传
+  `tools` / `tool_choice` / `toolConfig` 与工具响应事件，不再静默丢弃后走转换。多轮请求
+  只带 `server_tool_use` / `web_search_call` / Chat `server_tool_calls` /
+  `codeExecutionResult` 等官方工具产物时同样识别。无同协议上游时返回 503 并说明原因。
 
 ### Changed
+- **透传链路补强**：
+  - 请求侧固定发送匹配流式/非流式的 `Accept`；`openai-beta` 与 `anthropic-beta` 一样默认
+    透传，渠道可分别关闭。
+  - 成功响应透传上游安全头：`Retry-After`、`x-ratelimit-*`、`anthropic-ratelimit-*`；
+    上游 request-id 以 `x-upstream-request-id` 暴露，不覆盖网关 `x-request-id`。
+  - 不复制 `set-cookie`、`content-length`、`transfer-encoding` 等敏感/语义头。
 - **参数整形支持模型级 `by_model`**：同一渠道混用多代模型时按最长通配匹配覆盖，
   未命中的模型继续使用渠道级声明。
 - **不主动添加默认上限**：仅保留 Anthropic `max_tokens` 协议必填的既有 65536 兜底；

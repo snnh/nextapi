@@ -30,6 +30,7 @@ use crate::media::{self, ImageApi, ImageOutcome};
 use crate::metrics::RequestLabels;
 use crate::protocol;
 use crate::protocol::ir::Protocol;
+use crate::protocol::server_tools;
 use crate::protocol::{error_from_ir, error_to_ir, ConvCtx, ConvertError, IrError};
 use crate::routing;
 use crate::state::AppState;
@@ -114,8 +115,15 @@ struct Outbound {
 
 /// 执行结果。
 enum ExecOutcome {
-    Json(serde_json::Value),
-    Stream(upstream::StreamSource),
+    Json {
+        body: serde_json::Value,
+        /// 上游响应头（WS 字节流为空），用于透传限流/请求 ID 等安全头。
+        headers: HeaderMap,
+    },
+    Stream {
+        source: upstream::StreamSource,
+        headers: HeaderMap,
+    },
 }
 
 /// Codex 渠道（kind='codex'）请求上下文：OAuth 凭证 + 指纹身份 + 整形后的请求。
@@ -167,11 +175,17 @@ async fn codex_ws_exec(
     req.idle_timeout = (idle_timeout_ms > 0).then(|| Duration::from_millis(idle_timeout_ms as u64));
     if stream {
         let bytes = codex_ws::execute_stream(req).await?;
-        Ok(ExecOutcome::Stream(upstream::StreamSource::Bytes(bytes)))
+        Ok(ExecOutcome::Stream {
+            source: upstream::StreamSource::Bytes(bytes),
+            headers: HeaderMap::new(),
+        })
     } else {
         codex_ws::execute_nonstream(req)
             .await
-            .map(ExecOutcome::Json)
+            .map(|body| ExecOutcome::Json {
+                body,
+                headers: HeaderMap::new(),
+            })
     }
 }
 
@@ -214,7 +228,11 @@ async fn exec_http(
             }
             None => upstream::execute_stream(client, url, headers, body, stream_timeout_ms).await?,
         };
-        Ok(ExecOutcome::Stream(upstream::StreamSource::Http(resp)))
+        let headers = resp.headers().clone();
+        Ok(ExecOutcome::Stream {
+            source: upstream::StreamSource::Http(resp),
+            headers,
+        })
     } else if codex_aggregate {
         // Codex 后端仅流式：非流式入口走流式收取 + 聚合 response.completed 帧。
         let resp = match on_headers {
@@ -224,13 +242,14 @@ async fn exec_http(
             }
             None => upstream::execute_stream(client, url, headers, body, timeout_ms).await?,
         };
+        let headers = resp.headers().clone();
         crate::upstream::codex::aggregate_stream_to_json(resp)
             .await
-            .map(ExecOutcome::Json)
+            .map(|body| ExecOutcome::Json { body, headers })
     } else {
-        upstream::execute_nonstream(client, url, headers, body, timeout_ms)
+        upstream::execute_nonstream_with_headers(client, url, headers, body, timeout_ms)
             .await
-            .map(ExecOutcome::Json)
+            .map(|(headers, body)| ExecOutcome::Json { body, headers })
     }
 }
 
@@ -710,6 +729,7 @@ fn required_caps(body: &serde_json::Value, stream: bool) -> crate::entities::Req
     }
     req
 }
+
 /// 是否流式请求：Gemini 以路径 action 判定，其余以 body["stream"] 判定。
 fn is_stream(body: &serde_json::Value, gemini_stream: Option<bool>) -> bool {
     match gemini_stream {
@@ -988,6 +1008,32 @@ fn add_ratelimit_headers(resp: &mut Response, rl: Option<(u32, u32)>) {
         }
         if let Ok(v) = header::HeaderValue::from_str(&remaining.to_string()) {
             h.insert(HDR_RL_REMAINING, v);
+        }
+    }
+}
+
+/// 透传上游响应头中的安全子集：限流窗口、Retry-After 与上游 request-id。
+///
+/// 不复制 `content-*` / `transfer-encoding` / `connection` / `set-cookie` 等会改变
+/// 网关响应语义或泄露上游会话的头；上游 request-id 改名为 `x-upstream-request-id`，
+/// 避免覆盖网关自己的 `x-request-id`。
+fn apply_upstream_response_headers(resp: &mut Response, upstream: &HeaderMap) {
+    const UPSTREAM_RID: &str = "x-upstream-request-id";
+    if !resp.headers().contains_key(UPSTREAM_RID) {
+        if let Some(v) = upstream
+            .get("x-request-id")
+            .or_else(|| upstream.get("request-id"))
+        {
+            resp.headers_mut().insert(UPSTREAM_RID, v.clone());
+        }
+    }
+    for (name, value) in upstream {
+        let n = name.as_str();
+        let safe = n == "retry-after"
+            || n.starts_with("x-ratelimit-")
+            || n.starts_with("anthropic-ratelimit-");
+        if safe && !resp.headers().contains_key(name) {
+            resp.headers_mut().insert(name.clone(), value.clone());
         }
     }
 }
@@ -1507,10 +1553,20 @@ async fn run_gateway(
     // M10.3 能力过滤：显式标记不支持所需能力（stream/tools/vision）的上游跳过，
     // 全部被滤掉时错误信息附原因（后台可在日志看到 detail）。
     let req_caps = required_caps(&body_value, stream);
+    let server_tool_use = server_tools::detect(entry_protocol, &body_value);
     let mut cap_filtered: Vec<String> = Vec::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     for route in matched {
         if let Some(up) = snap.upstreams.get(&route.upstream_id).cloned() {
+            if server_tool_use.requires_passthrough()
+                && !up.protocol_list().contains(&entry_protocol)
+            {
+                cap_filtered.push(format!(
+                    "{} 不支持 {} 官方工具透传",
+                    up.name, entry_protocol
+                ));
+                continue;
+            }
             let missing = up.capabilities().missing(req_caps);
             if !missing.is_empty() {
                 cap_filtered.push(format!("{} 缺 {}", up.name, missing.join("/")));
@@ -1709,6 +1765,14 @@ async fn run_gateway(
             reqwest::header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         );
+        req_headers.insert(
+            reqwest::header::ACCEPT,
+            if stream {
+                HeaderValue::from_static("text/event-stream")
+            } else {
+                HeaderValue::from_static("application/json")
+            },
+        );
         let hot_cfg = state.hot.load();
         let anthropic_ver = upstream.anthropic_version(&hot_cfg.gateway.anthropic_version);
         upstream::apply_auth(
@@ -1723,6 +1787,7 @@ async fn run_gateway(
             &headers,
             outbound.protocol,
             upstream.forward_anthropic_beta(),
+            upstream.forward_openai_beta(),
         );
         upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
         // no_proxy 合并规则（PLAN §5.9）：目标 URL 命中全局 proxy.no_proxy 或所选代理
@@ -1876,8 +1941,10 @@ async fn run_gateway(
                         emu,
                     )
                     .await
-                    .map(upstream::StreamSource::Bytes)
-                    .map(ExecOutcome::Stream)
+                    .map(|source| ExecOutcome::Stream {
+                        source: upstream::StreamSource::Bytes(source),
+                        headers: HeaderMap::new(),
+                    })
                 } else {
                     crate::upstream::devin::execute_nonstream(
                         &client,
@@ -1889,7 +1956,10 @@ async fn run_gateway(
                         emu,
                     )
                     .await
-                    .map(ExecOutcome::Json)
+                    .map(|body| ExecOutcome::Json {
+                        body,
+                        headers: HeaderMap::new(),
+                    })
                 }
             } else if let Some(e) = codex_err {
                 Err(UpstreamError::Connect(format!("codex oauth: {e}")))
@@ -1956,7 +2026,10 @@ async fn run_gateway(
             };
 
             match exec_res {
-                Ok(ExecOutcome::Json(json)) => {
+                Ok(ExecOutcome::Json {
+                    body: json,
+                    headers: upstream_headers,
+                }) => {
                     state.breaker.on_success(&state.db, upstream).await;
                     state.clear_auth_failure(upstream.id);
                     // M11.3：成功即更新粘性 pin（仅开启时；pin 只在成功路径写入）
@@ -2025,6 +2098,7 @@ async fn run_gateway(
                         }
                         state.log_sink.log(ev);
                         let mut resp = outcome.response;
+                        apply_upstream_response_headers(&mut resp, &upstream_headers);
                         add_ratelimit_headers(&mut resp, rl_status);
                         return record(&state.metrics, &lbl, start, false, resp);
                     } else {
@@ -2049,7 +2123,10 @@ async fn run_gateway(
                         return record(&state.metrics, &lbl, start, true, outcome.response);
                     }
                 }
-                Ok(ExecOutcome::Stream(src)) => {
+                Ok(ExecOutcome::Stream {
+                    source: src,
+                    headers: upstream_headers,
+                }) => {
                     state.breaker.on_success(&state.db, upstream).await;
                     state.clear_auth_failure(upstream.id);
                     // M11.3：成功即更新粘性 pin（仅开启时；pin 只在成功路径写入）
@@ -2094,6 +2171,7 @@ async fn run_gateway(
                         retry_count,
                     );
                     let mut resp = stream_rsp(&request_id, teed, outbound.req_degraded.as_deref());
+                    apply_upstream_response_headers(&mut resp, &upstream_headers);
                     add_ratelimit_headers(&mut resp, rl_status);
                     return record(&state.metrics, &lbl, start, false, resp);
                 }
@@ -2501,6 +2579,14 @@ async fn openai_responses_compact(
             reqwest::header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         );
+        req_headers.insert(
+            reqwest::header::ACCEPT,
+            if stream {
+                HeaderValue::from_static("text/event-stream")
+            } else {
+                HeaderValue::from_static("application/json")
+            },
+        );
         let anthropic_ver = {
             let hot_cfg = state.hot.load();
             upstream
@@ -2512,6 +2598,13 @@ async fn openai_responses_compact(
             entry_protocol,
             upstream.api_key_plain.as_deref(),
             Some(&anthropic_ver),
+        );
+        upstream::apply_client_feature_headers(
+            &mut req_headers,
+            &headers,
+            entry_protocol,
+            upstream.forward_anthropic_beta(),
+            upstream.forward_openai_beta(),
         );
         upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
 
@@ -2604,7 +2697,10 @@ async fn openai_responses_compact(
             };
 
             match exec_res {
-                Ok(ExecOutcome::Json(json)) => {
+                Ok(ExecOutcome::Json {
+                    body: json,
+                    headers: upstream_headers,
+                }) => {
                     state.breaker.on_success(&state.db, upstream).await;
                     state.clear_auth_failure(upstream.id);
                     if gateway_cfg.sticky_routing {
@@ -2649,10 +2745,14 @@ async fn openai_responses_compact(
                     }
                     state.log_sink.log(ev);
                     let mut resp = json_rsp(StatusCode::OK, &request_id, None, out);
+                    apply_upstream_response_headers(&mut resp, &upstream_headers);
                     add_ratelimit_headers(&mut resp, rl_status);
                     return record(&state.metrics, &lbl, start, false, resp);
                 }
-                Ok(ExecOutcome::Stream(src)) => {
+                Ok(ExecOutcome::Stream {
+                    source: src,
+                    headers: upstream_headers,
+                }) => {
                     state.breaker.on_success(&state.db, upstream).await;
                     state.clear_auth_failure(upstream.id);
                     if gateway_cfg.sticky_routing {
@@ -2682,6 +2782,7 @@ async fn openai_responses_compact(
                         retry_count,
                     );
                     let mut resp = stream_rsp(&request_id, teed, None);
+                    apply_upstream_response_headers(&mut resp, &upstream_headers);
                     add_ratelimit_headers(&mut resp, rl_status);
                     return record(&state.metrics, &lbl, start, false, resp);
                 }
@@ -3986,6 +4087,46 @@ mod tests {
         assert_eq!(merge_degraded(None, None), None);
     }
 
+    #[test]
+    fn upstream_safe_headers_are_passed_through() {
+        let mut upstream = HeaderMap::new();
+        upstream.insert("retry-after", HeaderValue::from_static("3"));
+        upstream.insert(
+            "x-ratelimit-limit-requests",
+            HeaderValue::from_static("500"),
+        );
+        upstream.insert(
+            "anthropic-ratelimit-tokens-remaining",
+            HeaderValue::from_static("1234"),
+        );
+        upstream.insert("x-request-id", HeaderValue::from_static("req_upstream"));
+        upstream.insert("set-cookie", HeaderValue::from_static("secret=1"));
+        upstream.insert("content-length", HeaderValue::from_static("999"));
+
+        let mut resp = json_rsp(StatusCode::OK, "gw_request", None, serde_json::json!({}));
+        apply_upstream_response_headers(&mut resp, &upstream);
+
+        assert_eq!(resp.headers().get("retry-after").unwrap(), "3");
+        assert_eq!(
+            resp.headers().get("x-ratelimit-limit-requests").unwrap(),
+            "500"
+        );
+        assert_eq!(
+            resp.headers()
+                .get("anthropic-ratelimit-tokens-remaining")
+                .unwrap(),
+            "1234"
+        );
+        assert_eq!(
+            resp.headers().get("x-upstream-request-id").unwrap(),
+            "req_upstream"
+        );
+        // 网关自己的 request id 不被覆盖；敏感/长度头不复制
+        assert_eq!(resp.headers().get(HDR_REQUEST_ID).unwrap(), "gw_request");
+        assert!(resp.headers().get("set-cookie").is_none());
+        assert!(resp.headers().get("content-length").is_none());
+    }
+
     /// M15：SSE 流式响应必须带 X-Accel-Buffering: no；普通 JSON 响应（json_rsp）不写该头。
     #[test]
     fn stream_rsp_sets_accel_buffering_no() {
@@ -4060,6 +4201,96 @@ mod tests {
         // Gemini 以路径为准
         assert!(is_stream(&json!({}), Some(true)));
         assert!(!is_stream(&json!({ "stream": true }), Some(false)));
+    }
+
+    #[test]
+    fn passthrough_response_preserves_official_tool_items() {
+        let json = json!({
+            "id": "resp_1",
+            "model": "upstream-model",
+            "output": [
+                {"type": "web_search_call", "id": "ws_1", "status": "completed",
+                 "action": {"type": "search", "query": "nextapi"}},
+                {"type": "message", "role": "assistant", "content": [
+                    {"type": "output_text", "text": "ok", "annotations": []}
+                ]}
+            ]
+        });
+        let out = nonstream_success(
+            Protocol::OpenaiResponses,
+            Mode::Passthrough,
+            json,
+            "gateway-model",
+            "rid",
+            None,
+        );
+        assert_eq!(out.status, 200);
+        let body = out.final_json.unwrap();
+        assert_eq!(body["model"], "gateway-model");
+        assert_eq!(body["output"][0]["type"], "web_search_call");
+        assert_eq!(body["output"][0]["action"]["query"], "nextapi");
+    }
+
+    #[test]
+    fn passthrough_preserves_official_tools_and_tool_choice() {
+        let up = make_upstream();
+        let cases = [
+            (
+                Protocol::OpenaiChat,
+                json!({
+                    "web_search_options": {"search_context_size": "high"},
+                    "tools": [{"type": "function", "function": {"name": "f"}}],
+                    "tool_choice": "auto"
+                }),
+            ),
+            (
+                Protocol::OpenaiResponses,
+                json!({
+                    "tools": [{"type": "web_search_preview"}],
+                    "tool_choice": {"type": "web_search_preview"}
+                }),
+            ),
+            (
+                Protocol::Anthropic,
+                json!({
+                    "tools": [{"type": "web_search_20250305", "name": "web_search"}],
+                    "tool_choice": {"type": "auto"}
+                }),
+            ),
+            (
+                Protocol::Gemini,
+                json!({
+                    "tools": [{"googleSearch": {}}],
+                    "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}}
+                }),
+            ),
+            (
+                // 未登记的新服务端工具也按原样透传，而不是被转换层丢弃。
+                Protocol::OpenaiResponses,
+                json!({
+                    "tools": [{"type": "future_server_tool", "config": {"k": 1}}],
+                    "tool_choice": {"type": "future_server_tool"}
+                }),
+            ),
+        ];
+        for (protocol, tools) in cases {
+            let mut body = json!({
+                "model": "orig",
+                "messages": [{"role": "user", "content": "hi"}],
+            });
+            for (k, v) in tools.as_object().unwrap() {
+                body.as_object_mut().unwrap().insert(k.clone(), v.clone());
+            }
+            let ob =
+                build_outbound(protocol, Mode::Passthrough, &body, false, "up-model", &up).unwrap();
+            assert_eq!(ob.body["tools"], body["tools"], "{protocol}");
+            if let Some(tc) = body.get("tool_choice") {
+                assert_eq!(ob.body["tool_choice"], *tc, "{protocol}");
+            }
+            if let Some(tcfg) = body.get("toolConfig") {
+                assert_eq!(ob.body["toolConfig"], *tcfg, "{protocol}");
+            }
+        }
     }
 
     #[test]

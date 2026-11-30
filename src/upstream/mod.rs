@@ -369,12 +369,20 @@ pub fn apply_client_feature_headers(
     inbound: &reqwest::header::HeaderMap,
     protocol: Protocol,
     forward_anthropic_beta: bool,
+    forward_openai_beta: bool,
 ) {
-    if protocol != Protocol::Anthropic || !forward_anthropic_beta {
+    let (allowed, beta_header, forward) = match protocol {
+        Protocol::Anthropic => (true, "anthropic-beta", forward_anthropic_beta),
+        Protocol::OpenaiChat | Protocol::OpenaiResponses => {
+            (true, "openai-beta", forward_openai_beta)
+        }
+        Protocol::Gemini => (false, "", false),
+    };
+    if !allowed || !forward {
         return;
     }
-    if let Some(v) = inbound.get("anthropic-beta") {
-        headers.insert("anthropic-beta", v.clone());
+    if let Some(v) = inbound.get(beta_header) {
+        headers.insert(beta_header, v.clone());
     }
 }
 
@@ -565,8 +573,22 @@ pub async fn execute_nonstream(
     body: &serde_json::Value,
     timeout_ms: i32,
 ) -> Result<serde_json::Value, UpstreamError> {
+    execute_nonstream_with_headers(client, url, headers, body, timeout_ms)
+        .await
+        .map(|(_, v)| v)
+}
+
+/// 同 [`execute_nonstream`]，同时返回上游响应头，供透传限流/请求 ID 等安全头。
+pub async fn execute_nonstream_with_headers(
+    client: &reqwest::Client,
+    url: &str,
+    headers: reqwest::header::HeaderMap,
+    body: &serde_json::Value,
+    timeout_ms: i32,
+) -> Result<(reqwest::header::HeaderMap, serde_json::Value), UpstreamError> {
     let resp = post_json(client, url, headers, body, timeout_ms).await?;
     let status = resp.status();
+    let resp_headers = resp.headers().clone();
     let bytes = resp
         .bytes()
         .await
@@ -577,7 +599,9 @@ pub async fn execute_nonstream(
             truncate_text(&bytes, 2048),
         ));
     }
-    serde_json::from_slice(&bytes).map_err(|e| UpstreamError::BodyRead(e.to_string()))
+    let value =
+        serde_json::from_slice(&bytes).map_err(|e| UpstreamError::BodyRead(e.to_string()))?;
+    Ok((resp_headers, value))
 }
 
 /// 连通性测试统一返回体（预设接入、上游 test、代理 test 共用）：
@@ -1039,18 +1063,27 @@ mod tests {
             "prompt-caching-2024-07-31".parse().unwrap(),
         );
         let mut out = reqwest::header::HeaderMap::new();
-        apply_client_feature_headers(&mut out, &inbound, Protocol::Anthropic, true);
+        apply_client_feature_headers(&mut out, &inbound, Protocol::Anthropic, true, true);
         assert_eq!(
             out.get("anthropic-beta").unwrap(),
             "prompt-caching-2024-07-31"
         );
         // 非 Anthropic 目标不转发
         let mut out = reqwest::header::HeaderMap::new();
-        apply_client_feature_headers(&mut out, &inbound, Protocol::OpenaiChat, true);
+        apply_client_feature_headers(&mut out, &inbound, Protocol::OpenaiChat, true, true);
         assert!(out.get("anthropic-beta").is_none());
         // 渠道可关闭
         let mut out = reqwest::header::HeaderMap::new();
-        apply_client_feature_headers(&mut out, &inbound, Protocol::Anthropic, false);
+        apply_client_feature_headers(&mut out, &inbound, Protocol::Anthropic, false, true);
+        assert!(out.get("anthropic-beta").is_none());
+
+        // OpenAI 目标转发 openai-beta，不转发 anthropic-beta
+        let mut inbound = reqwest::header::HeaderMap::new();
+        inbound.insert("openai-beta", "responses=experimental".parse().unwrap());
+        inbound.insert("anthropic-beta", "prompt-caching".parse().unwrap());
+        let mut out = reqwest::header::HeaderMap::new();
+        apply_client_feature_headers(&mut out, &inbound, Protocol::OpenaiResponses, true, true);
+        assert_eq!(out.get("openai-beta").unwrap(), "responses=experimental");
         assert!(out.get("anthropic-beta").is_none());
     }
 
@@ -1216,6 +1249,20 @@ mod tests {
         assert_eq!(rewrite_sse_payload("[DONE]", "gm"), "data: [DONE]\n\n");
         // 解析失败原样放行
         assert_eq!(rewrite_sse_payload("not-json", "gm"), "data: not-json\n\n");
+    }
+
+    #[test]
+    fn sse_rewrite_preserves_official_tool_events() {
+        let data = r#"{"type":"response.output_item.added","response":{"model":"up"},"item":{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"nextapi"}}}"#;
+        let out = rewrite_sse_payload(data, "gateway-model");
+        let payload = out
+            .lines()
+            .find_map(|l| l.strip_prefix("data: "))
+            .expect("应有 data 行");
+        let v: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(v["response"]["model"], json!("gateway-model"));
+        assert_eq!(v["item"]["type"], json!("web_search_call"));
+        assert_eq!(v["item"]["action"]["query"], json!("nextapi"));
     }
 
     #[test]

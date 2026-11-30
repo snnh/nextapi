@@ -110,7 +110,8 @@ src/
 │                    # 凭证失效联动：命中鉴权失败 → 502 upstream_auth_failed + 临时跳过该上游
 │                    # 直接转发 + /v1/images/* + 视频 501 占位）
 │                    # + 打点（tee 收集/失败记账）
-├── protocol/        # IR + 4 协议适配器（chat/responses/anthropic/gemini）+ sse + errors + 降级收集；
+├── protocol/        # IR + 4 协议适配器（chat/responses/anthropic/gemini）+ sse + errors + 降级收集
+│                    # + server_tools（server tool 按形状统一识别，声明/多轮产物→同协议透传）；
 │                    # 思考强度四协议原样互转（不换算档位）、Gemini thoughtSignature 双向保真、
 │                    # 入口专有字段仅同源协议回写（跨协议记降级）、Gemini 3.6+ 模型级参数规则
 ├── text.rs          # 文本截断工具（字节/字符上限 + UTF-8 边界安全，单一实现）
@@ -166,7 +167,7 @@ web/                 # Vue3 管理后台：src/views 9 页面（含模型别名�
 ## 核心架构约定（开发时必须遵守）
 
 - **请求链路**：鉴权 → 限流/用量上限 → 协议解析 → 路由决策 → 透传/转换 → 上游调用 → （旁路）usage 提取 → 计价 → 异步批量写库（只统计，绝不阻塞主链路）。
-- **透传优先**：上游支持入口协议则原样转发（仅改写模型名、替换鉴权头、应用用户配置的请求头/体 add/set 覆盖；SSE 边转发边改写 `model/id`）；不支持则走内部 IR 换协议（转换失败只能转移到下一候选，无「回退透传」路径）。
+- **透传优先**：上游支持入口协议则原样转发（仅改写模型名、替换鉴权头、应用用户配置的请求头/体 add/set 覆盖；SSE 边转发边改写 `model/id`）；默认透传 `anthropic-beta` / `openai-beta`，响应回带上游 `Retry-After` / 限流头，上游 request-id 记为 `x-upstream-request-id`。官方工具（web search / code execution / computer use、DeepSeek `deepseek_web_search` / `deepseek_read_url` 等）只走同协议透传：`protocol::server_tools` 按形状统一识别声明与多轮产物（不维护名称白名单），把候选限制为支持入口协议的上游；命中后直接发送原始请求体，不重建 tools。缺失同协议上游时直接报错，不静默丢弃。不支持则走内部 IR 换协议（转换失败只能转移到下一候选，无「回退透传」路径）。
 - **配置单一事实源**：DB 为运行态事实，YAML 仅首次初始化种子（`app_meta.seeded_at` 标记，不靠"表空才写入"）。热参数优先级 **UI > YAML**；启动类参数 **env > UI > YAML**；`NEXTAPI_SECRET_KEY` 为 env-only 例外（不落 DB/YAML）。
 - **日志存储**：`usage_logs` 按 `ts` 声明式分区（每 30 天一个分区），**不自动清理**，管理员手动整分区 DROP（支持 dry_run）；`usage_hourly` 滚动聚合与明细并存；配额用独立 `quota_usage` 计数器（与日志清理解耦，request_id 幂等）。
 - **计价**：`cost = matched_price × quantity`；价格规则按「上游 + 模型名」绑定，**模型名取上游实际模型名**（`upstream_model`：路由 `override_model` 改写后的名字；未改写 = 入口名）——按别名/入口名查价属回归（v0.3.3 修复）；未设价格即不计价（记 NULL）；分段有序第一命中（时间 ∧ 上下文长度条件），无命中回落 `base_price`；CNY/USD 双币种快照 + `price_used`/`fx_snapshot` 入账；展示统一舍入 6 位小数；视频秒数向上取整至少 1 秒。

@@ -9,6 +9,7 @@ pub mod errors;
 pub mod gemini;
 pub mod ir;
 pub mod responses;
+pub mod server_tools;
 pub mod sse;
 
 pub use errors::{error_from_ir, error_to_ir, IrError};

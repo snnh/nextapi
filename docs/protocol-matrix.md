@@ -135,7 +135,63 @@ finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filte
 `enable_thinking` 只在调用方出现 `thinking` 或思考强度时写值，不会对未表达思考意图的
 请求凭空补 `true`；非 Qwen 模型走百炼兼容根时不会被注入该私有字段。
 
-### 3.2 Anthropic 兼容渠道
+### 3.2 透传请求与响应头
+
+透传不是「完全裸转」：网关只做模型名/鉴权/覆盖与协议必需字段，其余保持上游语义。
+
+**请求侧**
+
+- 固定发送 `Content-Type: application/json`；流式请求 `Accept: text/event-stream`，非流式
+  `Accept: application/json`。
+- 鉴权按目标协议替换：OpenAI Bearer、Anthropic `x-api-key` + `anthropic-version`、
+  Gemini `x-goog-api-key`。
+- `anthropic-beta` / `openai-beta` 默认透传（分别对应 Anthropic 与 OpenAI 目标）；
+  渠道可用 `extra.forward_anthropic_beta=false` / `extra.forward_openai_beta=false` 关闭。
+- 管理员 `extra.overrides.headers` 最后应用，可覆盖上述默认头。
+
+**响应侧（成功响应）**
+
+- 安全透传：`Retry-After`、`x-ratelimit-*`、`anthropic-ratelimit-*`；上游 `x-request-id` /
+  `request-id` 改名为 `x-upstream-request-id`，不覆盖网关自己的 `x-request-id`。
+- 不复制 `set-cookie`、`content-length`、`transfer-encoding`、`connection` 等会改变响应语义
+  或泄露上游会话的头；响应体仍由网关按入口协议返回。
+- SSE 逐事件改写 `model`（含 `message.model` / `response.model` 嵌套），`id` 与未知字段保真。
+
+### 3.3 官方工具（provider-native tools）
+
+官方工具是上游协议私有的扩展，不进入 IR，也不做跨协议翻译：
+
+| 协议 | 常见官方工具 |
+|------|--------------|
+| OpenAI Chat | 顶层 `web_search_options`、`tools[]` 中非 `function` 的条目 |
+| OpenAI Responses | `web_search_preview`、`file_search`、`code_interpreter`、`computer_use_preview`、`image_generation`、`mcp` |
+| Anthropic | `web_search_*`、`web_fetch_*`、`code_execution_*`、`computer_*`、`bash_*`、`text_editor_*`、`memory_*`、`tool_search_tool_*`、`deepseek_*` |
+| Gemini | `googleSearch`、`codeExecution`、`urlContext`、`fileSearch`、`computerUse`、`googleMaps`、`mcpServers` |
+| DeepSeek（Chat/Responses/Anthropic） | `deepseek_web_search`、`deepseek_read_url`；Responses 也接受 `web_search` |
+
+行为：
+
+- **同协议透传**：`tools` / `tool_choice` / `toolConfig` 与响应中的官方工具事件、调用项原样保留；
+  网关只改写 model，不解析或重建官方工具。
+- **按形状识别，不维护工具名白名单**：OpenAI 系非 `function` 工具、Anthropic 缺
+  `input_schema` 的工具、Gemini 非 `functionDeclarations` 的键、未登记的 `*_call` /
+  `*_tool_use` 产物都按 server tool 兜底；新增官方工具通常无需改网关。
+- **原样兜底**：一旦判定为透传，请求体按原始 JSON 发送，网关不重建 `tools`；仅执行模型名
+  改写、鉴权头替换、用户配置的 body 覆盖和渠道参数整形。
+- **候选限制**：检测到官方工具时，只保留支持入口协议的上游（即必然走 passthrough）。
+  没有同协议上游时返回 503，原因写入 `无可用上游（跳过：… 不支持 … 官方工具透传）`，
+  不会静默丢弃 tools 后走协议转换。
+- **多轮产物识别**：后续轮次即使不再带 `tools` 定义，只要带 Responses `web_search_call` /
+  `computer_call`、Anthropic `server_tool_use` / `*_tool_result`、Chat `server_tool_calls` /
+  `url_citation` 标注、Gemini `executableCode` / `codeExecutionResult` 等官方工具产物，
+  同样按同协议透传处理。DeepSeek 的 `signature` 等加密上下文必须原样回传，网关不解析。
+- **DeepSeek**：官方服务端工具只在 `deepseek-flash` 等支持的模型上生效，且要求模型入口与
+  上游协议一致；独立的 `/v1/tools/search` / `/v1/tools/fetch` 原始 Search & Fetch API
+  不属于模型网关代理范围。
+- **beta 头**：依赖 beta 的官方工具由 `anthropic-beta` / `openai-beta` 默认透传；渠道可关闭。
+- **跨协议**：官方工具无法等价转换；需要跨协议时请改用普通 function tools。
+
+### 3.4 Anthropic 兼容渠道
 
 - 客户端的 `anthropic-beta` 头默认透传到 Anthropic 目标协议（prompt caching、context
   editing 等能力依赖该头）；渠道可用 `extra.forward_anthropic_beta=false` 关闭。
@@ -144,7 +200,7 @@ finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filte
 - 不因为渠道不同而静默降低 `max_tokens`：调用方没给就不加（Anthropic 协议强制必填的
   兜底除外），渠道需要更低上限时由调用方或管理员显式配置。
 
-### 3.3 图片能力
+### 3.5 图片能力
 
 预设中声明图片协议后，`/v1/images/generations` 会按 `media::image_api_of` 选择适配器：
 
@@ -154,7 +210,7 @@ finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filte
 | Google Gemini | `images_gemini` | `https://generativelanguage.googleapis.com` + `/v1beta/models/{model}:generateContent` |
 | 阿里云百炼 / Token Plan | `images_dashscope_sync` / `images_dashscope_async` | DashScope 原生根 |
 
-### 3.4 Gemini 3.6+ 的模型级规则
+### 3.6 Gemini 3.6+ 的模型级规则
 
 - 禁止末轮 `model` 预填（400）：跨协议带入的 assistant 预填会被丢弃并记降级；
 - `temperature` / `top_p` / `top_k` 已弃用（当前被忽略、后续版本报错）：新代模型不再下发；

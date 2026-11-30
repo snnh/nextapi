@@ -293,7 +293,7 @@ fn web_search_flag(v: &serde_json::Value) -> Option<bool> {
                     return Some(true);
                 }
                 if let Some(ty) = o.get("type").and_then(|x| x.as_str()) {
-                    if ty.starts_with("web_search") {
+                    if ty.starts_with("web_search") || ty.starts_with("deepseek_web_search") {
                         return Some(true);
                     }
                 }
@@ -476,6 +476,18 @@ mod tests {
         assert_eq!(meta["temperature"], json!(0.5));
         assert_eq!(meta["tools"]["count"], json!(2));
         assert_eq!(meta["tools"]["names"][0], json!("get_weather"));
+        assert_eq!(meta["web_search"], json!(true));
+    }
+
+    #[test]
+    fn request_params_meta_deepseek_web_search() {
+        let v = json!({
+            "tools": [
+                { "type": "deepseek_read_url" },
+                { "type": "deepseek_web_search" }
+            ]
+        });
+        let meta = request_params_meta(Protocol::OpenaiChat, &v);
         assert_eq!(meta["web_search"], json!(true));
     }
 
