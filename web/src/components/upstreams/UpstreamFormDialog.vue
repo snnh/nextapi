@@ -743,6 +743,7 @@
                 <el-option label="固定开启（如 GLM-5.3）" value="fixed" />
                 <el-option label="budget_tokens（旧版扩展思考）" value="extended" />
                 <el-option label="adaptive（Claude Opus 5.x）" value="adaptive" />
+                <el-option label="reasoning 对象（OpenRouter）" value="reasoning_object" />
                 <el-option label="全部移除（不支持思考）" value="none" />
               </el-select>
               <span class="caps-label">强度字段</span>

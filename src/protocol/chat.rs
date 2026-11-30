@@ -239,7 +239,7 @@ fn parse_message(v: &Value, ctx: &mut ConvCtx) -> Result<IrMessage, ConvertError
     msg.name = v["name"].as_str().map(String::from);
     msg.content = parse_content(v.get("content"), ctx);
     msg.tool_call_id = v["tool_call_id"].as_str().map(String::from);
-    msg.reasoning_content = v["reasoning_content"].as_str().map(String::from);
+    msg.reasoning_content = message_reasoning(v);
     if let Some(tcs) = v.get("tool_calls").and_then(|t| t.as_array()) {
         for tc in tcs {
             if let Some(call) = parse_tool_call(tc, ctx) {
@@ -832,6 +832,45 @@ pub struct StreamState {
     _private: (),
 }
 
+/// 非流式响应的思考文本：兼容 `reasoning_content`（DeepSeek/Qwen/vLLM）与
+/// OpenRouter 的 `reasoning` 字符串 / `reasoning_details` 数组。
+fn message_reasoning(v: &Value) -> Option<String> {
+    if let Some(s) = v.get("reasoning_content").and_then(Value::as_str) {
+        if !s.is_empty() {
+            return Some(s.to_string());
+        }
+    }
+    if let Some(s) = v.get("reasoning").and_then(Value::as_str) {
+        if !s.is_empty() {
+            return Some(s.to_string());
+        }
+    }
+    let details = v.get("reasoning_details")?.as_array()?;
+    let mut out = String::new();
+    for detail in details {
+        for key in ["text", "summary"] {
+            if let Some(part) = detail.get(key).and_then(Value::as_str) {
+                out.push_str(part);
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// 流式增量：只取 `reasoning_content` / `reasoning` 字符串。`reasoning_details`
+/// 可能是累计快照而非增量，盲目拼接会重复，故流式路径不读。
+fn delta_reasoning(d: &Value) -> Option<String> {
+    d.get("reasoning_content")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            d.get("reasoning")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .map(String::from)
+}
+
 fn parse_delta(d: &Value, ctx: &mut ConvCtx) -> IrDelta {
     let mut delta = IrDelta::default();
     if let Some(role) = d["role"].as_str() {
@@ -840,8 +879,8 @@ fn parse_delta(d: &Value, ctx: &mut ConvCtx) -> IrDelta {
     if let Some(content) = d["content"].as_str() {
         delta.content = Some(content.to_string());
     }
-    if let Some(rc) = d["reasoning_content"].as_str() {
-        delta.reasoning_content = Some(rc.to_string());
+    if let Some(rc) = delta_reasoning(d) {
+        delta.reasoning_content = Some(rc);
     }
     if let Some(tcs) = d.get("tool_calls").and_then(|t| t.as_array()) {
         for tc in tcs {
@@ -1039,6 +1078,51 @@ mod tests {
         let back = request_from_ir(&req, &mut c).unwrap();
         let req2 = request_to_ir(&back, &mut c).unwrap();
         assert_eq!(req, req2);
+    }
+
+    #[test]
+    fn openrouter_reasoning_fields_are_parsed() {
+        let mut c = ctx();
+        let j = serde_json::json!({
+            "id": "chatcmpl-x",
+            "model": "openrouter/model",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "done",
+                    "reasoning": "plain reasoning"
+                },
+                "finish_reason": "stop"
+            }]
+        });
+        let resp = response_to_ir(&j, &mut c).unwrap();
+        assert_eq!(
+            resp.choices[0].message.reasoning_content.as_deref(),
+            Some("plain reasoning")
+        );
+
+        let j = serde_json::json!({
+            "id": "chatcmpl-y",
+            "model": "openrouter/model",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "done",
+                    "reasoning_details": [
+                        {"type": "reasoning.text", "text": "first "},
+                        {"type": "reasoning.summary", "summary": "second"}
+                    ]
+                },
+                "finish_reason": "stop"
+            }]
+        });
+        let resp = response_to_ir(&j, &mut c).unwrap();
+        assert_eq!(
+            resp.choices[0].message.reasoning_content.as_deref(),
+            Some("first second")
+        );
     }
 
     #[test]

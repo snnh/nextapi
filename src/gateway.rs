@@ -788,7 +788,12 @@ async fn build_outbound_any(
         crate::media::resolve::resolve_url_images(state, &mut ir, img_cache, &mut ctx).await;
         let mut out = protocol::request_from_ir(Protocol::Gemini, &ir, &mut ctx)?;
         upstream::rewrite_body(&mut out, None, upstream.overrides().as_ref());
-        upstream::params::apply(&mut out, Protocol::Gemini, &upstream.param_style());
+        upstream::params::apply_for_model(
+            &mut out,
+            Protocol::Gemini,
+            &upstream.param_style(),
+            upstream_model,
+        );
         return Ok(Outbound {
             body: out,
             protocol: Protocol::Gemini,
@@ -828,7 +833,12 @@ fn build_outbound(
         Mode::Passthrough => {
             let mut b = body.clone();
             upstream::rewrite_body(&mut b, Some(upstream_model), upstream.overrides().as_ref());
-            upstream::params::apply(&mut b, entry, &upstream.param_style());
+            upstream::params::apply_for_model(
+                &mut b,
+                entry,
+                &upstream.param_style(),
+                upstream_model,
+            );
             // PLAN §4.4：OpenAI 系透传流式注入 stream_options.include_usage 用于 usage 采集兜底
             inject_stream_usage_option(&mut b, entry, stream);
             Ok(Outbound {
@@ -851,7 +861,12 @@ fn build_outbound(
             let mut out = protocol::request_from_ir(target, &ir, &mut ctx)?;
             // 转换路径同样应用用户配置的 body 覆盖（发布审阅 L8：此前仅透传生效）
             upstream::rewrite_body(&mut out, None, upstream.overrides().as_ref());
-            upstream::params::apply(&mut out, target, &upstream.param_style());
+            upstream::params::apply_for_model(
+                &mut out,
+                target,
+                &upstream.param_style(),
+                upstream_model,
+            );
             Ok(Outbound {
                 body: out,
                 protocol: target,
@@ -1703,6 +1718,12 @@ async fn run_gateway(
             Some(anthropic_ver),
         );
         drop(hot_cfg);
+        upstream::apply_client_feature_headers(
+            &mut req_headers,
+            &headers,
+            outbound.protocol,
+            upstream.forward_anthropic_beta(),
+        );
         upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
         // no_proxy 合并规则（PLAN §5.9）：目标 URL 命中全局 proxy.no_proxy 或所选代理
         // 自身 no_proxy 任一列表 → 直连池。
@@ -4114,6 +4135,9 @@ mod tests {
         assert_eq!(ob.body["model"], json!("up-model"));
         assert_eq!(ob.body["stream_options"]["include_usage"], json!(true));
         assert_eq!(ob.protocol, Protocol::OpenaiChat);
+        // 不注入默认 max token 上限
+        assert!(ob.body.get("max_tokens").is_none());
+        assert!(ob.body.get("max_completion_tokens").is_none());
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! 未配置任何字段时不做任何改动（保持协议层输出原样）。
 
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 use crate::protocol::ir::Protocol;
 
@@ -45,6 +46,10 @@ pub struct ParamStyle {
     /// Gemini：是否回传思考内容（`thinkingConfig.includeThoughts`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_thoughts: Option<bool>,
+    /// 模型级覆盖：键为模型通配（与路由一致的 `*` 语法），命中后覆盖上面的同名字段。
+    /// 用于同一渠道内混用多代模型（如 Kimi K3 与 K2.x、Qwen 与非 Qwen）。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_model: BTreeMap<String, ParamStyle>,
 }
 
 impl ParamStyle {
@@ -56,6 +61,52 @@ impl ParamStyle {
             && self.max_tokens_field.is_none()
             && self.thinking_budget.is_none()
             && self.include_thoughts.is_none()
+            && self.by_model.is_empty()
+    }
+
+    /// 按模型解析出本次真正生效的声明：渠道级字段为底，最长命中的模型规则覆盖。
+    /// 模型名为空或没有命中时不应用 `by_model`，保持渠道级行为。
+    fn resolved(&self, model: &str) -> ParamStyle {
+        let mut out = self.clone();
+        out.by_model.clear();
+        if model.is_empty() {
+            return out;
+        }
+        let model_lower = model.to_ascii_lowercase();
+        let mut best: Option<(&str, &ParamStyle)> = None;
+        for (pattern, rule) in &self.by_model {
+            if crate::routing::pattern_matches(&pattern.to_ascii_lowercase(), &model_lower)
+                && best.is_none_or(|(p, _)| pattern.len() > p.len())
+            {
+                best = Some((pattern.as_str(), rule));
+            }
+        }
+        if let Some((_, rule)) = best {
+            out.overlay(rule);
+        }
+        out
+    }
+
+    /// 模型规则覆盖：只覆盖显式声明的字段，未声明字段继承渠道级配置。
+    fn overlay(&mut self, rule: &ParamStyle) {
+        if rule.thinking_style.is_some() {
+            self.thinking_style = rule.thinking_style.clone();
+        }
+        if rule.effort_field.is_some() {
+            self.effort_field = rule.effort_field.clone();
+        }
+        if !rule.strip.is_empty() {
+            self.strip = rule.strip.clone();
+        }
+        if rule.max_tokens_field.is_some() {
+            self.max_tokens_field = rule.max_tokens_field.clone();
+        }
+        if rule.thinking_budget.is_some() {
+            self.thinking_budget = rule.thinking_budget;
+        }
+        if rule.include_thoughts.is_some() {
+            self.include_thoughts = rule.include_thoughts;
+        }
     }
 }
 
@@ -67,12 +118,17 @@ const EFFORT_PATHS: [&str; 4] = [
     "generationConfig.thinkingConfig.thinkingLevel",
 ];
 
-/// 按渠道声明改写请求体。`body` 非对象时原样返回。
-pub fn apply(body: &mut Value, protocol: Protocol, style: &ParamStyle) {
-    if style.is_noop() || !body.is_object() {
+/// 按模型解析渠道声明后改写请求体；模型未命中 `by_model` 时只应用渠道级声明。
+pub fn apply_for_model(body: &mut Value, protocol: Protocol, style: &ParamStyle, model: &str) {
+    let effective = style.resolved(model);
+    if effective.is_noop() || !body.is_object() {
         return;
     }
+    apply_effective(body, protocol, &effective);
+}
 
+/// 已解析声明的实际改写逻辑。
+fn apply_effective(body: &mut Value, protocol: Protocol, style: &ParamStyle) {
     // 1. 剔除渠道不接受的字段
     for path in &style.strip {
         remove_path(body, path);
@@ -139,13 +195,47 @@ fn apply_thinking_style(body: &mut Value, protocol: Protocol, kind: &str, style:
                 // enable_thinking 是 OpenAI 兼容渠道的私有字段，其他协议不适用
                 return;
             }
-            let disabled = body["thinking"]["type"] == "disabled";
+            // 调用方未表达思考意图时不要凭空补 enable_thinking=true：
+            // 部分 Qwen 以外的模型会直接拒绝该私有字段。只有出现 thinking 开关
+            // 或思考强度时才改写成渠道私有字段。
+            let has_thinking = body.get("thinking").is_some();
+            let has_effort = EFFORT_PATHS
+                .iter()
+                .any(|path| get_path(body, path).is_some());
+            if !has_thinking && !has_effort {
+                return;
+            }
+            // reasoning_effort=none 与 thinking{type:disabled} 同义；其它强度值视为开启。
+            let effort_none = EFFORT_PATHS
+                .iter()
+                .find_map(|path| get_path(body, path))
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.eq_ignore_ascii_case("none"));
+            let disabled = body["thinking"]["type"] == "disabled" || effort_none;
             remove_path(body, "thinking");
             set_path(body, "enable_thinking", Value::Bool(!disabled));
         }
         "effort_only" => {
             remove_path(body, "thinking");
             remove_path(body, "enable_thinking");
+        }
+        "reasoning_object" => {
+            // OpenRouter 的规范形状是 `reasoning: {effort, max_tokens, exclude}`；
+            // 把 OpenAI Chat 的 `reasoning_effort` 收敛到该对象，保留调用方已带的其他子字段。
+            if protocol != Protocol::OpenaiChat {
+                return;
+            }
+            remove_path(body, "thinking");
+            remove_path(body, "enable_thinking");
+            if let Some(effort) = take_effort(body) {
+                let mut reasoning = body
+                    .get("reasoning")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                reasoning.entry("effort".to_string()).or_insert(effort);
+                set_path(body, "reasoning", Value::Object(reasoning));
+            }
         }
         "fixed" | "extended" | "adaptive" if protocol != Protocol::Gemini => {
             let mut t = Map::new();
@@ -256,6 +346,10 @@ mod tests {
 
     fn style(v: Value) -> ParamStyle {
         serde_json::from_value(v).expect("声明解析失败")
+    }
+
+    fn apply(body: &mut Value, protocol: Protocol, style: &ParamStyle) {
+        apply_for_model(body, protocol, style, "");
     }
 
     #[test]
@@ -372,6 +466,16 @@ mod tests {
         );
         assert_eq!(body["max_completion_tokens"], json!(512));
         assert!(body.get("max_tokens").is_none());
+
+        // 只改字段名，不给未提供上限的请求补默认值
+        let mut no_limit = json!({"model":"m"});
+        apply(
+            &mut no_limit,
+            Protocol::OpenaiChat,
+            &style(json!({"max_tokens_field":"max_completion_tokens"})),
+        );
+        assert!(no_limit.get("max_tokens").is_none());
+        assert!(no_limit.get("max_completion_tokens").is_none());
     }
 
     #[test]
@@ -406,6 +510,78 @@ mod tests {
         );
         assert!(body["generationConfig"].get("thinkingConfig").is_none());
         assert_eq!(body["generationConfig"]["maxOutputTokens"], json!(8));
+    }
+
+    #[test]
+    fn enable_thinking_respects_none_effort() {
+        let mut body = json!({"model":"qwen-plus","reasoning_effort":"none"});
+        apply_for_model(
+            &mut body,
+            Protocol::OpenaiChat,
+            &style(json!({"thinking_style":"enable_thinking"})),
+            "qwen-plus",
+        );
+        assert_eq!(body["enable_thinking"], json!(false));
+    }
+
+    #[test]
+    fn enable_thinking_does_not_force_without_intent() {
+        let mut body = json!({"model":"qwen-plus"});
+        apply(
+            &mut body,
+            Protocol::OpenaiChat,
+            &style(json!({"thinking_style":"enable_thinking"})),
+        );
+        // 调用方没提思考，不应凭空写 enable_thinking=true
+        assert!(body.get("enable_thinking").is_none());
+        assert_eq!(body["model"], json!("qwen-plus"));
+    }
+
+    #[test]
+    fn by_model_rule_overrides_channel_style() {
+        let st = style(json!({
+            "thinking_style":"enable_thinking",
+            "by_model":{
+                "kimi-k3*":{"thinking_style":"effort_only"},
+                "kimi-k3-turbo*":{"thinking_style":"reasoning_object"}
+            }
+        }));
+
+        let mut k2 = json!({"model":"kimi-k2","thinking":{"type":"enabled"}});
+        apply_for_model(&mut k2, Protocol::OpenaiChat, &st, "kimi-k2");
+        assert_eq!(k2["enable_thinking"], json!(true));
+
+        let mut k3 =
+            json!({"model":"kimi-k3","thinking":{"type":"enabled"},"reasoning_effort":"high"});
+        apply_for_model(&mut k3, Protocol::OpenaiChat, &st, "kimi-k3");
+        assert!(k3.get("thinking").is_none());
+        assert_eq!(k3["reasoning_effort"], json!("high"));
+
+        // 最长通配优先：kimi-k3-turbo* 覆盖 kimi-k3*
+        let mut turbo = json!({"model":"kimi-k3-turbo","reasoning_effort":"high"});
+        apply_for_model(&mut turbo, Protocol::OpenaiChat, &st, "KIMI-K3-TURBO");
+        assert_eq!(turbo["reasoning"]["effort"], json!("high"));
+        assert!(turbo.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn reasoning_object_preserves_other_subfields() {
+        let mut body = json!({
+            "model":"m",
+            "thinking":{"type":"enabled"},
+            "reasoning":{"exclude":true},
+            "reasoning_effort":"high"
+        });
+        apply_for_model(
+            &mut body,
+            Protocol::OpenaiChat,
+            &style(json!({"thinking_style":"reasoning_object"})),
+            "m",
+        );
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+        assert_eq!(body["reasoning"]["effort"], json!("high"));
+        assert_eq!(body["reasoning"]["exclude"], json!(true));
     }
 
     #[test]

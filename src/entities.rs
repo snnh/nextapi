@@ -131,6 +131,14 @@ impl UpstreamRow {
         self.base_url.clone()
     }
 
+    /// 是否转发客户端的 `anthropic-beta` 头（默认 true；部分兼容渠道不接受时置 false）。
+    pub fn forward_anthropic_beta(&self) -> bool {
+        self.extra
+            .get("forward_anthropic_beta")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+    }
+
     /// Anthropic API 版本头：extra.anthropic_version 覆盖 > 全局默认（gateway.anthropic_version）。
     /// 官方按日期发版（如 2026-10-21），支持不发版随时调整某个渠道。
     pub fn anthropic_version<'a>(&'a self, fallback: &'a str) -> &'a str {
@@ -586,6 +594,13 @@ mod base_url_tests {
             u3.base_url_for(crate::protocol::ir::Protocol::Anthropic),
             "https://api.deepseek.com/v1"
         );
+    }
+
+    #[test]
+    fn anthropic_beta_forward_defaults_on_and_can_be_disabled() {
+        assert!(up(serde_json::json!({})).forward_anthropic_beta());
+        assert!(!up(serde_json::json!({"forward_anthropic_beta": false})).forward_anthropic_beta());
+        assert!(up(serde_json::json!({"forward_anthropic_beta": true})).forward_anthropic_beta());
     }
 
     #[test]

@@ -9,8 +9,30 @@
 - **管理 API 禁止缓存**：`/api/*` 与 `/healthz`、`/readyz` 返回 `Cache-Control: no-store`，
   避免登录 token、上游配置和探针结果被浏览器或中间缓存保存。
 
+### Added
+- **渠道专属能力映射（现有渠道，不含 Devin）**：
+  - 阿里云百炼 / 百炼 Token Plan 只对 `qwen*` / `qwq*` / `qvq*` 写 `enable_thinking`；
+    未表达思考意图时不再凭空补 `true`，避免非 Qwen 模型拒绝私有字段。
+  - Kimi `kimi-k3*` 自动收敛到顶层 `reasoning_effort`，K2.x 保留 `thinking{type}`。
+  - 智谱 `glm-5.3*` 固定开启思考。
+  - OpenRouter Chat 把 `reasoning_effort` 收敛为 `reasoning: {effort}`，并兼容
+    `reasoning` / `reasoning_details` 响应字段。
+  - OpenAI `o1*` / `o3*` / `o4*` / `gpt-5*` 的 Chat 请求把 `max_tokens` 字段名改为
+    `max_completion_tokens`（只改名，不注入默认上限）。
+  - OpenAI 预设新增 `images_openai`，Google Gemini 预设新增 `images_gemini`，
+    可直接走 `/v1/images/generations`。
+- **Anthropic 兼容渠道**：默认透传客户端 `anthropic-beta`（prompt caching、context
+  editing 等），渠道可用 `extra.forward_anthropic_beta=false` 关闭。
+
+### Changed
+- **参数整形支持模型级 `by_model`**：同一渠道混用多代模型时按最长通配匹配覆盖，
+  未命中的模型继续使用渠道级声明。
+- **不主动添加默认上限**：仅保留 Anthropic `max_tokens` 协议必填的既有 65536 兜底；
+  其余协议与透传路径不注入任何默认 max token 值。
+
 ### Docs
 - 反向代理指南补充安全响应头表、HSTS 前提与代理缓存注意事项。
+- 协议矩阵补充渠道专属模型规则、Anthropic beta 与图片能力说明。
 
 ## [0.5.1] - 2026-11-26
 

@@ -73,7 +73,8 @@ src/
 ├── limit/mod.rs     # RPM 滑窗、TPM 预检、quota_usage 用量上限（含判定缓存）
 ├── upstream/mod.rs  # reqwest 按代理/直连分池、透传改写（模型/鉴权头/头体覆盖）、SSE 流处理
 ├── upstream/params.rs # 渠道参数整形（extra.params：thinking_style / effort_field / strip /
-│                    # max_tokens_field / include_thoughts；透传与转换两条路径都生效）
+│                    # max_tokens_field / include_thoughts / reasoning_object / by_model 模型规则；
+│                    # 透传与转换两条路径都生效；不注入默认 max token 上限）
 │   ├── devin/       # Devin Connect 渠道：proto wire 编解码 + Responses↔Devin 转换 +
 │   │                # CLI 形态请求（工具循环三形态消息：f3 正文 / f6 工具 / f11 思维链）
 │   │                # + 响应双流分流（f9 思维链→reasoning、f3 回答→output_text）
@@ -173,7 +174,7 @@ web/                 # Vue3 管理后台：src/views 9 页面（含模型别名�
 - **路由容灾**：重试参数只在 `model_routes` 维护；熔断连续失败自动禁用 + 冷却 + 半开探活；手动禁用不被自动恢复；SSE 首字节后不可换上游。**自动禁用默认关闭**：全局热配置 `gateway.auto_disable_upstreams`（默认 false，需手动打开）+ 渠道级 `extra.auto_disable=false` 可再排除，两者都开才生效——关闭后该渠道失败不计连续失败、不冷却、不写 `disabled_by='auto'`（仍在候选池，失败照常记日志与故障转移；手动禁用仍优先）；关掉全局总开关会立即解除全部历史自动禁用状态。
 - **Codex 渠道**：`kind='codex'` 走 OAuth（auth.json）→ Responses；出站默认按官方客户端做**指纹模拟**（UA/originator/session-id/thread-id/x-client-request-id/x-codex-window-id/x-codex-turn-metadata + body 补齐 client_metadata/include/prompt_cache_key/reasoning/parallel_tool_calls/tool_choice；用户 overrides 与入站既有值优先）；传输默认 `auto`（先 Responses WebSocket，握手/首事件失败回落 HTTP SSE，代理下自动只用 HTTP），可用上游 `extra.codex_transport`（auto/ws/http）与 `extra.codex_fingerprint`（false 关闭或对象覆盖）调整。服务端 compact（`/v1/responses/compact`，兼收单数拼写）为**直接转发**通道：不进 IR，候选限 codex/支持 responses 的上游，codex 仅 HTTP、body 只补 client_metadata，上游 404 故障转移、其余 4xx 原样回错（客户端自行回落本地压缩），日志 `protocol_in=openai_responses_compact`。
 - **usage 口径**：四协议原始字段的缓存语义不同——Chat `prompt_tokens`、Responses/Codex `input_tokens`、Gemini `promptTokenCount` 含缓存命中，Anthropic `input_tokens` 不含 `cache_read`；入库统一归为「未缓存输入」（`usage_logs.prompt_tokens`），历史数据不回填；字段缺失 / cached 大于 prompt / 负值等脏数据一律钳制或忽略，不得 panic。
-- **请求与响应保真**：流式 `id` 一律保真（透传、转换、非流式聚合均不改写）；`max_tokens` 不主动注入（Anthropic 必填，缺省 65536 并记录降级；两字段并存取 `max_completion_tokens`）；Responses 输入中 assistant 只接受 `output_text`/`refusal`，user 用 `input_text`。
+- **请求与响应保真**：流式 `id` 一律保真（透传、转换、非流式聚合均不改写）；**协议转换时非必要不加默认上限值**——不得擅自注入 `max_tokens` / `max_output_tokens` / `max_completion_tokens` / `maxOutputTokens` 等默认上限，只有目标协议语法强制必填（Anthropic `max_tokens`）时才允许沿用既有 65536 兜底并记录降级；渠道特有默认值必须由管理员显式配置，不得硬编码成新默认。两字段并存取 `max_completion_tokens`；Responses 输入中 assistant 只接受 `output_text`/`refusal`，user 用 `input_text`。
 - **上游多根**：`base_url` 为主根，`extra.protocol_base_urls` 按协议覆盖、`extra.media_base_url` 为图像原生根、`extra.models_path` 为模型列表路径；URL 拼接统一走 `UpstreamRow` 的既有方法（如 `models_url()`），不在调用点手拼。
 - **Anthropic 兼容根写到 `/v1`**：`endpoint_path` 只拼 `/messages`，故覆盖根须写到 `…/apps/anthropic/v1`（官方 SDK base_url 为 `…/apps/anthropic` + `/v1/messages`，两者等价）。
 - **供应商地址不可跨套餐复用**：各 Token Plan 的 Base URL 独立——千帆 Token Plan 必须用订阅专属 Key（普通千帆 Key 会 401）、模型列表在 `/v1/models`；阿里百炼 Token Plan 仅华北 2 地域（国际站是另一套地址）。

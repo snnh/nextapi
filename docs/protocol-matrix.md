@@ -107,13 +107,54 @@ finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filte
 | `thinking_style: none` | 删除全部思考参数 | 不支持思考的渠道 |
 | `effort_field: <点路径>` | 思考强度改投到渠道字段（默认按协议规范落点） | 私有 `reasoning_effort` 变体 |
 | `strip: [<点路径>…]` | 剔除渠道不接受的字段 | Gemini 3.6+ 采样参数 |
-| `max_tokens_field` | `max_tokens` ↔ `max_completion_tokens` | MiniMax 等新字段渠道 |
+| `max_tokens_field` | `max_tokens` ↔ `max_completion_tokens` | OpenAI o 系 / gpt-5、MiniMax 等新字段渠道 |
 | `include_thoughts` | Gemini `thinkingConfig.includeThoughts` | 需要回传思考内容的渠道 |
+| `reasoning_object` | 把 `reasoning_effort` 收敛进 `reasoning: {effort}` | OpenRouter |
+| `by_model` | 按模型通配覆盖同名字段（最长通配优先） | 同渠道混用多代模型 |
 
-整形在 `upstream::params::apply`，透传与协议转换两条路径都生效；执行顺序为
-渠道 body 覆盖（`extra.overrides`）→ 参数整形。
+整形在 `upstream::params::apply_for_model`，透传与协议转换两条路径都生效；执行顺序为
+渠道 body 覆盖（`extra.overrides`）→ 参数整形。模型规则先按 `by_model` 的最长通配命中，
+再与渠道级声明合并。
 
-### 3.1 Gemini 3.6+ 的模型级规则
+> **不主动加默认上限**：参数整形只改写调用方已给出的字段，不注入
+> `max_tokens` / `max_output_tokens` / `max_completion_tokens` / `maxOutputTokens`
+> 默认值。Anthropic 的 `max_tokens` 是协议强制必填，才沿用既有 65536 兜底并记降级。
+
+### 3.1 渠道专属模型规则
+
+各预设写入 `extra.params.by_model`，只影响命中的模型：
+
+| 渠道 | 模型通配 | 规则 | 原因 |
+|------|----------|------|------|
+| 阿里云百炼 / Token Plan | `qwen*` / `qwq*` / `qvq*` | `enable_thinking` | Qwen 系用私有布尔开关，不认 `thinking{type}` |
+| 月之暗面 Kimi | `kimi-k3*` | `effort_only` | K3 只收顶层 `reasoning_effort`；K2.x 保留 `thinking{type}` |
+| 智谱 GLM | `glm-5.3*` | `fixed` | GLM-5.3 思考恒开 |
+| OpenAI | `o1*` / `o3*` / `o4*` / `gpt-5*` | `max_completion_tokens` | 新推理模型 Chat 端点不接受 `max_tokens` 字段名 |
+| OpenRouter | 全部 Chat 模型 | `reasoning_object` | 规范形状为 `reasoning{effort,...}` |
+
+`enable_thinking` 只在调用方出现 `thinking` 或思考强度时写值，不会对未表达思考意图的
+请求凭空补 `true`；非 Qwen 模型走百炼兼容根时不会被注入该私有字段。
+
+### 3.2 Anthropic 兼容渠道
+
+- 客户端的 `anthropic-beta` 头默认透传到 Anthropic 目标协议（prompt caching、context
+  editing 等能力依赖该头）；渠道可用 `extra.forward_anthropic_beta=false` 关闭。
+- `anthropic-version` 由渠道 `extra.anthropic_version` > `gateway.anthropic_version` >
+  内置兜底决定；客户端自带版本头不覆盖。
+- 不因为渠道不同而静默降低 `max_tokens`：调用方没给就不加（Anthropic 协议强制必填的
+  兜底除外），渠道需要更低上限时由调用方或管理员显式配置。
+
+### 3.3 图片能力
+
+预设中声明图片协议后，`/v1/images/generations` 会按 `media::image_api_of` 选择适配器：
+
+| 渠道 | 图片协议 | 根地址 |
+|------|----------|--------|
+| OpenAI | `images_openai` | `https://api.openai.com` + `/v1/images/generations` |
+| Google Gemini | `images_gemini` | `https://generativelanguage.googleapis.com` + `/v1beta/models/{model}:generateContent` |
+| 阿里云百炼 / Token Plan | `images_dashscope_sync` / `images_dashscope_async` | DashScope 原生根 |
+
+### 3.4 Gemini 3.6+ 的模型级规则
 
 - 禁止末轮 `model` 预填（400）：跨协议带入的 assistant 预填会被丢弃并记降级；
 - `temperature` / `top_p` / `top_k` 已弃用（当前被忽略、后续版本报错）：新代模型不再下发；

@@ -21,7 +21,7 @@ pub struct Preset {
     pub auth_kind: &'static str,
     pub base_url: &'static str,
     pub protocols: &'static [&'static str],
-    /// 图像原生接口根（仅阿里系：文本兼容根与图像原生根不同）
+    /// 图像原生接口根（文本与图像根不同时使用，如阿里系、OpenAI、Google）
     pub media_base_url: Option<&'static str>,
     /// 分协议 base_url 覆盖（多根供应商：如 DeepSeek 的 Anthropic 根独立于 OpenAI 根），
     /// provision 时写入 upstreams.extra.protocol_base_urls
@@ -120,7 +120,9 @@ static PRESETS: [Preset; 16] = [
         protocol_base_urls: Some(&[("anthropic", "https://dashscope.aliyuncs.com/apps/anthropic/v1")]),
         models_path: None,
         // 百炼 Qwen 系用私有开关 enable_thinking，不认 thinking{type}
-        params: Some(r#"{"thinking_style":"enable_thinking"}"#),
+        params: Some(
+            r#"{"by_model":{"qwen*":{"thinking_style":"enable_thinking"},"qwq*":{"thinking_style":"enable_thinking"},"qvq*":{"thinking_style":"enable_thinking"}}}"#,
+        ),
         // 业务空间专属域名（推荐）：共享域名 dashscope.aliyuncs.com 自 2026-09-30 起停止新特性
         workspace_domain: Some(WorkspaceDomain {
             base_url: "https://{workspaceId}.{region}.maas.aliyuncs.com/compatible-mode/v1",
@@ -221,12 +223,13 @@ static PRESETS: [Preset; 16] = [
         media_base_url: None,
         protocol_base_urls: Some(&[("anthropic", "https://api.moonshot.cn/anthropic/v1")]),
         models_path: None,
-        // K3 用顶层 reasoning_effort（low/high/max，默认 max），K2.x 用 thinking{type}，两者原样透传
-        params: None,
+        // K3 用顶层 reasoning_effort（low/high/max，默认 max），K2.x 用 thinking{type}；
+        // 只对 K3 去掉 thinking 块，K2.x 保持协议层原样。
+        params: Some(r#"{"by_model":{"kimi-k3*":{"thinking_style":"effort_only"}}}"#),
         workspace_domain: None,
         unified_domain: None,
         description:
-            "月之暗面 Kimi：OpenAI 兼容 Chat/Responses 与 Anthropic 兼容三协议（Anthropic 走独立 /anthropic 根），接入即用。",
+            "月之暗面 Kimi：OpenAI 兼容 Chat/Responses 与 Anthropic 兼容三协议（Anthropic 走独立 /anthropic 根）；K3 自动改用顶层 reasoning_effort，K2.x 保留 thinking{type}。",
     },
     Preset {
         name: "hunyuan",
@@ -273,7 +276,9 @@ static PRESETS: [Preset; 16] = [
         auth_kind: "api_key",
         base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
         // 同百炼：Qwen 系思考开关为 enable_thinking
-        params: Some(r#"{"thinking_style":"enable_thinking"}"#),
+        params: Some(
+            r#"{"by_model":{"qwen*":{"thinking_style":"enable_thinking"},"qwq*":{"thinking_style":"enable_thinking"},"qvq*":{"thinking_style":"enable_thinking"}}}"#,
+        ),
         // 官方双根：OpenAI 兼容 /compatible-mode/v1；Anthropic 独立根 /apps/anthropic（+ /v1/messages）
         protocols: &["openai_chat", "openai_responses", "anthropic"],
         media_base_url: None,
@@ -298,10 +303,11 @@ static PRESETS: [Preset; 16] = [
         media_base_url: None,
         protocol_base_urls: Some(&[("anthropic", "https://open.bigmodel.cn/api/anthropic/v1")]),
         models_path: None,
-        params: None,
+        // GLM-5.3 思考恒开，不向客户端暴露关闭能力。
+        params: Some(r#"{"by_model":{"glm-5.3*":{"thinking_style":"fixed"}}}"#),
         workspace_domain: None,
         unified_domain: None,
-        description: "智谱 GLM：OpenAI 兼容与 Anthropic 兼容双协议（Anthropic 走独立 /api/anthropic 根），接入即用。",
+        description: "智谱 GLM：OpenAI 兼容与 Anthropic 兼容双协议（Anthropic 走独立 /api/anthropic 根）；GLM-5.3 固定开启思考，接入即用。",
     },
     Preset {
         name: "volcano",
@@ -327,16 +333,19 @@ static PRESETS: [Preset; 16] = [
         kind: "openai",
         auth_kind: "api_key",
         base_url: "https://api.openai.com/v1",
-        // 官方双协议：Chat Completions 与 Responses 同根
-        protocols: &["openai_chat", "openai_responses"],
-        media_base_url: None,
+        // 官方：Chat Completions / Responses 同根；图片走 /v1/images/generations
+        protocols: &["openai_chat", "openai_responses", "images_openai"],
+        media_base_url: Some("https://api.openai.com"),
         protocol_base_urls: None,
         models_path: None,
-        params: None,
+        // 新推理模型（o 系 / gpt-5 系）Chat 端点要求 max_completion_tokens
+        params: Some(
+            r#"{"by_model":{"o1*":{"max_tokens_field":"max_completion_tokens"},"o3*":{"max_tokens_field":"max_completion_tokens"},"o4*":{"max_tokens_field":"max_completion_tokens"},"gpt-5*":{"max_tokens_field":"max_completion_tokens"}}}"#,
+        ),
         workspace_domain: None,
         unified_domain: None,
         description:
-            "OpenAI 官方：Chat Completions 与 Responses 双协议，reasoning_effort / verbosity 原样透传。",
+            "OpenAI 官方：Chat Completions、Responses 与图片生成；reasoning_effort / verbosity 原样透传，o 系与 gpt-5 系自动使用 max_completion_tokens。",
     },
     Preset {
         name: "anthropic",
@@ -361,8 +370,9 @@ static PRESETS: [Preset; 16] = [
         kind: "google",
         auth_kind: "api_key",
         base_url: "https://generativelanguage.googleapis.com/v1beta",
-        protocols: &["gemini"],
-        media_base_url: None,
+        // 文本 generateContent 与图片生成共用根；图片路径由媒体适配器补 /v1beta
+        protocols: &["gemini", "images_gemini"],
+        media_base_url: Some("https://generativelanguage.googleapis.com"),
         protocol_base_urls: None,
         models_path: None,
         // thinkingConfig（thinkingLevel/includeThoughts）原样透传；3.6+ 的采样参数由协议层按模型版本剔除
@@ -370,7 +380,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "Google Gemini 官方：generateContent 协议，thinkingConfig 透传；4 系（neon/hydrogen/carbon/argon）支持 low/medium/high/xhigh 四档且拒绝 minimal，采样参数被忽略、由协议层自动剔除。",
+            "Google Gemini 官方：generateContent 文本与图片生成，thinkingConfig 透传；4 系（neon/hydrogen/carbon/argon）支持 low/medium/high/xhigh 四档且拒绝 minimal，采样参数被忽略、由协议层自动剔除。",
     },
     Preset {
         name: "openrouter",
@@ -383,12 +393,13 @@ static PRESETS: [Preset; 16] = [
         media_base_url: None,
         protocol_base_urls: None,
         models_path: None,
-        // reasoning{effort,max_tokens,enabled} 由渠道透传；模型不支持某参数时上游忽略而非报错
-        params: None,
+        // OpenRouter 规范形状为 reasoning{effort,max_tokens,exclude}；
+        // 把通用的 reasoning_effort 收敛进 reasoning 对象。
+        params: Some(r#"{"thinking_style":"reasoning_object"}"#),
         workspace_domain: None,
         unified_domain: None,
         description:
-            "OpenRouter：Chat/Responses/Anthropic 三协议同根聚合站，模型路由 + 联网搜索透传。",
+            "OpenRouter：Chat/Responses/Anthropic 三协议同根聚合站；Chat 思考强度收敛为 reasoning 对象，模型路由 + 联网搜索透传。",
     },
     Preset {
         name: "zenmux",
@@ -454,7 +465,7 @@ static PRESETS: [Preset; 16] = [
     },
 ];
 
-/// 全部预设（13 个）。
+/// 全部预设（16 个）。
 pub fn presets() -> &'static [Preset] {
     &PRESETS
 }
@@ -1014,7 +1025,11 @@ mod tests {
         // 三家官方预设：端点与协议
         let openai = find("openai").unwrap();
         assert_eq!(openai.base_url, "https://api.openai.com/v1");
-        assert_eq!(openai.protocols, &["openai_chat", "openai_responses"]);
+        assert_eq!(
+            openai.protocols,
+            &["openai_chat", "openai_responses", "images_openai"]
+        );
+        assert_eq!(openai.media_base_url, Some("https://api.openai.com"));
         let anthropic = find("anthropic").unwrap();
         assert_eq!(anthropic.base_url, "https://api.anthropic.com/v1");
         assert_eq!(anthropic.protocols, &["anthropic"]);
@@ -1023,7 +1038,11 @@ mod tests {
             google.base_url,
             "https://generativelanguage.googleapis.com/v1beta"
         );
-        assert_eq!(google.protocols, &["gemini"]);
+        assert_eq!(google.protocols, &["gemini", "images_gemini"]);
+        assert_eq!(
+            google.media_base_url,
+            Some("https://generativelanguage.googleapis.com")
+        );
 
         // 国内厂商与聚合站的协议集合（按官方文档核对：千帆/Kimi 补 Anthropic，火山补 Responses）
         let expect: [(&str, &[&str]); 4] = [
@@ -1310,22 +1329,55 @@ mod tests {
 
     #[test]
     fn provision_writes_channel_param_style() {
-        // 百炼系（含 Token Plan）声明 enable_thinking 形状，随 extra.params 落库
+        // 百炼系（含 Token Plan）只对 Qwen/QwQ/QvQ 模型声明 enable_thinking
         for name in ["dashscope", "dashscope_tokenplan"] {
             let up = make_upstream(
                 provision_target(find(name).unwrap(), DomainChoice::Default)
                     .unwrap()
                     .extra,
             );
-            assert_eq!(
-                up.param_style().thinking_style.as_deref(),
-                Some("enable_thinking"),
-                "预设 `{name}` 应写入 enable_thinking"
+            let ps = up.param_style();
+            assert!(
+                ps.by_model
+                    .get("qwen*")
+                    .and_then(|r| r.thinking_style.as_deref())
+                    == Some("enable_thinking"),
+                "预设 `{name}` 应写入 Qwen enable_thinking"
+            );
+            assert!(
+                ps.by_model
+                    .get("qwq*")
+                    .and_then(|r| r.thinking_style.as_deref())
+                    == Some("enable_thinking"),
+                "预设 `{name}` 应写入 QwQ enable_thinking"
             );
         }
+        // Kimi K3 用 effort_only，K2.x 不受影响
+        let kimi = make_upstream(
+            provision_target(find("kimi").unwrap(), DomainChoice::Default)
+                .unwrap()
+                .extra,
+        );
+        assert_eq!(
+            kimi.param_style()
+                .by_model
+                .get("kimi-k3*")
+                .and_then(|r| r.thinking_style.as_deref()),
+            Some("effort_only")
+        );
+        // OpenRouter 收敛到 reasoning 对象
+        let or = make_upstream(
+            provision_target(find("openrouter").unwrap(), DomainChoice::Default)
+                .unwrap()
+                .extra,
+        );
+        assert_eq!(
+            or.param_style().thinking_style.as_deref(),
+            Some("reasoning_object")
+        );
         // 未声明的渠道：空声明（不改写请求体）
         let up = make_upstream(
-            provision_target(find("openai").unwrap(), DomainChoice::Default)
+            provision_target(find("anthropic").unwrap(), DomainChoice::Default)
                 .unwrap()
                 .extra,
         );

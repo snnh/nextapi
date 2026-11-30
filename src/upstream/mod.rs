@@ -359,6 +359,25 @@ pub fn apply_auth(
     }
 }
 
+/// 把客户端协议特性头带到目标上游。
+///
+/// 目前只处理 Anthropic 的 `anthropic-beta`（prompt caching、context editing 等能力
+/// 由该头开启）；默认转发，渠道可用 `extra.forward_anthropic_beta=false` 关闭。
+/// 管理员配置的 `extra.overrides.headers` 在调用方之后应用，仍可覆盖此值。
+pub fn apply_client_feature_headers(
+    headers: &mut reqwest::header::HeaderMap,
+    inbound: &reqwest::header::HeaderMap,
+    protocol: Protocol,
+    forward_anthropic_beta: bool,
+) {
+    if protocol != Protocol::Anthropic || !forward_anthropic_beta {
+        return;
+    }
+    if let Some(v) = inbound.get("anthropic-beta") {
+        headers.insert("anthropic-beta", v.clone());
+    }
+}
+
 /// 透传改写（就地修改 body）：
 /// 1. 模型名重写（Gemini 在 URL 不在 body，跳过）；
 /// 2. 请求体 add/set 覆盖（支持嵌套路径 "a.b.c"；set 覆盖已有、add 仅缺失时写入）。
@@ -1010,6 +1029,29 @@ mod tests {
         let mut h = HeaderMap::new();
         apply_auth(&mut h, Protocol::Gemini, Some("gkey"), None);
         assert_eq!(h.get("x-goog-api-key").unwrap().to_str().unwrap(), "gkey");
+    }
+
+    #[test]
+    fn client_anthropic_beta_is_forwarded_and_can_be_disabled() {
+        let mut inbound = reqwest::header::HeaderMap::new();
+        inbound.insert(
+            "anthropic-beta",
+            "prompt-caching-2024-07-31".parse().unwrap(),
+        );
+        let mut out = reqwest::header::HeaderMap::new();
+        apply_client_feature_headers(&mut out, &inbound, Protocol::Anthropic, true);
+        assert_eq!(
+            out.get("anthropic-beta").unwrap(),
+            "prompt-caching-2024-07-31"
+        );
+        // 非 Anthropic 目标不转发
+        let mut out = reqwest::header::HeaderMap::new();
+        apply_client_feature_headers(&mut out, &inbound, Protocol::OpenaiChat, true);
+        assert!(out.get("anthropic-beta").is_none());
+        // 渠道可关闭
+        let mut out = reqwest::header::HeaderMap::new();
+        apply_client_feature_headers(&mut out, &inbound, Protocol::Anthropic, false);
+        assert!(out.get("anthropic-beta").is_none());
     }
 
     #[test]

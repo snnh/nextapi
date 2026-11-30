@@ -100,11 +100,11 @@ pub fn parse_image_request(
     if let Some(v) = body.get("quality") {
         let valid = matches!(
             v.as_str(),
-            Some("standard" | "hd" | "high" | "medium" | "low")
+            Some("standard" | "hd" | "high" | "medium" | "low" | "auto")
         );
         if !valid {
             return Err(crate::error::ApiError::bad_request(
-                "quality 必须为 standard、hd、high、medium 或 low",
+                "quality 必须为 standard、hd、high、medium、low 或 auto",
             ));
         }
     }
@@ -716,6 +716,13 @@ mod tests {
         assert_eq!(req.seed, Some(42));
         assert_eq!(req.quality.as_deref(), Some("hd"));
         assert_eq!(req.watermark, Some(true));
+    }
+
+    #[test]
+    fn parse_image_request_accepts_openai_auto_quality() {
+        let req = parse_image_request(&json!({"prompt":"p","quality":"auto"})).unwrap();
+        assert_eq!(req.quality.as_deref(), Some("auto"));
+        assert!(parse_image_request(&json!({"prompt":"p","quality":"ultra"})).is_err());
     }
 
     #[test]
