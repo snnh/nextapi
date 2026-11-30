@@ -964,7 +964,7 @@ function copyCurl() {
 /** 调用向导「去配置模型」：关闭弹窗并跳转模型页 */
 function gotoModels() {
   dialogVisible.value = false
-  router.push({ name: 'routes' })
+  router.push({ name: 'models', query: { tab: 'routes' } })
 }
 </script>
 

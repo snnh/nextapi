@@ -972,13 +972,20 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
   align-items: start;
-  gap: 24px;
+  gap: var(--nx-space-5);
   padding: 13px 12px;
   border-bottom: 1px solid var(--nx-border-subtle);
   border-radius: var(--nx-radius);
   transition:
     background-color var(--nx-dur-base) var(--nx-ease),
     box-shadow var(--nx-dur-base) var(--nx-ease);
+}
+/* 行高跟随界面密度，避免设置页成为密度唯一失效的区域 */
+html[data-density='compact'] .setting-row {
+  padding: 9px 10px;
+}
+html[data-density='relaxed'] .setting-row {
+  padding: 16px 14px;
 }
 .setting-row:last-child {
   border-bottom: none;

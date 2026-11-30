@@ -59,7 +59,7 @@
             aria-controls="app-nav"
             @click="onMenuBtn"
           />
-          <div class="page-title">{{ route.meta.title ?? '' }}</div>
+          <h1 class="page-title" tabindex="-1">{{ route.meta.title ?? '' }}</h1>
         </div>
         <div class="header-right">
           <SystemStatusBadge />
@@ -153,6 +153,25 @@ const { isMobile } = useBreakpoint()
 watch(isMobile, (mobile) => {
   if (!mobile) navOpen.value = false
 })
+
+// 路由切换：把滚动容器 #main 复位；带 hash 时滚到目标锚点（如 #usage-logs）
+async function resetMainScroll() {
+  await nextTick()
+  const main = document.getElementById('main')
+  if (!main) return
+  if (route.hash) {
+    const target = document.getElementById(route.hash.slice(1))
+    if (target) {
+      target.scrollIntoView({ block: 'start' })
+      return
+    }
+  }
+  main.scrollTop = 0
+  // 读屏用户需要知道页面已切换：把焦点移到页面标题（不触发滚动）
+  document.querySelector<HTMLElement>('h1.page-title')?.focus({ preventScroll: true })
+}
+
+watch(() => `${route.path}|${route.hash}`, resetMainScroll, { immediate: true, flush: 'post' })
 
 // 侧栏底部版本号（来自后端真实二进制版本，失败静默）
 const version = ref('')
@@ -367,7 +386,7 @@ async function onCommand(cmd: string) {
   left: 0;
   top: 0;
   bottom: 0;
-  z-index: 1001;
+  z-index: var(--nx-z-nav);
   transform: translateX(-100%);
   transition: transform var(--nx-dur-slow) var(--nx-ease);
 }
@@ -377,7 +396,7 @@ async function onCommand(cmd: string) {
 .nav-mask {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--nx-z-nav-mask);
   background: var(--nx-mask);
 }
 .mask-fade-enter-active,
@@ -396,7 +415,7 @@ async function onCommand(cmd: string) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 56px;
+  height: var(--nx-header-h);
   padding: 0 20px;
   transition: background-color var(--nx-dur-base) var(--nx-ease),
     border-color var(--nx-dur-base) var(--nx-ease);
@@ -426,12 +445,17 @@ async function onCommand(cmd: string) {
   color: var(--nx-text);
 }
 .page-title {
+  margin: 0;
   font-size: 18px;
   font-weight: 600;
   color: var(--nx-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* 非交互元素：程序化聚焦用于读屏播报，不显示焦点环 */
+.page-title:focus {
+  outline: none;
 }
 .user {
   display: inline-flex;

@@ -17,7 +17,6 @@
       :label-width="labelPosition === 'right' ? '120px' : undefined"
       scroll-to-error
       @submit.prevent
-      @keyup.enter="onFormEnter"
     >
       <el-alert
         v-if="lastTest"
@@ -36,7 +35,25 @@
         </template>
       </el-alert>
 
-      <el-divider content-position="left">基础</el-divider>
+      <nav class="form-nav" aria-label="表单分区">
+        <el-button link size="small" @click="scrollToSection('up-basic')">基础</el-button>
+        <el-button
+          v-if="!isCodex && !isDevin"
+          link
+          size="small"
+          @click="scrollToSection('up-balance')"
+        >
+          余额/额度
+        </el-button>
+        <el-button v-if="isEdit" link size="small" @click="scrollToSection('up-routes')">
+          模型与路由
+        </el-button>
+        <el-button link size="small" @click="scrollToSection('up-runtime')">运行</el-button>
+        <el-button link size="small" @click="scrollToSection('up-proxy')">代理</el-button>
+        <el-button link size="small" @click="scrollToSection('up-advanced')">高级</el-button>
+      </nav>
+
+      <el-divider content-position="left" id="up-basic" class="form-anchor">基础</el-divider>
 
       <el-form-item label="名称" prop="name">
         <el-input v-model="form.name" placeholder="上游名称（唯一）" clearable />
@@ -308,7 +325,13 @@
 
       <!-- 余额/额度查询：codex/devin 已有专用额度，不显示 -->
       <template v-if="!isCodex && !isDevin">
-        <el-divider content-position="left">余额/额度</el-divider>
+        <el-divider content-position="left" id="up-balance" class="form-anchor">
+          余额/额度
+          <el-button link type="primary" size="small" class="anchor-toggle" @click="balanceOpen = !balanceOpen">
+            {{ balanceOpen ? '收起' : '展开' }}
+          </el-button>
+        </el-divider>
+        <div v-show="balanceOpen">
         <el-form-item label="查询方式">
           <el-select class="w-full" v-model="form.balanceAdapter">
             <el-option label="自动（按上游类型识别）" value="auto" />
@@ -411,6 +434,7 @@
             clearable
           />
         </el-form-item>
+        </div>
       </template>
 
       <el-form-item label="协议" prop="protocols">
@@ -436,7 +460,7 @@
       </el-form-item>
 
       <template v-if="isEdit">
-        <el-divider content-position="left">模型与路由</el-divider>
+        <el-divider content-position="left" id="up-routes" class="form-anchor">模型与路由</el-divider>
 
         <el-form-item label="同步策略">
           <div class="w-full">
@@ -593,7 +617,7 @@
         <span class="hint">保存后可在编辑页管理：拉取上游模型列表、勾选生成路由或开启自动跟随更新。</span>
       </el-form-item>
 
-      <el-divider content-position="left">运行</el-divider>
+      <el-divider content-position="left" id="up-runtime" class="form-anchor">运行</el-divider>
 
       <el-row :gutter="16">
         <el-col :xs="24" :sm="12">
@@ -636,7 +660,7 @@
         </el-col>
       </el-row>
 
-      <el-divider content-position="left">代理</el-divider>
+      <el-divider content-position="left" id="up-proxy" class="form-anchor">代理</el-divider>
 
       <el-row :gutter="16">
         <el-col :xs="24" :sm="12">
@@ -660,7 +684,7 @@
         </el-col>
       </el-row>
 
-      <el-divider content-position="left">高级</el-divider>
+      <el-divider content-position="left" id="up-advanced" class="form-anchor">高级</el-divider>
 
       <el-collapse v-model="advancedOpen">
         <el-collapse-item name="advanced">
@@ -837,6 +861,8 @@ const isEdit = ref(false)
 const lastTest = ref<TestResp | null>(null)
 const editingId = ref('')
 const advancedOpen = ref<string[]>([])
+/** 余额/额度属低频配置：新建默认收起，已有配置的编辑态默认展开 */
+const balanceOpen = ref(false)
 const formRef = ref<FormInstance>()
 
 const MODEL_STATUS: Record<UpstreamModelItem['status'], string> = {
@@ -1308,15 +1334,6 @@ function onClosed() {
   form.balance_key = ''
 }
 
-/** Enter 提交：排除 textarea / 下拉 / 数字步进器内的回车 */
-function onFormEnter(e: KeyboardEvent) {
-  const t = e.target as HTMLElement | null
-  if (!t) return
-  if (t.tagName === 'TEXTAREA') return
-  if (t.closest('.el-select') || t.closest('.el-input-number')) return
-  submit()
-}
-
 const standardSelected = computed<ProtocolName[]>(() =>
   STANDARD_PROTOCOLS.filter((p) => form.protocols.includes(p)),
 )
@@ -1488,6 +1505,7 @@ const rules: FormRules = {
       trigger: 'blur',
     },
   ],
+  protocols: [{ type: 'array', required: true, message: '请至少选择一个协议', trigger: 'change' }],
 }
 
 function open(upstream?: UpstreamOut) {
@@ -1564,6 +1582,9 @@ function open(upstream?: UpstreamOut) {
     base.hasBalanceKey = upstream.has_balance_key
   }
   Object.assign(form, base)
+  balanceOpen.value =
+    !!upstream &&
+    (upstream.has_balance_key || (base.balanceAdapter !== 'auto' && base.balanceAdapter !== 'off'))
   extraSnapshot.value = upstream?.extra
     ? JSON.parse(JSON.stringify(upstream.extra))
     : {}
@@ -1799,6 +1820,12 @@ async function submit(afterTest = false) {
     } catch (e) {
       lastTest.value = { ok: false, latency_ms: 0, error: errMsg(e) }
     }
+    // 抽屉可能停在底部：除顶部 alert 外再给一次即时反馈
+    if (lastTest.value.ok) {
+      ElMessage.success(`已保存 · 连通正常（${lastTest.value.latency_ms}ms）`)
+    } else {
+      ElMessage.error(`已保存，但连通测试失败${lastTest.value.error ? `：${lastTest.value.error}` : ''}`)
+    }
   } catch (e) {
     ElMessage.error(errMsg(e))
     form.api_key = '' // 失败也清：避免已输入的新密钥长期驻留
@@ -1807,6 +1834,11 @@ async function submit(afterTest = false) {
   } finally {
     saving.value = false
   }
+}
+
+/** 抽屉内锚点跳转 */
+function scrollToSection(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 defineExpose({ open })
@@ -2018,5 +2050,27 @@ defineExpose({ open })
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.form-nav {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  padding: 4px 0 8px;
+  margin: -4px 0 4px;
+  background: var(--nx-surface);
+  border-bottom: 1px solid var(--nx-border-subtle);
+}
+.form-nav :deep(.el-button) {
+  margin-left: 0;
+}
+.form-anchor {
+  scroll-margin-top: 52px;
+}
+.anchor-toggle {
+  margin-left: 8px;
 }
 </style>

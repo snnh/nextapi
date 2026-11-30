@@ -19,35 +19,42 @@
     <el-card shadow="never" class="section-card">
       <el-table :data="rows" v-loading="loading" size="small">
         <template #empty>
-          <el-empty description="暂无审计日志" :image-size="60" />
+          <EmptyState title="暂无审计日志" description="调整筛选条件或稍后再试" />
         </template>
-        <el-table-column label="时间" width="180">
+        <el-table-column v-if="!isMobile" label="时间" width="180">
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="管理员" min-width="120">
+        <el-table-column v-if="!isMobile" label="管理员" min-width="120">
           <template #default="{ row }">
             <span v-if="row.admin_name">{{ row.admin_name }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="动作" min-width="130">
+        <el-table-column label="动作" :min-width="isMobile ? 110 : 130">
           <template #default="{ row }">
             <el-tag size="small" type="primary" effect="plain" class="mono">{{ row.action }}</el-tag>
+            <div v-if="isMobile" class="sub-line muted">
+              {{ row.object_type || '-' }}
+              <span v-if="row.object_id"> · {{ row.object_id.slice(0, 14) }}</span>
+            </div>
+            <div v-if="isMobile" class="sub-line muted">
+              {{ fmtTime(row.created_at) }}<span v-if="row.ip"> · {{ row.ip }}</span>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column prop="object_type" label="对象类型" min-width="120">
+        <el-table-column v-if="!isMobile" prop="object_type" label="对象类型" min-width="120">
           <template #default="{ row }">
             <span v-if="row.object_type">{{ row.object_type }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column prop="object_id" label="对象 ID" min-width="200">
+        <el-table-column v-if="!isMobile" prop="object_id" label="对象 ID" min-width="200">
           <template #default="{ row }">
             <CopyText v-if="row.object_id" :text="row.object_id" :truncate="16" />
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column prop="ip" label="IP" min-width="130">
+        <el-table-column v-if="!isMobile" prop="ip" label="IP" min-width="130">
           <template #default="{ row }">
             <CopyText v-if="row.ip" :text="row.ip" />
             <span v-else class="muted">—</span>
@@ -66,6 +73,7 @@
         v-model:size="pageSize"
         :total="total"
         :page-sizes="[20, 50, 100]"
+        :reset-page-on-size-change="false"
         @update:page="load"
         @update:size="onSizeChange"
       />
@@ -90,9 +98,12 @@ import { errMsg } from '@/api/http'
 import { fmtTime } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
 import CopyText from '@/components/common/CopyText.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import TablePager from '@/components/common/TablePager.vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import type { AuditRow } from '@/api/types'
 
+const { isMobile } = useBreakpoint()
 const rows = ref<AuditRow[]>([])
 const total = ref(0)
 const page = ref(1)

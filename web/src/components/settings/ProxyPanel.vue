@@ -134,6 +134,7 @@
       :title="dlg.isEdit ? '编辑代理' : '新建代理'"
       class="dlg"
       :close-on-click-modal="false"
+      :before-close="beforeProxyClose"
       destroy-on-close
     >
       <el-form ref="formRef" :model="dlg.form" :rules="rules" label-width="90px" @submit.prevent>
@@ -188,7 +189,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dlg.visible = false">取消</el-button>
+        <el-button @click="cancelProxyEdit">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
       </template>
     </el-dialog>
@@ -204,6 +205,7 @@ import { proxyApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { PROXY_KINDS } from '@/utils/consts'
 import { confirmDanger } from '@/utils/confirm'
+import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import type { ProxyIn, ProxyOut, SettingItem } from '@/api/types'
 
 const props = defineProps<{ settings: SettingItem[] }>()
@@ -252,9 +254,11 @@ const defaultProxyId = computed(() => {
 /** 顶部说明默认收起，只在需要时展开全文 */
 const noteOpen = ref(false)
 
-const defaultProxyLabel = computed(() =>
-  defaultProxyId.value ? defaultProxyId.value : '未设置（直连）',
-)
+const defaultProxyLabel = computed(() => {
+  if (!defaultProxyId.value) return '未设置（直连）'
+  const match = proxies.value.find((p) => p.id === defaultProxyId.value)
+  return match ? `${match.name}（${match.kind}://${match.host}:${match.port}）` : defaultProxyId.value
+})
 
 async function load() {
   loading.value = true
@@ -364,6 +368,16 @@ function defaultForm(): ProxyForm {
 }
 
 const dlg = reactive({ visible: false, isEdit: false, id: '', form: defaultForm() })
+/** 关闭前守卫：代理表单较长，Esc/X/取消时提示未保存修改 */
+const dirty = useDirtyGuard(() => dlg.form)
+function beforeProxyClose(done: () => void) {
+  dirty.confirmClose(done)
+}
+function cancelProxyEdit() {
+  void dirty.confirmThen(() => {
+    dlg.visible = false
+  })
+}
 const noProxyInput = ref('')
 
 const rules: FormRules = {
@@ -387,6 +401,7 @@ function openCreate() {
   dlg.form = defaultForm()
   noProxyInput.value = ''
   dlg.visible = true
+  dirty.snapshot()
 }
 
 function openEdit(row: ProxyOut) {
@@ -406,6 +421,7 @@ function openEdit(row: ProxyOut) {
   }
   noProxyInput.value = ''
   dlg.visible = true
+  dirty.snapshot()
 }
 
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/
@@ -497,6 +513,7 @@ async function submit() {
       await proxyApi.create(body)
       ElMessage.success('代理已创建')
     }
+    dirty.disarm()
     dlg.visible = false
     dlg.form.password = '' // 敏感字段用完即清（发布审阅前端 M3）
     load()

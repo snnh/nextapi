@@ -57,15 +57,16 @@
     </el-collapse>
   </div>
   <!-- 无结果时引导空态 -->
-  <el-empty
+  <EmptyState
     v-else
     class="preview-empty"
+    title="尚未试算"
     description="填写左侧用量后点击试算"
-    :image-size="80"
   />
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import { UNIT_LABEL } from '@/utils/consts'
 import { fmtInt, fmtMoney } from '@/utils/format'
 import type { PreviewLine, PreviewResp, PriceUnit } from '@/api/types'

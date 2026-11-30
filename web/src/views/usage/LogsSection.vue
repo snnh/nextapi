@@ -12,7 +12,8 @@
         >
           <el-button
             type="primary"
-            plain
+            :plain="!isMobile"
+            :text="isMobile"
             :icon="Download"
             :loading="exporting"
             title="CSV 导出"
@@ -40,117 +41,179 @@
       </div>
     </div>
 
-    <!-- 筛选：两行紧凑条（时间 / 共享条件 + 日志专属），与「用量统计」同一套条件 -->
-    <el-card shadow="never" class="section-card filter-card">
-      <!-- 移动端：默认收起，只留「预设 · 结果数」与筛选/查询 -->
-      <div v-if="isMobile" class="filter-mobile-bar">
-        <span class="filter-meta">{{ presetLabel }} · {{ resultCountLabel }}</span>
-        <span class="spacer" />
-        <el-button class="filter-toggle" @click="mobileFilterOpen = !mobileFilterOpen">
-          筛选
-          <span v-if="activeFilterCount" class="filter-count">{{ activeFilterCount }}</span>
-          <el-icon class="filter-caret" :class="{ 'is-open': mobileFilterOpen }"><ArrowDown /></el-icon>
-        </el-button>
-        <el-button v-if="!mobileFilterOpen" type="primary" :loading="loading" @click="onQuery">查询</el-button>
-      </div>
-
-      <div v-show="!isMobile || mobileFilterOpen">
-      <!-- 时间：预设 + 实际区间 -->
-      <div class="filter-row">
-        <el-select v-model="rangePreset" class="filter-preset" aria-label="时间范围" @change="applyPreset">
+    <!-- 日志快捷筛选：粘在日志段顶部，与页面顶部共用同一份条件 -->
+    <div class="log-quick-filters">
+      <template v-if="!isMobile">
+        <span class="quick-label">
+          筛选<span v-if="activeLogFilterCount" class="filter-count">{{ activeLogFilterCount }}</span>
+        </span>
+        <el-select
+          v-model="rangePreset"
+          class="filter-preset"
+          aria-label="时间范围"
+          @change="applyPreset"
+        >
           <el-option label="今日" value="today" />
           <el-option label="近 7 天" value="7d" />
           <el-option label="近 30 天" value="30d" />
           <el-option label="近 90 天" value="90d" />
           <el-option label="全部时间" value="all" />
-          <el-option label="自定义" value="custom" />
+          <el-option label="自定义（在顶部设置）" value="custom" disabled />
         </el-select>
-        <el-date-picker
-          v-model="range"
-          class="filter-range"
-          type="datetimerange"
-          :shortcuts="TIME_SHORTCUTS"
-          format="MM-DD HH:mm"
-          range-separator="~"
-          start-placeholder="开始时间"
-          end-placeholder="结束时间"
-          clearable
-        />
-      </div>
-
-      <!-- 主条件（与用量统计一致）：模型 / 密钥 / 上游 -->
-      <div class="filter-row is-main">
-        <span v-if="!isMobile" class="filter-meta">{{ resultCountLabel }}</span>
-        <el-input v-model="model" class="filter-input" placeholder="模型" clearable @keyup.enter="onQuery" />
-        <el-select v-model="keyId" class="filter-select" filterable clearable placeholder="全部密钥" aria-label="密钥">
-          <el-option v-for="k in keys" :key="k.id" :label="keyLabel(k)" :value="k.id" />
-        </el-select>
-        <el-select v-model="upstreamId" class="filter-select" filterable clearable placeholder="全部上游" aria-label="上游">
-          <el-option v-for="u in upstreams" :key="u.id" :label="u.name" :value="u.id" />
-        </el-select>
-        <span class="spacer" />
-        <template v-if="!isMobile">
-          <el-button type="primary" :loading="loading" @click="onQuery">查询</el-button>
-          <el-button :disabled="!hasAnyFilter" @click="onReset">重置</el-button>
-        </template>
-      </div>
-
-      <!-- 补充条件（与用量统计一致）：结果 / 流式 / 降级 + 日志专属排查项 -->
-      <div class="filter-row is-multi">
+        <el-input v-model="model" class="filter-input" placeholder="模型" clearable @keyup.enter="refresh" />
         <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果">
           <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
-        <el-select v-model="streamOpt" class="filter-select filter-select--narrow" aria-label="流式">
-          <el-option label="流式：全部" value="" />
-          <el-option label="流式：是" value="true" />
-          <el-option label="流式：否" value="false" />
-        </el-select>
-        <el-select v-model="degradedOpt" class="filter-select filter-select--narrow" aria-label="降级">
-          <el-option label="降级：全部" value="" />
-          <el-option label="降级：是" value="true" />
-          <el-option label="降级：否" value="false" />
-        </el-select>
-        <el-input
-          v-model="statusStr"
-          class="filter-input filter-input--narrow"
-          type="number"
-          placeholder="精确状态码"
-          clearable
-          @keyup.enter="onQuery"
-        />
-        <el-input
-          v-model="requestId"
-          class="filter-input filter-input--narrow"
-          placeholder="request_id"
-          clearable
-          @keyup.enter="onQuery"
-        />
-      </div>
+        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
+      </template>
 
-      <!-- 移动端：操作放展开区底部，改完条件就地执行 -->
-      <div v-if="isMobile" class="filter-actions-mobile">
-        <el-button :disabled="!hasAnyFilter" @click="onReset">重置</el-button>
-        <el-button type="primary" :loading="loading" @click="onQuery">查询</el-button>
-      </div>
-      </div>
-    </el-card>
+      <span class="quick-filter-trigger">
+        <el-popover
+          v-model:visible="quickMoreOpen"
+          placement="bottom-end"
+          :width="isMobile ? 300 : 360"
+          trigger="click"
+        >
+          <template #reference>
+            <el-button :icon="Filter" :title="`已启用 ${activeLogFilterCount} 条筛选`">
+              {{ isMobile ? '筛选' : '更多' }}
+              <span v-if="isMobile && activeLogFilterCount" class="filter-count">{{ activeLogFilterCount }}</span>
+            </el-button>
+          </template>
+          <div class="quick-more">
+            <template v-if="isMobile">
+              <div class="quick-more-title">筛选条件</div>
+              <el-select
+                v-model="rangePreset"
+                class="w-full"
+                aria-label="时间范围"
+                @change="applyPreset"
+              >
+                <el-option label="今日" value="today" />
+                <el-option label="近 7 天" value="7d" />
+                <el-option label="近 30 天" value="30d" />
+                <el-option label="近 90 天" value="90d" />
+                <el-option label="全部时间" value="all" />
+                <el-option label="自定义（在顶部设置）" value="custom" disabled />
+              </el-select>
+              <el-input
+                v-model="model"
+                class="w-full"
+                placeholder="模型"
+                clearable
+                @keyup.enter="applyQuickFilters"
+              />
+              <el-select
+                v-model="statusGroup"
+                class="w-full"
+                clearable
+                placeholder="全部结果"
+                aria-label="结果"
+              >
+                <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <div class="quick-more-divider" />
+              <div class="quick-more-title">更多条件</div>
+            </template>
+            <div v-else class="quick-more-title">更多筛选</div>
+            <el-select v-model="keyId" class="w-full" filterable clearable placeholder="全部密钥" aria-label="密钥">
+              <el-option v-for="k in keys" :key="k.id" :label="keyLabel(k)" :value="k.id" />
+            </el-select>
+            <el-select v-model="upstreamId" class="w-full" filterable clearable placeholder="全部上游" aria-label="上游">
+              <el-option v-for="u in upstreams" :key="u.id" :label="u.name" :value="u.id" />
+            </el-select>
+            <div class="quick-more-row">
+              <el-select v-model="streamOpt" class="w-full" placeholder="流式：全部" aria-label="流式">
+                <el-option label="流式：全部" value="" />
+                <el-option label="流式：是" value="true" />
+                <el-option label="流式：否" value="false" />
+              </el-select>
+              <el-select v-model="degradedOpt" class="w-full" placeholder="降级：全部" aria-label="降级">
+                <el-option label="降级：全部" value="" />
+                <el-option label="降级：是" value="true" />
+                <el-option label="降级：否" value="false" />
+              </el-select>
+            </div>
+            <div class="quick-more-row">
+              <el-input
+                v-model="statusStr"
+                type="number"
+                placeholder="精确状态码"
+                clearable
+                aria-label="精确状态码"
+                @keyup.enter="applyQuickFilters"
+              />
+              <el-input
+                v-model="requestId"
+                placeholder="request_id"
+                clearable
+                aria-label="request_id"
+                @keyup.enter="applyQuickFilters"
+              />
+            </div>
+            <div class="quick-more-actions">
+              <el-button @click="resetLogFilters">重置</el-button>
+              <el-button type="primary" @click="applyQuickFilters">应用</el-button>
+            </div>
+            <p class="hint">共享条件与页面顶部联动；修改后自动刷新。</p>
+          </div>
+        </el-popover>
+      </span>
+
+      <template v-if="isMobile">
+        <span class="quick-summary" :title="activeSummary">{{ activeSummary }}</span>
+        <el-button
+          class="quick-refresh"
+          circle
+          :icon="Refresh"
+          aria-label="刷新日志"
+          title="刷新日志"
+          @click="refresh"
+        />
+      </template>
+    </div>
 
     <!-- 日志表格 -->
     <el-card shadow="never" class="section-card">
       <div class="table-head">
-        <span>请求日志</span>
-        <div class="spacer" />
+        <span class="hint">{{ resultCountLabel }}</span>
         <span v-if="lastLoadedAt" class="hint">更新于 {{ fmtTime(lastLoadedAt) }}</span>
+        <div class="spacer" />
+        <el-popover v-if="!isMobile && !isCompact" placement="bottom-end" :width="200" trigger="click">
+          <template #reference>
+            <el-button :icon="Setting" text size="small" title="选择显示列" aria-label="选择显示列" />
+          </template>
+          <div class="log-col-picker">
+            <div class="log-col-picker__head">
+              <span>显示列</span>
+              <el-button link type="primary" size="small" @click="resetLogCols">恢复默认</el-button>
+            </div>
+            <el-checkbox-group v-model="logCols">
+              <el-checkbox v-for="c in LOG_COLUMNS" :key="c.key" :value="c.key">
+                {{ c.label }}
+              </el-checkbox>
+            </el-checkbox-group>
+            <p class="hint">时间 / 模型 / 状态 / 操作固定显示。</p>
+          </div>
+        </el-popover>
         <el-tooltip
-          content="日志异步写入，最近几秒可能尚未入库。Token 列：P 输入、C 输出、Cache 缓存读"
+          content="日志异步写入，最近几秒可能尚未入库。Token 列：P 输入、C 输出、Cache 缓存读；排序仅作用于当前页"
           placement="top"
         >
           <el-icon class="help-icon"><QuestionFilled /></el-icon>
         </el-tooltip>
       </div>
-      <template v-if="listError">
+      <el-alert
+        v-if="listError && displayRows.length"
+        class="stale-alert"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="`刷新失败，当前显示上次成功的数据：${listError}`"
+      />
+      <template v-if="listError && !displayRows.length">
         <div v-loading="loading">
-          <ErrorState title="请求日志加载失败" :message="listError" @retry="loadLogs" />
+          <ErrorState title="请求日志加载失败" :message="listError" @retry="refresh" />
         </div>
       </template>
       <template v-else>
@@ -160,6 +223,7 @@
         v-loading="loading"
         class="log-table"
         size="small"
+        max-height="calc(100vh - 300px)"
         @row-click="openDetail"
       >
         <template #empty>
@@ -187,17 +251,21 @@
         <el-table-column label="模型" min-width="160">
           <template #default="{ row }">
             <div class="model-cell">
-              <span class="model-main">{{ row.model || '-' }}</span>
-              <span v-if="row.upstream_model && row.upstream_model !== row.model" class="hint">
+              <span class="model-main" :title="row.model || '-'">{{ row.model || '-' }}</span>
+              <span
+                v-if="row.upstream_model && row.upstream_model !== row.model"
+                class="hint"
+                :title="`上游 ${row.upstream_model}`"
+              >
                 上游 {{ row.upstream_model }}
               </span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isTablet" label="Key" width="120" show-overflow-tooltip>
+        <el-table-column v-if="hasLogCol('key') && !isTablet" label="Key" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ keyText(row) }}</template>
         </el-table-column>
-        <el-table-column label="上游 / 协议" min-width="110">
+        <el-table-column v-if="hasLogCol('upstream')" label="上游 / 协议" min-width="110">
           <template #default="{ row }">
             <div class="model-cell">
               <span class="model-main">{{ row.upstream_name || '-' }}</span>
@@ -240,13 +308,13 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isTablet" label="延迟" width="96" align="right">
+        <el-table-column v-if="hasLogCol('latency') && !isTablet" prop="latency_ms" label="延迟" width="96" align="right" sortable>
           <template #default="{ row }">
             <div>{{ fmtDur(row.latency_ms) }}</div>
             <div v-if="row.ttfb_ms != null" class="hint">TTFB {{ fmtDur(row.ttfb_ms) }}</div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isTablet" label="Token" min-width="135" align="right">
+        <el-table-column v-if="hasLogCol('tokens') && !isTablet" label="Token" min-width="135" align="right">
           <template #default="{ row }">
             <div class="token-cell">
               <span>P {{ fmtTokens(row.prompt_tokens) }}</span>
@@ -255,7 +323,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="成本" width="110" align="right">
+        <el-table-column v-if="hasLogCol('cost')" prop="cost_cny" label="成本" width="110" align="right" sortable>
           <template #default="{ row }">
             <div v-if="row.cost_cny != null || row.cost_usd != null" class="cost-cell">
               <div>¥ {{ fmtMoney(row.cost_cny) }}</div>
@@ -336,6 +404,7 @@
           v-model:size="pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
+          :reset-page-on-size-change="false"
           class="pagination"
           @update:page="onPageChange"
           @update:size="onSizeChange"
@@ -530,16 +599,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Delete, Download, QuestionFilled, Sort } from '@element-plus/icons-vue'
+import { ArrowDown, Delete, Download, Filter, QuestionFilled, Refresh, Setting, Sort } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { useRoute } from 'vue-router'
-import { keyApi, logApi, upstreamApi, type LogListQuery } from '@/api'
+import { logApi, type LogListQuery } from '@/api'
 import { errMsg } from '@/api/http'
-import type { ApiKeyRow, CleanupSummary, LogItem, PartitionInfo, UpstreamOut } from '@/api/types'
-import { PROTOCOL_IN_LABELS, statusType } from '@/utils/consts'
+import type { CleanupSummary, LogItem, PartitionInfo } from '@/api/types'
+import { PROTOCOL_IN_LABELS, RANGE_PRESET_LABELS, statusType } from '@/utils/consts'
 import { downloadBlob } from '@/utils/download'
 import { fmtBytes, fmtDur, fmtInt, fmtMoney, fmtTime, fmtTokens } from '@/utils/format'
-import { RANGE_PRESET_LABELS } from '@/utils/consts'
 import { confirmDanger } from '@/utils/confirm'
 import { copyText } from '@/utils/clipboard'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -547,12 +615,8 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import {
-  STATUS_GROUP_OPTIONS,
-  TIME_SHORTCUTS,
-  useUsageFilters,
-  type TriState,
-} from '@/composables/useUsageFilters'
+import { STATUS_GROUP_OPTIONS, useUsageFilters, type TriState } from '@/composables/useUsageFilters'
+import { useUsageOptions } from '@/composables/useUsageOptions'
 
 // —— 路由（筛选同步到 URL query）——
 const route = useRoute()
@@ -572,24 +636,40 @@ const {
   syncUrl,
   activeCount,
   tick,
+  resetNonce,
   bump,
 } = useUsageFilters()
+const { keys, upstreams, ensureLoaded } = useUsageOptions()
 
 // —— 日志段专属条件 ——
 const requestId = ref('')
 const statusStr = ref('')
-/** 段专属条件数（共享条件另计 activeCount） */
+/** 日志专属条件数（共享条件在页面顶部统一计数） */
 const advancedFilterCount = computed(
   () => [statusStr.value, requestId.value].filter((v) => v !== '').length,
 )
+/** 快捷筛选「更多」浮层 */
+const quickMoreOpen = ref(false)
+/** 日志区实际生效的条件总数（共享 + 专属） */
+const activeLogFilterCount = computed(() => activeCount.value + advancedFilterCount.value)
 
-/** 移动端筛选区展开状态（默认收起） */
-const mobileFilterOpen = ref(false)
-const presetLabel = computed(() => RANGE_PRESET_LABELS[rangePreset.value] ?? '自定义区间')
-/** 生效条件总数：共享条件 + 日志专属，收起时也能看出有几条 */
-const activeFilterCount = computed(() => activeCount.value + advancedFilterCount.value)
-
-const hasAnyFilter = computed(() => activeFilterCount.value > 0)
+/** 移动端筛选摘要：一行说清当前条件，避免只剩一个光秃秃的「筛选」按钮 */
+const activeSummary = computed(() => {
+  const parts = [RANGE_PRESET_LABELS[rangePreset.value] ?? '自定义区间']
+  // 先放结果，再放模型：窄屏截断时仍能看到最关键的筛选状态
+  const status = STATUS_GROUP_OPTIONS.find((o) => o.value === statusGroup.value)
+  if (status) parts.push(status.label)
+  if (model.value) parts.push(model.value)
+  const key = keys.value.find((k) => k.id === keyId.value)
+  if (key) parts.push(key.name || key.prefix)
+  const upstream = upstreams.value.find((u) => u.id === upstreamId.value)
+  if (upstream) parts.push(upstream.name)
+  if (streamOpt.value) parts.push(streamOpt.value === 'true' ? '流式' : '非流式')
+  if (degradedOpt.value) parts.push(degradedOpt.value === 'true' ? '已降级' : '未降级')
+  if (statusStr.value) parts.push(`HTTP ${statusStr.value}`)
+  if (requestId.value) parts.push(`#${requestId.value.slice(-8)}`)
+  return parts.join(' · ')
+})
 
 /** 结果统计：分页模式看总数，游标模式只能报已加载条数 */
 const resultCountLabel = computed(() =>
@@ -610,8 +690,55 @@ const listError = ref('')
 /** 响应式：手机端用卡片列表，平板（≤1280）隐藏低优先列 */
 const { isMobile, isCompact, isTablet } = useBreakpoint()
 
-const keys = ref<ApiKeyRow[]>([])
-const upstreams = ref<UpstreamOut[]>([])
+// —— 桌面表格列显隐（时间/模型/状态/操作固定） ——
+type LogColKey = 'key' | 'upstream' | 'latency' | 'tokens' | 'cost'
+const LOG_COLUMNS: { key: LogColKey; label: string }[] = [
+  { key: 'key', label: 'Key' },
+  { key: 'upstream', label: '上游 / 协议' },
+  { key: 'latency', label: '延迟' },
+  { key: 'tokens', label: 'Token' },
+  { key: 'cost', label: '成本' },
+]
+const LOG_COLS_KEY = 'nextapi.usage.logCols'
+
+function readLogCols(): LogColKey[] {
+  try {
+    const raw = localStorage.getItem(LOG_COLS_KEY)
+    if (raw) {
+      const arr: unknown = JSON.parse(raw)
+      if (Array.isArray(arr)) {
+        return arr.filter((k): k is LogColKey => LOG_COLUMNS.some((c) => c.key === k))
+      }
+    }
+  } catch {
+    /* 隐私模式或脏数据 → 用默认 */
+  }
+  return LOG_COLUMNS.map((c) => c.key)
+}
+
+const logCols = ref<LogColKey[]>(readLogCols())
+function hasLogCol(key: LogColKey): boolean {
+  return logCols.value.includes(key)
+}
+function resetLogCols() {
+  logCols.value = LOG_COLUMNS.map((c) => c.key)
+  try {
+    localStorage.removeItem(LOG_COLS_KEY)
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
+watch(
+  logCols,
+  (v) => {
+    try {
+      localStorage.setItem(LOG_COLS_KEY, JSON.stringify(v))
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  },
+  { deep: true },
+)
 
 function tsToIso(d: Date): string {
   return dayjs(d).toISOString()
@@ -668,8 +795,7 @@ async function loadLogs() {
     lastLoadedAt.value = new Date().toISOString()
   } catch (e) {
     if (seq !== loadSeq) return
-    rows.value = []
-    total.value = 0
+    // 保留上次成功的数据，只给出失败提示（空态由模板按 displayRows 判断）
     listError.value = errMsg(e)
   } finally {
     if (seq === loadSeq) loading.value = false
@@ -689,8 +815,6 @@ async function loadCursorFirstPage() {
     lastLoadedAt.value = new Date().toISOString()
   } catch (e) {
     if (seq !== loadSeq) return
-    cursorRows.value = []
-    cursorNext.value = null
     listError.value = errMsg(e)
   } finally {
     if (seq === loadSeq) cursorLoading.value = false
@@ -756,19 +880,37 @@ function syncQueryToUrl() {
   })
 }
 
-/** 查询：条件改动后由共享广播统一驱动两段重载，这里只负责回到第一页并同步 URL */
-function onQuery() {
+/** 应用日志专属条件：回到第一页并只重载日志段 */
+function applyLocalFilters() {
   resetPage()
   syncQueryToUrl()
+  if (cursorMode.value) loadCursorFirstPage()
+  else loadLogs()
+}
+
+/** 「更多」浮层里的应用：共享条件走广播，专属条件随 tick 一起生效 */
+function applyQuickFilters() {
+  quickMoreOpen.value = false
   bump()
 }
 
-function onReset() {
+function resetLogFilters() {
+  quickMoreOpen.value = false
   resetSharedFilters()
   requestId.value = ''
   statusStr.value = ''
-  onQuery()
+  bump()
 }
+
+function keyLabel(k: { name?: string | null; prefix: string }): string {
+  return `${k.name || '(未命名)'} · ${k.prefix}`
+}
+
+// 全局「重置」：同步清空日志专属条件（共享广播会负责重载）
+watch(resetNonce, () => {
+  requestId.value = ''
+  statusStr.value = ''
+})
 
 function onPageChange() {
   if (suppressPageEvent) return
@@ -801,45 +943,26 @@ function restoreFromQuery() {
   if (Number.isFinite(size) && size > 0) pageSize.value = size
 }
 
-async function loadKeys() {
-  try {
-    keys.value = await keyApi.list()
-  } catch (e) {
-    ElMessage.error(errMsg(e))
-  }
-}
-
-async function loadUpstreams() {
-  try {
-    upstreams.value = await upstreamApi.list()
-  } catch (e) {
-    ElMessage.error(errMsg(e))
-  }
-}
-
-/** 共享筛选变化（任一段改动）→ 本段重载；自身 onQuery 也会 bump，故用 flush 前的微任务避免重复 */
+/** 共享筛选变化（任一段改动）→ 回到第 1 页并重载本段 */
 let lastTick = tick.value
 watch(tick, () => {
   if (tick.value === lastTick) return
   lastTick = tick.value
+  resetPage()
   syncQueryToUrl()
   if (cursorMode.value) loadCursorFirstPage()
   else loadLogs()
 })
 
 onMounted(() => {
+  // 顶部筛选条已统一加载并提示失败，这里只保证「更多」下拉可用
+  ensureLoaded().catch(() => {})
   restoreFromQuery()
-  loadKeys()
-  loadUpstreams()
   if (cursorMode.value) loadCursorFirstPage()
   else loadLogs()
 })
 
 // —— 展示辅助 ——
-function keyLabel(k: ApiKeyRow): string {
-  return `${k.name || '(未命名)'} · ${k.prefix}`
-}
-
 function keyText(row?: LogItem | null): string {
   if (!row) return '-'
   const parts = [row.key_prefix, row.key_name].filter(Boolean)
@@ -918,12 +1041,20 @@ function jsonText(v: unknown): string {
 // —— CSV 导出 ——
 const exporting = ref(false)
 
+/** 导出文件名带筛选时间范围，避免多次导出互相覆盖 */
+function csvFilename(): string {
+  const fmt = 'YYYYMMDD-HHmm'
+  if (!range.value) return 'usage_logs_all.csv'
+  return `usage_logs_${dayjs(range.value[0]).format(fmt)}_${dayjs(range.value[1]).format(fmt)}.csv`
+}
+
 async function exportCsv() {
   exporting.value = true
   try {
     const blob = await logApi.exportCsv(buildFilterQuery())
-    downloadBlob(blob, 'usage_logs.csv')
-    ElMessage.success('已导出 usage_logs.csv')
+    const filename = csvFilename()
+    downloadBlob(blob, filename)
+    ElMessage.success(`已导出 ${filename}`)
   } catch (e) {
     ElMessage.error(errMsg(e))
   } finally {
@@ -1003,18 +1134,119 @@ async function confirmCleanup() {
     ElMessage.success(`已删除 ${n} 个分区 · 聚合表 ${hourly} 行`)
     cleanupVisible.value = false
     // 删除后当前页可能越界：回到第 1 页再刷新
-    onQuery()
+    applyLocalFilters()
   } catch (e) {
     ElMessage.error(errMsg(e))
   } finally {
     cleanupExecuting.value = false
   }
 }
-// 供 /usage 页头「刷新全部」调用
-defineExpose({ refresh: loadLogs })
+/** 供 /usage 页头「刷新全部」调用：兼容分页与游标两种模式 */
+function refresh() {
+  resetPage()
+  if (cursorMode.value) loadCursorFirstPage()
+  else loadLogs()
+}
+defineExpose({ refresh })
 </script>
 
 <style scoped>
+
+/* 日志专属条件：共享条件在页面顶部统一设置 */
+.log-quick-filters {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  flex-wrap: wrap;
+  padding: var(--nx-space-2) 0;
+  margin-bottom: var(--nx-space-3);
+  background: var(--nx-canvas);
+  border-bottom: 1px solid var(--nx-border-subtle);
+}
+.quick-label {
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-small);
+}
+.quick-filter-trigger {
+  display: inline-flex;
+  flex: none;
+}
+.quick-summary {
+  display: none;
+}
+.quick-more-divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--nx-border-subtle);
+}
+.quick-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nx-space-2);
+}
+.quick-more-title {
+  font-weight: 600;
+  color: var(--nx-text);
+}
+.quick-more-row {
+  display: flex;
+  gap: var(--nx-space-2);
+}
+.quick-more-row > * {
+  flex: 1;
+  min-width: 0;
+}
+.quick-more-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--nx-space-2);
+  margin-top: 2px;
+}
+.quick-more-actions .el-button {
+  margin-left: 0;
+}
+.quick-more .hint {
+  margin: 0;
+}
+@media (max-width: 800px) {
+  /* 手机上收成一行：筛选入口 + 条件摘要 + 刷新，吸顶也不占屏 */
+  .log-quick-filters {
+    position: sticky;
+    flex-wrap: nowrap;
+    gap: var(--nx-space-2);
+    padding: 6px 0;
+  }
+  .log-quick-filters .el-button {
+    flex: none;
+    margin-left: 0;
+  }
+  .quick-summary {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--nx-text-2);
+    font-size: var(--nx-font-small);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.stale-alert {
+  margin-bottom: var(--nx-space-3);
+}
+.log-col-picker__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.log-col-picker :deep(.el-checkbox) {
+  display: flex;
+  margin-right: 0;
+}
 
 /* 首屏骨架：列宽比例贴近真实表格，避免数据到达时跳动 */
 .log-skeleton {
@@ -1125,6 +1357,8 @@ defineExpose({ refresh: loadLogs })
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   margin-bottom: 12px;
   font-weight: 600;
   color: var(--el-text-color-primary);
@@ -1269,4 +1503,15 @@ defineExpose({ refresh: loadLogs })
   border-top: 1px solid var(--nx-border-subtle);
 }
 
+
+@media (max-width: 360px) {
+  /* 超窄屏让长模型名换行，避免只剩 deepseek-v4.1-flash-1... */
+  .log-card-model {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+}
 </style>

@@ -259,6 +259,7 @@ onMounted(load)
 }
 .qr-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 20px;
   align-items: center;
   margin-bottom: 16px;
@@ -266,8 +267,11 @@ onMounted(load)
 .qr {
   width: 180px;
   height: 180px;
+  padding: 6px;
   border: 1px solid var(--el-border-color);
   border-radius: var(--nx-radius-sm);
+  /* 深色模式下二维码需要白色静区，避免与画布混在一起 */
+  background: #fff;
 }
 .secret-col {
   flex: 1;

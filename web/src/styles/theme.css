@@ -31,7 +31,7 @@
   --nx-text: #1b231e;
   --nx-text-2: #526158;
   --nx-text-3: #637168;
-  --nx-text-placeholder: #6b796f;
+  --nx-text-placeholder: #66746a;
   --nx-text-disabled: #a4aea7;
 
   /* ---------- 品牌绿 / 功能绿 ---------- */
@@ -127,6 +127,16 @@
   --nx-shadow-dialog: 0 16px 48px rgba(15, 36, 41, 0.18);
   --nx-shadow-bar: 0 -4px 12px rgba(15, 36, 41, 0.06);
 
+  /* ---------- 层级 / 布局尺寸 ---------- */
+  --nx-z-nav-mask: 900;
+  --nx-z-nav: 910;
+  --nx-z-skip: 3000;
+  --nx-header-h: 56px;
+
+  /* ---------- 滚动条 ---------- */
+  --nx-scrollbar-thumb: #c9d3cc;
+  --nx-scrollbar-thumb-hover: #a4aea7;
+
   /* ---------- 字体 ---------- */
   --nx-font-caption: 12px;
   --nx-font-small: 13px;
@@ -155,8 +165,13 @@
   --nx-dur-fast: 120ms;
   --nx-dur-base: 160ms;
   --nx-dur-slow: 220ms;
+}
 
-  /* ---------- Element Plus 映射 ---------- */
+/* ---------- Element Plus 映射 ----------
+   同时作用于 html.dark：EP 的 dark css-vars 用 html.dark 声明，
+   只写 :root 会被它盖掉；这里用同等特异性 + 更晚的加载顺序取胜。 */
+:root,
+html.dark {
   --el-color-primary-rgb: 36, 131, 74;
   --el-color-success-rgb: 35, 122, 69;
   --el-color-warning-rgb: 125, 98, 56;
@@ -378,6 +393,9 @@ html.dark {
   --nx-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
   --nx-shadow-bar: 0 -4px 12px rgba(0, 0, 0, 0.35);
 
+  --nx-scrollbar-thumb: #3b4b40;
+  --nx-scrollbar-thumb-hover: #4d6154;
+
   /* Element Plus 深色下的主色：链接/选中用亮色，实底按钮用深色 */
   --el-color-primary: var(--nx-accent);
   --el-color-primary-light-3: #6cc98e;
@@ -420,37 +438,6 @@ html.dark {
   --el-color-info-light-8: var(--nx-info-border);
   --el-color-info-light-9: var(--nx-info-soft);
   --el-color-info-dark-2: var(--nx-info-strong);
-
-  /* 重新声明映射：Element Plus dark css-vars 的 html.dark 特异性更高 */
-  --el-text-color-primary: var(--nx-text);
-  --el-text-color-regular: var(--nx-text-2);
-  --el-text-color-secondary: var(--nx-text-3);
-  --el-text-color-placeholder: var(--nx-text-placeholder);
-  --el-text-color-disabled: var(--nx-text-disabled);
-
-  --el-bg-color-page: var(--nx-canvas);
-  --el-bg-color: var(--nx-surface);
-  --el-bg-color-overlay: var(--nx-floating);
-  --el-fill-color: var(--nx-inset);
-  --el-fill-color-light: var(--nx-subtle);
-  --el-fill-color-lighter: var(--nx-subtle);
-  --el-fill-color-extra-light: var(--nx-subtle);
-  --el-fill-color-dark: var(--nx-hover);
-  --el-fill-color-darker: var(--nx-border);
-  --el-fill-color-blank: var(--nx-surface);
-
-  --el-border-color: var(--nx-border);
-  --el-border-color-light: var(--nx-border);
-  --el-border-color-lighter: var(--nx-border-subtle);
-  --el-border-color-extra-light: var(--nx-border-subtle);
-  --el-border-color-dark: var(--nx-border-strong);
-  --el-border-color-darker: var(--nx-border-strong);
-
-  --el-mask-color: var(--nx-mask);
-  --el-mask-color-extra-light: var(--nx-mask);
-  --el-box-shadow-light: var(--nx-shadow-pop);
-  --el-box-shadow: var(--nx-shadow-pop);
-  --el-box-shadow-dark: var(--nx-shadow-dialog);
 }
 
 html.dark .el-card {
@@ -790,11 +777,27 @@ html.dark .el-tag--dark.el-tag--primary {
 a:focus-visible,
 button:focus-visible,
 [role="button"]:focus-visible,
+[tabindex]:not([tabindex='-1']):not(input):not(textarea):not(select):focus-visible,
 .el-button:focus-visible,
 .el-checkbox__input:focus-visible .el-checkbox__inner,
-.el-radio__input:focus-visible .el-radio__inner {
+.el-checkbox-button__original:focus-visible + .el-checkbox-button__inner,
+.el-radio__input:focus-visible .el-radio__inner,
+.el-radio-button__original-radio:focus-visible + .el-radio-button__inner,
+.el-switch__input:focus-visible + .el-switch__core {
   outline: 2px solid var(--nx-focus-ring);
   outline-offset: 2px;
+}
+
+/* 输入框：焦点样式由 el-input__wrapper 的 box-shadow 承担，内层 input 不再叠外环 */
+.el-input__inner:focus-visible,
+.el-textarea__inner:focus-visible {
+  outline: none;
+}
+
+/* 页签条横向空间有限：焦点环内收，避免被容器裁切 */
+.el-tabs__item:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: -2px;
 }
 
 /* ==========================================================================

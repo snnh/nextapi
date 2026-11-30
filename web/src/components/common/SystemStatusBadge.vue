@@ -170,7 +170,7 @@ async function refresh() {
 /** 秒级运行时长人性化 */
 
 function gotoLogs() {
-  router.push({ name: 'logs' })
+  router.push({ name: 'usage', hash: '#usage-logs' })
 }
 
 function gotoSettings() {
@@ -196,9 +196,9 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
+  padding: 4px 8px;
   border: 1px solid transparent;
-  border-radius: var(--nx-radius-round);
+  border-radius: var(--nx-radius-md);
   font: inherit;
   font-size: var(--nx-font-caption);
   cursor: pointer;
@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
   background: none;
 }
 .status-badge:hover {
-  border-color: var(--nx-border-strong);
+  background: var(--nx-hover);
 }
 .status-badge .dot {
   width: 7px;
@@ -216,20 +216,24 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   background: currentColor;
 }
+/* 只保留状态点与文字，不做胶囊底色；颜色由层级控制 */
 .status-ok {
   color: var(--nx-success);
-  background: var(--nx-success-soft);
-  border-color: var(--nx-success-border);
 }
 .status-warn {
   color: var(--nx-warning);
-  background: var(--nx-warning-soft);
-  border-color: var(--nx-warning-border);
 }
 .status-error {
   color: var(--nx-danger);
-  background: var(--nx-danger-soft);
-  border-color: var(--nx-danger-border);
+}
+.status-ok .dot {
+  box-shadow: 0 0 0 2px var(--nx-success-soft);
+}
+.status-warn .dot {
+  box-shadow: 0 0 0 2px var(--nx-warning-soft);
+}
+.status-error .dot {
+  box-shadow: 0 0 0 2px var(--nx-danger-soft);
 }
 
 .pop-head {
@@ -299,8 +303,26 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 @media (max-width: 800px) {
+  /* 窄屏只留状态点：去掉胶囊底，做成 32px 图标按钮，避免看起来像开关 */
   .status-badge {
-    padding: 3px 8px;
+    width: var(--el-component-size);
+    height: var(--el-component-size);
+    padding: 0;
+    justify-content: center;
+    border-radius: var(--nx-radius-md);
+  }
+  .status-badge .dot {
+    width: 9px;
+    height: 9px;
+  }
+  .status-ok .dot {
+    box-shadow: 0 0 0 3px var(--nx-success-soft);
+  }
+  .status-warn .dot {
+    box-shadow: 0 0 0 3px var(--nx-warning-soft);
+  }
+  .status-error .dot {
+    box-shadow: 0 0 0 3px var(--nx-danger-soft);
   }
   /* 窄屏只留状态点，把宽度让给密度/主题/用户菜单 */
   .status-badge .label {

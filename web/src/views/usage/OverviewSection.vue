@@ -4,15 +4,25 @@
     <div class="section-head">
       <div class="section-head-main">
         <h2 class="section-title">用量统计</h2>
-        <span class="hint">{{ granularityHint }}</span>
+        <span class="hint">
+          {{ granularityHint }}<template v-if="lastLoadedAt"> · 更新于 {{ fmtTime(lastLoadedAt) }}</template>
+        </span>
       </div>
-      <div class="section-head-actions">
-        <el-button :icon="Refresh" :loading="loading" title="刷新统计" aria-label="刷新统计" @click="onQuery">
+      <div class="section-head-actions overview-head-actions">
+        <el-button
+          :icon="Refresh"
+          :text="isMobile"
+          :loading="loading"
+          title="刷新统计"
+          aria-label="刷新统计"
+          @click="loadData"
+        >
           <span v-if="!isMobile">刷新</span>
         </el-button>
         <el-button
           type="primary"
-          plain
+          :plain="!isMobile"
+          :text="isMobile"
           :icon="Download"
           :loading="exporting"
           :disabled="!hasData"
@@ -25,93 +35,31 @@
       </div>
     </div>
 
-    <!-- 筛选：一行紧凑工具栏（自动查询 + 手动刷新 / 重置） -->
-    <el-card shadow="never" class="section-card filter-card">
-      <!-- 移动端：默认收起，只留「预设 · 结果数」与筛选/查询，把半屏还给数据 -->
-      <div v-if="isMobile" class="filter-mobile-bar">
-        <span class="filter-meta">{{ presetLabel }} · 共 {{ fmtInt(summary?.requests) }} 次请求</span>
-        <span class="spacer" />
-        <el-button class="filter-toggle" @click="mobileFilterOpen = !mobileFilterOpen">
-          筛选
-          <span v-if="activeFilterCount" class="filter-count">{{ activeFilterCount }}</span>
-          <el-icon class="filter-caret" :class="{ 'is-open': mobileFilterOpen }"><ArrowDown /></el-icon>
-        </el-button>
-        <el-button v-if="!mobileFilterOpen" type="primary" :loading="loading" @click="onQuery">查询</el-button>
-      </div>
-
-      <div v-show="!isMobile || mobileFilterOpen">
-        <!-- 时间：预设 + 实际区间 -->
-        <div class="filter-row">
-          <el-select v-model="rangePreset" class="filter-preset" aria-label="时间范围" @change="applyPreset">
-            <el-option label="今日" value="today" />
-            <el-option label="近 7 天" value="7d" />
-            <el-option label="近 30 天" value="30d" />
-            <el-option label="近 90 天" value="90d" />
-            <el-option label="全部时间" value="all" />
-            <el-option label="自定义" value="custom" />
-          </el-select>
-          <el-date-picker
-            v-model="range"
-            class="filter-range"
-            type="datetimerange"
-            :shortcuts="TIME_SHORTCUTS"
-            format="MM-DD HH:mm"
-            range-separator="~"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
-            clearable
-          />
-        </div>
-
-        <!-- 主条件（与请求日志一致）：模型 / 密钥 / 上游 -->
-        <div class="filter-row is-main">
-          <span v-if="!isMobile" class="filter-meta">共 {{ fmtInt(summary?.requests) }} 次请求</span>
-          <el-input v-model="model" class="filter-input" placeholder="模型" clearable @keyup.enter="onQuery" />
-          <el-select v-model="keyId" class="filter-select" filterable clearable placeholder="全部密钥" aria-label="密钥">
-            <el-option v-for="k in keys" :key="k.id" :label="keyLabel(k)" :value="k.id" />
-          </el-select>
-          <el-select v-model="upstreamId" class="filter-select" filterable clearable placeholder="全部上游" aria-label="上游">
-            <el-option v-for="u in upstreams" :key="u.id" :label="u.name" :value="u.id" />
-          </el-select>
-          <span class="spacer" />
-          <template v-if="!isMobile">
-            <el-button type="primary" :loading="loading" @click="onQuery">查询</el-button>
-            <el-button :disabled="!hasActiveFilters" @click="onReset">重置</el-button>
-          </template>
-        </div>
-
-        <!-- 补充条件（与请求日志一致）：结果 / 流式 / 降级 + 统计专属（维度 / 币种） -->
-        <div class="filter-row is-multi">
-          <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果">
-            <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-          </el-select>
-          <el-select v-model="streamOpt" class="filter-select filter-select--narrow" aria-label="流式">
-            <el-option label="流式：全部" value="" />
-            <el-option label="流式：是" value="true" />
-            <el-option label="流式：否" value="false" />
-          </el-select>
-          <el-select v-model="degradedOpt" class="filter-select filter-select--narrow" aria-label="降级">
-            <el-option label="降级：全部" value="" />
-            <el-option label="降级：是" value="true" />
-            <el-option label="降级：否" value="false" />
-          </el-select>
-          <el-select v-model="dimension" class="filter-select" placeholder="不分组（总量）" aria-label="分组维度">
-            <el-option v-for="o in DIMENSION_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-          </el-select>
-          <el-select v-model="currency" class="filter-currency" aria-label="币种">
-            <el-option v-for="c in CURRENCIES" :key="c" :label="c" :value="c" />
-          </el-select>
-        </div>
-
-        <!-- 移动端：操作放展开区底部，改完条件就地执行 -->
-        <div v-if="isMobile" class="filter-actions-mobile">
-          <el-button :disabled="!hasActiveFilters" @click="onReset">重置</el-button>
-          <el-button type="primary" :loading="loading" @click="onQuery">查询</el-button>
-        </div>
-      </div>
-    </el-card>
+    <!-- 段内选项：分组维度与展示币种（共享时间/模型等条件在上方全局筛选条） -->
+    <div class="view-options">
+      <span class="hint">统计选项</span>
+      <el-select v-model="dimension" class="filter-select" placeholder="不分组（总量）" aria-label="分组维度">
+        <el-option v-for="o in DIMENSION_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+      </el-select>
+      <el-select v-model="currency" class="filter-currency" aria-label="币种">
+        <el-option v-for="c in CURRENCIES" :key="c" :label="c" :value="c" />
+      </el-select>
+      <el-button v-if="dimension || currency !== 'CNY'" link type="primary" @click="resetSectionOptions()">
+        重置统计选项
+      </el-button>
+    </div>
 
     <div>
+      <!-- 刷新失败但仍有旧数据：保留内容并明确提示，不把页面打回空态 -->
+      <el-alert
+        v-if="loadError && hasData"
+        class="stale-alert"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="`刷新失败，当前显示上次成功的数据：${loadError}`"
+      />
+
       <!-- 汇总卡（跟着筛选范围走，不再单独成「梗概」段）；刷新时不遮罩，只补骨架 -->
       <StatCards :summary="summary" :currency="currency" :points="points" :loading="loading" />
 
@@ -132,8 +80,9 @@
           </div>
         </template>
         <SkeletonBlock v-if="chartSkeleton" height="320px" radius="10px" />
-        <EChart v-else-if="hasData" :option="chartOption" height="320px" />
-        <el-empty v-else :description="emptyText" :image-size="90" />
+        <EChart v-else-if="hasData" :option="chartOption" :height="isMobile ? '240px' : '320px'" />
+        <ErrorState v-else-if="loadError" title="统计加载失败" :message="loadError" @retry="loadData" />
+        <EmptyState v-else title="当前条件下暂无数据" description="调整时间范围或筛选条件后再试" />
         <div class="hint metric-note">
           Token = 输入 + 输出 + 缓存读 + 缓存写；命中率只统计输入侧。
         </div>
@@ -158,7 +107,7 @@
               <span v-if="isMobile || isCompact" class="hint dim-time">{{ row.bucketText }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="请求数" :width="splitLayout ? 84 : isMobile ? 72 : isCompact ? 78 : 104" align="right">
+          <el-table-column label="请求数" :width="splitLayout ? 84 : isMobile ? 68 : isCompact ? 78 : 104" align="right">
             <template #default="{ row }">{{ fmtInt(row.requests) }}</template>
           </el-table-column>
           <el-table-column v-if="!isTablet" label="错误" :width="splitLayout ? 68 : 88" align="right">
@@ -173,7 +122,7 @@
           <el-table-column v-if="!isTablet" label="命中率" :width="splitLayout ? 80 : 96" align="right">
             <template #default="{ row }">{{ fmtPctOrNull(hitRateOf(row)) }}</template>
           </el-table-column>
-          <el-table-column label="成本" :width="isMobile ? 96 : isCompact ? 108 : 128" align="right">
+          <el-table-column label="成本" :width="isMobile ? 84 : isCompact ? 108 : 128" align="right">
             <template #default="{ row }">{{ fmtMoney(row.cost_display) }}</template>
           </el-table-column>
         </el-table>
@@ -260,7 +209,7 @@
             v-for="c in visibleRankColumns"
             :key="c.key"
             :label="c.label"
-            :width="c.width"
+            :width="isMobile && c.widthMobile ? c.widthMobile : c.width"
             align="right"
           >
             <template #default="{ row }">
@@ -293,21 +242,20 @@
 
 <script setup lang="ts">
 // 统计报表页（M8 §4.8）：汇总卡 + 趋势图 + 维度明细 + CSV 导出
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Download, Refresh, Setting } from '@element-plus/icons-vue'
+import { Download, Refresh, Setting } from '@element-plus/icons-vue'
 import EChart from '@/components/EChart.vue'
 import StatCards from '@/components/stats/StatCards.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import type { EChartsOption } from 'echarts'
-import { keyApi, statsApi, upstreamApi } from '@/api'
+import { statsApi } from '@/api'
 import { errMsg } from '@/api/http'
 import type {
-  ApiKeyRow,
   ModelRankOrder,
   ModelRankRow,
   SeriesDimension,
@@ -315,13 +263,15 @@ import type {
   StatsCurrency,
   StatsQuery,
   StatsSummary,
-  UpstreamOut,
 } from '@/api/types'
-import { CURRENCIES, DIMENSION_OPTIONS, PROTOCOL_IN_LABELS, RANGE_PRESET_LABELS } from '@/utils/consts'
+import { CURRENCIES, DIMENSION_OPTIONS, PROTOCOL_IN_LABELS } from '@/utils/consts'
 import { downloadBlob } from '@/utils/download'
-import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtTokens } from '@/utils/format'
+import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtTime, fmtTokens } from '@/utils/format'
 import { useBreakpoint } from '@/composables/useBreakpoint'
-import { STATUS_GROUP_OPTIONS, TIME_SHORTCUTS, useUsageFilters } from '@/composables/useUsageFilters'
+import { useTheme } from '@/composables/useTheme'
+import { readChartTheme } from '@/utils/chartTheme'
+import { useUsageFilters } from '@/composables/useUsageFilters'
+import { useUsageOptions } from '@/composables/useUsageOptions'
 
 /** 趋势图指标：请求数 / 总 Token（含缓存）/ 缓存命中 Token / 缓存命中率 / 成本 */
 type Metric = 'requests' | 'tokens' | 'cache' | 'hit' | 'cost'
@@ -329,28 +279,25 @@ type Metric = 'requests' | 'tokens' | 'cache' | 'hit' | 'cost'
 // —— 筛选状态：与「请求日志」段共享（时间/模型/密钥/上游/结果/流式/降级）——
 const {
   range,
-  rangePreset,
   model,
   keyId,
   upstreamId,
   statusGroup,
   streamOpt,
   degradedOpt,
-  applyPreset,
-  resetSharedFilters,
   syncUrl,
-  activeCount,
   tick,
+  resetNonce,
   bump,
 } = useUsageFilters()
 
 // —— 统计段专属：分组维度与展示币种 ——
 const dimension = ref<SeriesDimension>('')
 const currency = ref<StatsCurrency>('CNY')
-const keys = ref<ApiKeyRow[]>([])
-const upstreams = ref<UpstreamOut[]>([])
+const { keys, upstreams, ensureLoaded } = useUsageOptions()
 const metric = ref<Metric>('requests')
 const { isMobile, isCompact, isTablet } = useBreakpoint()
+const { resolved: themeResolved } = useTheme()
 
 /** 并排布局：>1400 且有维度明细（与 CSS 的 min-width: 1401px 对齐） */
 const splitLayout = computed(() => !!dimension.value && !isTablet.value)
@@ -386,18 +333,21 @@ interface RankColDef {
   /** 列选择器里的短标签（表头仍用 label，窄弹层不换行） */
   pickerLabel?: string
   width: number
+  /** 窄屏列宽：默认只显示两列，避免 320px 下成本列被裁掉 */
+  widthMobile?: number
   fmt: (r: ModelRankRow) => string
 }
 
 /** 列定义（顺序即表头顺序）；模型列固定在首位，不在此表内 */
 const RANK_COLUMNS: RankColDef[] = [
-  { key: 'requests', label: '请求数', width: 84, fmt: (r) => fmtInt(r.requests) },
-  { key: 'errors', label: '错误', width: 72, fmt: (r) => fmtInt(r.errors) },
+  { key: 'requests', label: '请求数', width: 84, widthMobile: 68, fmt: (r) => fmtInt(r.requests) },
+  { key: 'errors', label: '错误', width: 72, widthMobile: 56, fmt: (r) => fmtInt(r.errors) },
   {
     key: 'total_tokens',
     label: 'Token（含缓存）',
     pickerLabel: '总 Token',
     width: 132,
+    widthMobile: 112,
     fmt: (r) => fmtTokens(r.total_tokens),
   },
   {
@@ -405,6 +355,7 @@ const RANK_COLUMNS: RankColDef[] = [
     label: '输入 Token',
     pickerLabel: '输入',
     width: 108,
+    widthMobile: 92,
     fmt: (r) => fmtTokens(r.prompt_tokens),
   },
   {
@@ -412,29 +363,33 @@ const RANK_COLUMNS: RankColDef[] = [
     label: '输出 Token',
     pickerLabel: '输出',
     width: 108,
+    widthMobile: 92,
     fmt: (r) => fmtTokens(r.completion_tokens),
   },
   {
     key: 'cache_read_tokens',
     label: '缓存命中',
     width: 104,
+    widthMobile: 92,
     fmt: (r) => fmtTokens(r.cache_read_tokens),
   },
   {
     key: 'cache_write_tokens',
     label: '缓存写',
     width: 104,
+    widthMobile: 92,
     fmt: (r) => fmtTokens(r.cache_write_tokens),
   },
-  { key: 'cache_hit_rate', label: '命中率', width: 88, fmt: (r) => fmtPctOrNull(r.cache_hit_rate) },
+  { key: 'cache_hit_rate', label: '命中率', width: 88, widthMobile: 72, fmt: (r) => fmtPctOrNull(r.cache_hit_rate) },
   {
     key: 'avg_latency_ms',
     label: '平均延迟',
     pickerLabel: '延迟',
     width: 100,
+    widthMobile: 84,
     fmt: (r) => fmtDur(r.avg_latency_ms),
   },
-  { key: 'cost', label: '成本', width: 112, fmt: (r) => fmtMoney(r.cost_display) },
+  { key: 'cost', label: '成本', width: 112, widthMobile: 84, fmt: (r) => fmtMoney(r.cost_display) },
 ]
 
 const RANK_COLS_KEY = 'nextapi.usage.rankCols'
@@ -573,11 +528,11 @@ function drillToLogs(m: string) {
 
 // —— 数据状态 ——
 const loading = ref(false)
+/** 最近一次统计加载成功时间（让用户判断数据新鲜度） */
+const lastLoadedAt = ref('')
 const exporting = ref(false)
 /** 模型排行 CSV 导出中 */
 const exportingRank = ref(false)
-/** 是否成功加载过一次（区分「从未有数据」与「当前区间无数据」） */
-const loadedOnce = ref(false)
 const summary = ref<StatsSummary | null>(null)
 const points = ref<SeriesPoint[]>([])
 
@@ -599,10 +554,6 @@ const granularityHint = computed(() => (hourMode.value ? '按小时汇总' : '�
 
 /** 最近一次加载失败的原因（从未成功加载时用于空态提示） */
 const loadError = ref('')
-const emptyText = computed(() => {
-  if (loadedOnce.value) return '当前条件下暂无数据'
-  return loadError.value ? `加载失败：${loadError.value}` : '加载中…'
-})
 
 // —— URL query 同步（分享/刷新/返回保持筛选条件） ——
 function qv(key: string): string {
@@ -652,40 +603,15 @@ function syncUrlOnly() {
 
 restoreFromQuery()
 
-// —— 下拉选项加载 ——
-async function loadFilterOptions() {
-  try {
-    const [k, u] = await Promise.all([keyApi.list(), upstreamApi.list()])
-    keys.value = k
-    upstreams.value = u
-  } catch (e) {
-    ElMessage.error(`Key/上游选项加载失败：${errMsg(e)}`)
-  }
-}
-
 // —— 展示辅助 ——
 const sortedPoints = computed<SeriesPoint[]>(() =>
   [...points.value].sort((a, b) => a.bucket.localeCompare(b.bucket)),
 )
 const hasData = computed(() => sortedPoints.value.length > 0)
-/** 首次加载（尚无任何桶）时用骨架占位，刷新时保留旧图不闪白 */
-const chartSkeleton = computed(() => loading.value && !hasData.value)
-/** 是否存在非默认筛选：默认值时「重置」无意义，置灰避免误点 */
-/** 移动端筛选区展开状态（默认收起，一次只看数据） */
-const mobileFilterOpen = ref(false)
-/** 生效的筛选条件数：移动端收起时也要能看到「有几条生效」 */
-const activeFilterCount = computed(
-  () =>
-    activeCount.value +
-    [dimension.value, currency.value !== 'CNY' ? currency.value : ''].filter((v) => v !== '')
-      .length,
+/** 首次加载（尚无任何桶）时用骨架占位；成功加载过空区间后直接显示空态 */
+const chartSkeleton = computed(
+  () => !hasData.value && !loadError.value && (loading.value || !lastLoadedAt.value),
 )
-const presetLabel = computed(() => RANGE_PRESET_LABELS[rangePreset.value] ?? '自定义区间')
-
-const hasActiveFilters = computed(
-  () => activeCount.value > 0 || dimension.value !== '' || currency.value !== 'CNY',
-)
-
 function buildBaseQuery(): StatsQuery {
   const q: StatsQuery = { currency: currency.value }
   if (range.value) {
@@ -726,8 +652,8 @@ async function loadMain() {
     if (my !== reqSeq) return
     summary.value = sum
     points.value = ser.points
-    loadedOnce.value = true
     loadError.value = ''
+    lastLoadedAt.value = new Date().toISOString()
   } catch (e) {
     if (my !== reqSeq) return
     // 保留旧数据，不重置为空态
@@ -770,37 +696,34 @@ function loadData() {
   void loadRank()
 }
 
-/** 「查询」按钮：立即重载并写入 URL（共享条件的变化也会由广播自动触发） */
 let autoTimer: ReturnType<typeof setTimeout> | null = null
 let rankTimer: ReturnType<typeof setTimeout> | null = null
-function onQuery() {
-  if (autoTimer) {
-    clearTimeout(autoTimer)
-    autoTimer = null
-  }
-  if (rankTimer) {
-    clearTimeout(rankTimer)
-    rankTimer = null
-  }
-  syncUrlOnly()
-  bump()
-}
+/** 全局重置时由 bump 负责重载，抑制选项 watcher 的第二次请求 */
+let suppressSectionReload = false
 
-function onReset() {
+/** 清空统计段专属选项；reload=false 时由全局 bump 统一重载 */
+function resetSectionOptions(reload = true) {
   if (autoTimer) clearTimeout(autoTimer)
   if (rankTimer) clearTimeout(rankTimer)
-  resetSharedFilters()
+  if (!reload) suppressSectionReload = true
   dimension.value = ''
   currency.value = 'CNY'
   metric.value = 'requests'
   rankOrder.value = 'total_tokens'
   rankLimit.value = 10
-  syncUrlOnly()
-  bump()
+  if (!reload) {
+    void nextTick(() => {
+      suppressSectionReload = false
+    })
+  }
 }
+
+// 全局「重置」：同时清空段内的维度/币种/指标（重载交给 tick 广播）
+watch(resetNonce, () => resetSectionOptions(false))
 
 // 段专属条件（币种/维度/指标）变化 → 主查询 + 排行刷新：300ms 防抖
 watch([currency, dimension, metric], () => {
+  if (suppressSectionReload) return
   if (autoTimer) clearTimeout(autoTimer)
   autoTimer = setTimeout(loadData, 300)
 })
@@ -814,7 +737,7 @@ watch([rankOrder, rankLimit], () => {
   }, 300)
 })
 
-// 共享条件变化（任一段改动）→ 两段联动重载；自身 onQuery 不 bump，避免重复请求
+// 共享条件变化（任一段改动）→ 两段联动重载
 let lastTick = tick.value
 watch(tick, () => {
   if (tick.value === lastTick) return
@@ -823,7 +746,8 @@ watch(tick, () => {
 })
 
 onMounted(() => {
-  loadFilterOptions()
+  // 选项由顶部筛选条统一加载并提示失败，这里只保证名称映射可用
+  ensureLoaded().catch(() => {})
   loadData()
 })
 
@@ -837,10 +761,6 @@ function fmtBucketFull(bucket: string): string {
   const d = dayjs(bucket)
   if (!d.isValid()) return bucket
   return hourMode.value ? d.format('MM-DD HH:mm') : d.format('YYYY-MM-DD')
-}
-
-function keyLabel(k: ApiKeyRow): string {
-  return `${k.name || '(未命名)'} · ${k.prefix}`
 }
 
 const keyNameMap = computed(() => new Map(keys.value.map((k) => [k.id, k.name || k.prefix])))
@@ -947,6 +867,16 @@ const grid = { left: 10, right: 24, top: 40, bottom: 10, containLabel: true }
 const chartOption = computed<EChartsOption>(() => {
   const pts = sortedPoints.value
   const labels = pts.map((p) => fmtBucket(p.bucket))
+  // 主题切换时重算系列色（canvas 不解析 CSS 变量，必须取实际色值）
+  void themeResolved.value
+  const palette = readChartTheme().palette
+  const metricColor: Record<Metric, string> = {
+    requests: palette[0],
+    tokens: palette[2],
+    cache: palette[6],
+    hit: palette[1],
+    cost: palette[3],
+  }
 
   // 单指标语义：每个 metric 只画自身序列；单轴即可，双轴仅未来出现双单位序列时才引入。
   const axisLabel = {
@@ -979,6 +909,7 @@ const chartOption = computed<EChartsOption>(() => {
       seriesType = 'line'
       data = pts.map((p) => (p.cost_display != null ? Number(p.cost_display) : null))
     }
+    const color = metricColor[metric.value]
     return {
       tooltip: { trigger: 'axis', formatter: axisTooltip },
       legend: { data: [seriesName], top: 8 },
@@ -987,8 +918,23 @@ const chartOption = computed<EChartsOption>(() => {
       yAxis: { type: 'value', axisLabel },
       series: [
         seriesType === 'bar'
-          ? { name: seriesName, type: 'bar', barMaxWidth: 48, data }
-          : { name: seriesName, type: 'line', smooth: true, connectNulls: true, data },
+          ? {
+              name: seriesName,
+              type: 'bar',
+              barMaxWidth: 48,
+              itemStyle: { color, borderRadius: [4, 4, 0, 0] },
+              data,
+            }
+          : {
+              name: seriesName,
+              type: 'line',
+              smooth: true,
+              connectNulls: true,
+              lineStyle: { color, width: 2 },
+              itemStyle: { color },
+              areaStyle: { color, opacity: 0.1 },
+              data,
+            },
       ],
     }
   }
@@ -1024,8 +970,9 @@ const chartOption = computed<EChartsOption>(() => {
   return {
     tooltip: { trigger: 'axis', formatter: axisTooltip },
     legend: {
+      type: 'scroll',
       data: topDims.map((d) => d.label),
-      formatter: (name: string) => truncateLabel(name),
+      formatter: (name: string) => truncateLabel(name, 20),
       top: 8,
     },
     grid,
@@ -1156,6 +1103,46 @@ defineExpose({ refresh: loadData })
 </script>
 
 <style scoped>
+.view-options {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--nx-space-3);
+}
+.view-options .hint {
+  margin-right: 2px;
+}
+.stale-alert {
+  margin-bottom: var(--nx-space-3);
+}
+@media (max-width: 800px) {
+  /* 段头操作：图标按钮去掉边框，避免两个方块悬在标题右侧 */
+  .overview-head-actions {
+    gap: 4px;
+  }
+  .overview-head-actions :deep(.el-button.is-text) {
+    padding: 8px;
+  }
+  .overview-head-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
+  /* 统计选项：标签隐藏，分组与币种并成一行 */
+  .view-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 92px;
+    gap: var(--nx-space-2);
+    align-items: center;
+    margin-bottom: var(--nx-space-3);
+  }
+  .view-options .hint {
+    display: none;
+  }
+  .view-options > .el-button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
 .granularity-hint {
   margin-top: 12px;
 }
@@ -1329,5 +1316,35 @@ defineExpose({ refresh: loadData })
   display: none;
 }
 
+
+/* 窄屏覆盖必须放在基础规则之后，才能盖住固定宽度与单行省略 */
+@media (max-width: 800px) {
+  .rank-header {
+    align-items: flex-start;
+  }
+  .rank-actions {
+    width: 100%;
+    row-gap: var(--nx-space-2);
+  }
+  .rank-sort {
+    flex: 1 1 auto;
+    width: auto;
+  }
+  .rank-limit {
+    flex: 0 0 84px;
+    width: 84px;
+  }
+  .metric-switch :deep(.el-radio-group) {
+    flex-wrap: nowrap;
+  }
+  .model-link,
+  .model-link :deep(.el-link__inner) {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    word-break: break-all;
+    line-height: 1.35;
+  }
+}
 
 </style>

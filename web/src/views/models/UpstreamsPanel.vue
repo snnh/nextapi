@@ -599,7 +599,7 @@ function openWizard(p: Preset | null) {
 
 /** 向导「下一步：配置模型路由」：跳转模型页 */
 function goConfigureRoutes() {
-  router.push({ name: 'routes' })
+  router.push({ name: 'models', query: { tab: 'routes' } })
 }
 
 function onAddCommand(command: string) {

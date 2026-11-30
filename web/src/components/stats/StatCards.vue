@@ -17,7 +17,12 @@
 
       <template v-else>
         <div class="stat-value">{{ m.value }}</div>
-        <div class="stat-sub hint">{{ m.sub }}</div>
+        <div class="stat-sub hint">
+          <template v-if="m.subChunks">
+            <span v-for="chunk in m.subChunks" :key="chunk" class="stat-sub-chunk">{{ chunk }}</span>
+          </template>
+          <template v-else>{{ m.sub }}</template>
+        </div>
         <div v-if="m.spark" class="stat-spark" :style="{ color: m.color }">
           <svg
             class="stat-spark-svg"
@@ -83,18 +88,33 @@ interface CardItem {
   label: string
   value: string
   sub: string
+  /** 可按片段整体换行的副标题（不会把「输出」和数字拆到两行） */
+  subChunks?: string[]
   tip: string
   color: string
   spark: SparkPath | null
 }
 
+/** 卡片副标题用紧凑计数：窄卡只展示量级，精确值在下方二级信息条/明细表 */
+function fmtTokensShort(v?: number | null): string {
+  if (v === null || v === undefined) return '-'
+  const n = Number(v)
+  if (Number.isNaN(n)) return String(v)
+  const abs = Math.abs(n)
+  const trim = (v: number, digits: number) => v.toFixed(digits).replace(/\.0+$/, '')
+  if (abs >= 1e9) return `${trim(n / 1e9, 2)}B`
+  if (abs >= 1e6) return `${trim(n / 1e6, 2)}M`
+  if (abs >= 1e3) return `${trim(n / 1e3, 1)}K`
+  return String(n)
+}
+
 /** Token 构成子标题（无数据时省略，避免全 0 噪声） */
-function tokenSub(s: StatsSummary | null): string {
-  if (!s) return ''
-  const parts = [`输入 ${fmtTokens(s.prompt_tokens)}`, `输出 ${fmtTokens(s.completion_tokens)}`]
-  if (s.cache_read_tokens > 0) parts.push(`缓存读 ${fmtTokens(s.cache_read_tokens)}`)
-  if (s.cache_write_tokens > 0) parts.push(`缓存写 ${fmtTokens(s.cache_write_tokens)}`)
-  return parts.join(' · ')
+function tokenSubChunks(s: StatsSummary | null): string[] {
+  if (!s) return []
+  // 缓存读/命中率在下方二级信息条展示，卡片内只留输入/输出，避免窄屏折成三行
+  const parts = [`输入 ${fmtTokensShort(s.prompt_tokens)}`, `输出 ${fmtTokensShort(s.completion_tokens)}`]
+  if (s.cache_write_tokens > 0) parts.push(`缓存写 ${fmtTokensShort(s.cache_write_tokens)}`)
+  return parts
 }
 
 /** 命中率：分母为 0（后端 null）→ '-'，不误报 0% */
@@ -179,7 +199,8 @@ const cards = computed<CardItem[]>(() => {
       key: 'tokens',
       label: '总 Token（含缓存）',
       value: fmtTokens(s?.total_tokens),
-      sub: tokenSub(s),
+      sub: '',
+      subChunks: tokenSubChunks(s),
       tip: STAT_LABEL_TIPS.tokens,
       color: 'var(--nx-chart-3)',
       spark: buildSpark(v.tokens),
@@ -210,6 +231,12 @@ const cards = computed<CardItem[]>(() => {
   min-width: 0; /* 允许内部省略号收缩 */
   box-sizing: border-box;
 }
+.stat-card :deep(.el-card__body) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+}
 
 .stat-label {
   font-size: var(--nx-font-small);
@@ -232,13 +259,20 @@ const cards = computed<CardItem[]>(() => {
 }
 
 .stat-sub {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
   margin-top: 6px;
   min-height: 18px;
 }
 
+.stat-sub-chunk {
+  white-space: nowrap;
+}
+
 /* 迷你趋势：贴在卡片底部，颜色由卡片语义色控制 */
 .stat-spark {
-  margin-top: 8px;
+  margin-top: auto;
   height: 30px;
 }
 

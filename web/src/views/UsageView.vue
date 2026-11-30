@@ -5,10 +5,13 @@
       <p class="page-desc">
         按时间范围查看请求量、Token、成本与延迟；页面底部可直接排查具体请求。
       </p>
-      <div v-if="!isMobile" class="page-head-actions">
+      <div class="page-head-actions">
         <el-button :icon="Refresh" :loading="refreshing" @click="refreshAll">刷新全部</el-button>
       </div>
     </div>
+
+    <!-- 全局筛选：两段共用，避免同一页面出现两套相同条件 -->
+    <UsageFilterBar />
 
     <!-- ① 用量统计 -->
     <div id="usage-overview" class="usage-section">
@@ -27,18 +30,16 @@
 
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import OverviewSection from '@/views/usage/OverviewSection.vue'
 import LogsSection from '@/views/usage/LogsSection.vue'
+import UsageFilterBar from '@/views/usage/UsageFilterBar.vue'
 import { useLazySection } from '@/composables/useLazySection'
-import { useBreakpoint } from '@/composables/useBreakpoint'
 
 const overviewRef = ref<InstanceType<typeof OverviewSection> | null>(null)
 const logsRef = ref<InstanceType<typeof LogsSection> | null>(null)
 const logsAnchor = ref<HTMLElement | null>(null)
 const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnchor)
-const { isMobile } = useBreakpoint()
 
 const refreshing = ref(false)
 
@@ -49,20 +50,13 @@ async function scrollToLogs() {
   document.getElementById('usage-logs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-/** 刷新全部：唯一跨段联动入口，先确认再执行 */
+/** 刷新全部：展开日志段并同时重载两段数据（无需二次确认） */
 async function refreshAll() {
-  try {
-    await ElMessageBox.confirm('将重新加载「用量统计」与「请求日志」两段数据，继续？', '刷新全部', {
-      type: 'info',
-      confirmButtonText: '刷新',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
   refreshing.value = true
+  forceLogsReady()
+  await nextTick()
   try {
-    await Promise.all([overviewRef.value?.refresh(), logsReady.value ? logsRef.value?.refresh() : undefined])
+    await Promise.all([overviewRef.value?.refresh(), logsRef.value?.refresh()])
   } finally {
     refreshing.value = false
   }
@@ -72,12 +66,9 @@ async function refreshAll() {
 <style scoped>
 /* 移动端：页头与段头只保留必要信息，把首屏还给筛选与数据 */
 @media (max-width: 800px) {
-  /* 顶栏已给出页面名，说明文字在手机上只挤占首屏 */
-  .usage-page :deep(.page-desc) {
-    display: none;
-  }
+  /* 顶栏已给出页面名；页头在手机上只剩「刷新全部」，与筛选卡刷新重复 */
   .usage-page :deep(.page-head) {
-    margin-bottom: var(--nx-space-3);
+    display: none;
   }
   /* 段头改成一行：标题 + 图标按钮（按钮已在移动端去文字） */
   .usage-page :deep(.section-head) {

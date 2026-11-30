@@ -234,9 +234,11 @@
 
         <el-table-column label="启用" :width="isNarrow ? 70 : 80" align="center">
           <template #default="{ row }">
-            <el-tag effect="plain" :type="row.enabled ? 'success' : 'info'" size="small">
-              {{ row.enabled ? '启用' : '禁用' }}
-            </el-tag>
+            <el-switch
+              v-model="row.enabled"
+              size="small"
+              :aria-label="`${row.enabled ? '禁用' : '启用'}路由 ${row.model_pattern}`"
+            />
           </template>
         </el-table-column>
 
@@ -373,7 +375,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, ArrowDown, Refresh, Search } from '@element-plus/icons-vue'
@@ -385,6 +387,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useModelBadges } from '@/composables/useModelBadges'
 import { confirmDanger } from '@/utils/confirm'
 import { fmtTime } from '@/utils/format'
 import {
@@ -547,11 +550,11 @@ function onAddRoute(model: string) {
 }
 
 function gotoPricing(model: string) {
-  router.push({ name: 'pricing', query: { model } })
+  router.push({ name: 'models', query: { tab: 'pricing', model } })
 }
 
 function gotoAliases(model: string) {
-  router.push({ name: 'aliases', query: { model } })
+  router.push({ name: 'models', query: { tab: 'aliases', model } })
 }
 
 // —— 弹窗状态 ——
@@ -610,6 +613,11 @@ const dialogTitle = computed(() => (isEdit.value ? '编辑规则' : '新增规�
 const dirtyGuard = useDirtyGuard(() => form)
 
 const dirtyCount = computed(() => drafts.value.filter((r) => isRowDirty(r)).length)
+const { routeDirty } = useModelBadges()
+watch(dirtyCount, (n) => (routeDirty.value = n), { immediate: true })
+onBeforeUnmount(() => {
+  routeDirty.value = 0
+})
 /** 常驻差异摘要：新增 / 修改 / 删除；删除全部路由时也能提前看到影响 */
 const draftDiff = computed(() => computeDiff())
 const diffTotal = computed(

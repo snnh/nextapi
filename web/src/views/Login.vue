@@ -21,6 +21,7 @@
             v-model="form.username"
             name="username"
             autocomplete="username"
+            autofocus
             placeholder="用户名"
             :prefix-icon="User"
             clearable

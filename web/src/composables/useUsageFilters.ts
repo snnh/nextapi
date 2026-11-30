@@ -73,6 +73,8 @@ const degradedOpt = ref<TriState>('')
 let programmaticRange = false
 /** 共享筛选变化的广播计数（两段据此各自重载） */
 const sharedTick = ref(0)
+/** 「重置」计数：两段据此清空各自的段内筛选（request_id / 维度等） */
+const resetNonce = ref(0)
 /** URL 恢复只做一次（两段都会调 useUsageFilters） */
 let restored = false
 /** 已安装一次全局监听（防抖广播） */
@@ -145,6 +147,7 @@ function resetSharedFilters() {
   statusGroup.value = ''
   streamOpt.value = ''
   degradedOpt.value = ''
+  resetNonce.value += 1
 }
 
 /**
@@ -244,6 +247,8 @@ export function useUsageFilters() {
     activeCount,
     /** 共享条件变化广播计数：两段 watch 它触发重载 */
     tick: sharedTick,
+    /** 「重置」计数：段内筛选据此清空 */
+    resetNonce,
     /** 立即广播（点「查询」时用，跳过防抖并取消排队中的那次） */
     bump: () => {
       if (tickTimer) {

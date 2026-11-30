@@ -41,6 +41,17 @@ function onCommand(value: string | number | object) {
 </script>
 
 <style scoped>
+.density-toggle {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--nx-text-2);
+  border-radius: var(--nx-radius);
+}
+.density-toggle:hover {
+  color: var(--nx-text);
+  background: var(--nx-hover);
+}
 .density-item {
   display: flex;
   align-items: center;
@@ -62,5 +73,12 @@ function onCommand(value: string | number | object) {
 .density-check {
   color: var(--nx-accent);
   flex: none;
+}
+
+@media (max-width: 800px) {
+  .density-toggle {
+    width: 40px;
+    height: 40px;
+  }
 }
 </style>

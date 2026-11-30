@@ -216,7 +216,7 @@ const pagedItems = computed<ModelAliasRow[]>(() => {
 const emptyText = computed(() =>
   keyword.value.trim()
     ? '未找到匹配的别名，请调整搜索关键词'
-    : '暂无别名，点击左上角「新建别名」创建',
+    : '暂无别名，点击右上角「新建别名」创建',
 )
 
 // 关键词变化时回到第一页
@@ -384,11 +384,22 @@ async function remove(row: ModelAliasRow) {
 }
 
 onMounted(() => {
-  // 支持从模型详情跳转带入模型名（/aliases?model=xxx），自动过滤该模型的别名
+  // 支持从模型详情跳转带入模型名（/models?tab=aliases&model=xxx），自动过滤该模型的别名
   const qModel = typeof route.query.model === 'string' ? route.query.model.trim() : ''
   if (qModel) keyword.value = qModel
   load()
 })
+
+// 面板已挂载时（v-show 常驻）再次从详情跳转：同步搜索词
+watch(
+  () => route.query.model,
+  (raw) => {
+    const model = typeof raw === 'string' ? raw.trim() : ''
+    if (!model) return
+    keyword.value = model
+    currentPage.value = 1
+  },
+)
 
 </script>
 

@@ -4,6 +4,7 @@
     title="接入上游向导"
     class="dlg"
     :close-on-click-modal="false"
+    :before-close="beforeWizardClose"
     destroy-on-close
     @closed="reset"
   >
@@ -30,8 +31,10 @@
           :class="{ active: picked?.name === p.name }"
           role="button"
           tabindex="0"
+          :aria-pressed="picked?.name === p.name"
           @click="pick(p)"
           @keyup.enter="pick(p)"
+          @keyup.space.prevent="pick(p)"
         >
           <div class="preset-head">
             <span class="preset-name">{{ p.display_name }}</span>
@@ -251,7 +254,7 @@
 
     <template #footer>
       <template v-if="step === 0">
-        <el-button @click="visible = false">取消</el-button>
+        <el-button @click="cancelWizard">取消</el-button>
         <el-button type="primary" :disabled="!picked" @click="step = 1">下一步</el-button>
       </template>
       <template v-else-if="step === 1">
@@ -273,6 +276,7 @@ import { CircleCheckFilled, Refresh, Search } from '@element-plus/icons-vue'
 import { presetApi, upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { PROTOCOL_LABEL } from '@/utils/consts'
+import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import type {
   ModelSyncReport,
   Preset,
@@ -309,6 +313,20 @@ const picked = ref<Preset | null>(null)
 const name = ref('')
 const apiKey = ref('')
 const submitting = ref(false)
+/** 进入凭证步骤后才有未保存内容，关闭前提示（避免已填 Key 静默丢失） */
+const dirty = useDirtyGuard(() => ({
+  step: step.value,
+  preset: picked.value?.name ?? '',
+  name: name.value,
+  apiKey: apiKey.value,
+  domainMode: domainMode.value,
+  workspaceId: workspaceId.value,
+  region: region.value,
+}))
+
+watch(step, (v) => {
+  if (v === 1) dirty.snapshot()
+})
 const conflict = ref(false)
 const result = ref<ProvisionResp | null>(null)
 
@@ -516,6 +534,16 @@ function pick(p: Preset) {
   if (!name.value.trim()) name.value = p.name
 }
 
+function beforeWizardClose(done: () => void) {
+  dirty.confirmClose(done)
+}
+
+function cancelWizard() {
+  void dirty.confirmThen(() => {
+    visible.value = false
+  })
+}
+
 function reset() {
   step.value = 0
   keyword.value = ''
@@ -574,6 +602,7 @@ async function submit() {
     const resp = await presetApi.provision(picked.value.name, body)
     result.value = resp
     step.value = 2
+    dirty.disarm()
     emit('saved')
     if (resp.test.ok) ElMessage.success('上游已接入，连通正常')
     else ElMessage.warning('上游已创建，但连通测试未通过')

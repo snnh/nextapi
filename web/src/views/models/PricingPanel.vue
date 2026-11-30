@@ -25,8 +25,8 @@
             placeholder="按模型名过滤（本地搜索）"
             clearable
           />
-          <el-button type="primary" :icon="Search" @click="loadRules">查询</el-button>
-          <el-button :icon="Refresh" @click="resetFilter">重置</el-button>
+          <el-button :icon="Refresh" @click="loadRules">刷新</el-button>
+          <el-button :icon="RefreshLeft" @click="resetFilter">重置</el-button>
           <div class="spacer" />
           <el-button type="primary" :icon="Plus" @click="openModelPrice()">按模型定价</el-button>
           <el-tooltip content="单条规则（图片/视频维度、有效期等高级项）" placement="top">
@@ -372,7 +372,7 @@
           </div>
         </el-card>
 
-        <ImportPanel />
+        <ImportPanel @saved="onImportSaved" />
       </el-tab-pane>
 
       <!-- ===== Tab5 汇率 ===== -->
@@ -415,6 +415,7 @@ import type {
 } from '@/api/types'
 import { fmtDimensionValue } from '@/components/pricing/types'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useModelBadges } from '@/composables/useModelBadges'
 import RuleFormDialog from '@/components/pricing/RuleFormDialog.vue'
 import ModelPriceDialog from '@/components/pricing/ModelPriceDialog.vue'
 import PreviewPanel from '@/components/pricing/PreviewPanel.vue'
@@ -491,6 +492,12 @@ function resetFilter() {
   filterModel.value = ''
   page.value = 1
   loadRules()
+}
+
+/** 导入成功后同步刷新「价格规则」与「未定价模型」，避免页面继续显示旧数据 */
+function onImportSaved() {
+  loadRules()
+  loadUnpriced()
 }
 
 function segTitle(s: PriceSegment): string {
@@ -640,11 +647,13 @@ function onRuleSaved() {
 // —— Tab2 未定价模型 ——
 const unpricedItems = ref<UnpricedItem[]>([])
 const unpricedLoading = ref(false)
+const { unpriced } = useModelBadges()
 
 async function loadUnpriced() {
   unpricedLoading.value = true
   try {
     unpricedItems.value = await pricingApi.unpriced()
+    unpriced.value = unpricedItems.value.length
   } catch (e) {
     ElMessage.error(errMsg(e))
   } finally {
@@ -817,7 +826,7 @@ function onTabChange(name: string | number) {
 }
 
 onMounted(() => {
-  // 支持从模型详情跳转带入模型名（/pricing?model=xxx），直接定位到该模型的价格
+  // 支持从模型详情跳转带入模型名（/models?tab=pricing&model=xxx），直接定位到该模型的价格
   const qModel = typeof route.query.model === 'string' ? route.query.model.trim() : ''
   if (qModel) {
     activeTab.value = 'rules'
@@ -828,6 +837,18 @@ onMounted(() => {
     pageLoading.value = false
   })
 })
+
+// 面板已挂载时（v-show 常驻）再次从详情跳转：同步模型过滤词
+watch(
+  () => route.query.model,
+  (raw) => {
+    const model = typeof raw === 'string' ? raw.trim() : ''
+    if (!model) return
+    activeTab.value = 'rules'
+    filterModel.value = model
+    page.value = 1
+  },
+)
 </script>
 
 <style scoped>

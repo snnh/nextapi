@@ -30,7 +30,7 @@
           :min="0"
           :precision="6"
           :controls="false"
-          placeholder="US Dollar → RMB"
+          placeholder="输入汇率数值"
           />
       </div>
       <div class="manual-row">
@@ -41,7 +41,7 @@
           :min="0"
           :precision="6"
           :controls="false"
-          placeholder="RMB → US Dollar"
+          placeholder="输入汇率数值"
           />
       </div>
       <div class="manual-actions">

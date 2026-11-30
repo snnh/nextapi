@@ -95,6 +95,8 @@ import { confirmDanger } from '@/utils/confirm'
 import type { ImportReport } from '@/api/types'
 import ImportReportDialog from './ImportReportDialog.vue'
 
+const emit = defineEmits<{ saved: [] }>()
+
 const url = ref('')
 const selectedFile = ref<File | null>(null)
 const filePreviewLoading = ref(false)
@@ -310,7 +312,10 @@ async function confirmImport() {
   confirmLoading.value = true
   try {
     const r = await runPreview(lastSource.kind, false, lastSource.kind === 'file' ? filePreview : urlPreview)
-    if (r && !r.dry_run) ElMessage.success(`已导入 ${r.succeeded} 条价格`)
+    if (r && !r.dry_run) {
+      ElMessage.success(`已导入 ${r.succeeded} 条价格`)
+      emit('saved')
+    }
   } finally {
     confirmLoading.value = false
   }

@@ -1,6 +1,7 @@
 // 路由表（M8 契约冻结：路径与页面文件一一对应）+ 登录守卫
 // M15 §6.4：history base 取部署前缀（<base href>），支持根路径与子路径反代
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { appBase } from '@/utils/base'
 
@@ -60,6 +61,37 @@ router.beforeEach((to) => {
     return { path: '/usage' }
   }
   return true
+})
+
+// 页面标题跟随路由（浏览器历史与读屏都依赖它）
+router.afterEach((to) => {
+  const title = typeof to.meta.title === 'string' ? to.meta.title : ''
+  document.title = title ? `${title} · NextAPI` : 'NextAPI'
+})
+
+// 发版后旧入口 chunk 已不存在：提示刷新，并做 10s 防抖避免循环刷新
+const CHUNK_ERROR_RE = /dynamically imported module|Importing a module script failed|ChunkLoadError/i
+const CHUNK_RELOAD_KEY = 'nextapi.chunk-reload'
+
+router.onError((error) => {
+  if (!CHUNK_ERROR_RE.test(String(error))) return
+  const now = Date.now()
+  let last = 0
+  try {
+    last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
+  } catch {
+    /* 隐私模式下无法读取，按首次处理 */
+  }
+  if (now - last > 10_000) {
+    try {
+      sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now))
+    } catch {
+      /* 忽略 */
+    }
+    window.location.reload()
+    return
+  }
+  ElMessage.error('页面资源加载失败，请刷新页面重试')
 })
 
 export default router

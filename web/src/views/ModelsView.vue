@@ -3,7 +3,7 @@
     <div class="models-layout">
       <SectionNav
         v-model:list-open="navListOpen"
-        :items="NAV_ITEMS"
+        :items="navItems"
         :active="activeTab"
         @select="onNavSelect"
       />
@@ -28,11 +28,13 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Coin, Connection, Operation, Switch } from '@element-plus/icons-vue'
 import SectionNav, { type SectionNavItem } from '@/components/common/SectionNav.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useModelBadges } from '@/composables/useModelBadges'
+import { pricingApi } from '@/api'
 import UpstreamsPanel from '@/views/models/UpstreamsPanel.vue'
 import RoutesPanel from '@/views/models/RoutesPanel.vue'
 import AliasesPanel from '@/views/models/AliasesPanel.vue'
@@ -41,12 +43,28 @@ import PricingPanel from '@/views/models/PricingPanel.vue'
 const TAB_KEYS = ['upstreams', 'routes', 'aliases', 'pricing'] as const
 type TabKey = (typeof TAB_KEYS)[number]
 
-const NAV_ITEMS: SectionNavItem[] = [
+const { routeDirty, unpriced } = useModelBadges()
+
+const navItems = computed<SectionNavItem[]>(() => [
   { key: 'upstreams', label: '上游供应商', icon: Connection, desc: '实际提供模型的上游与额度' },
-  { key: 'routes', label: '模型路由', icon: Operation, desc: '对外模型到上游的转发规则' },
+  {
+    key: 'routes',
+    label: '模型路由',
+    icon: Operation,
+    desc: '对外模型到上游的转发规则',
+    badge: routeDirty.value > 0 ? routeDirty.value : undefined,
+    badgeTitle: routeDirty.value > 0 ? `${routeDirty.value} 条路由修改未保存` : undefined,
+  },
   { key: 'aliases', label: '模型别名', icon: Switch, desc: '同一个模型的其它对外名字' },
-  { key: 'pricing', label: '价格管理', icon: Coin, desc: '单价、分段规则与汇率' },
-]
+  {
+    key: 'pricing',
+    label: '价格管理',
+    icon: Coin,
+    desc: '单价、分段规则与汇率',
+    badge: unpriced.value > 0 ? unpriced.value : undefined,
+    badgeTitle: unpriced.value > 0 ? `${unpriced.value} 个模型未配置价格` : undefined,
+  },
+])
 
 const route = useRoute()
 const router = useRouter()
@@ -67,13 +85,28 @@ function switchTab(key: string) {
   if (!(TAB_KEYS as readonly string[]).includes(key)) return
   activeTab.value = key as TabKey
   visited.add(key as TabKey)
+  if (key === 'pricing') void refreshUnpricedBadge()
+}
+
+/** 未定价数徽标：失败静默，不阻塞页面 */
+async function refreshUnpricedBadge() {
+  try {
+    unpriced.value = (await pricingApi.unpriced()).length
+  } catch {
+    /* 徽标仅为提示，失败忽略 */
+  }
+}
+
+/** 页面滚动容器是 MainLayout 的 #main（不是 window） */
+function scrollContentTop() {
+  document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 /** 窄屏点子页卡片：切成功后收起列表，回到内容顶部 */
 function onNavSelect(key: string) {
   switchTab(key)
   navListOpen.value = false
-  nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+  nextTick(scrollContentTop)
 }
 
 // 页签同步到 URL（刷新 / 深链 / 分享保持）
@@ -82,7 +115,20 @@ watch(activeTab, (v) => {
   router.replace({ query: { ...route.query, tab: v } })
 })
 
+// 外部跳转（密钥页 / 上游向导 / 路由详情）会直接改 query.tab：这里反向同步页签
+watch(
+  () => route.query.tab,
+  (raw) => {
+    const v = typeof raw === 'string' ? raw : ''
+    if (!(TAB_KEYS as readonly string[]).includes(v) || v === activeTab.value) return
+    switchTab(v)
+    navListOpen.value = false
+    scrollContentTop()
+  },
+)
+
 onMounted(() => {
+  void refreshUnpricedBadge()
   const initial = tabFromQuery()
   activeTab.value = initial
   visited.add(initial)
