@@ -63,6 +63,7 @@ src/
 ├── tls.rs           # rustls CryptoProvider 幂等安装（reqwest 0.13 需显式选择）
 ├── error.rs         # ApiError 统一错误
 ├── state.rs         # AppState（PgPool / ArcSwap<HotConfig> / SettingsEngine / Crypto / Jwt / Metrics / LogSink）
+├── security.rs      # 全局安全响应头（nosniff/frame/referrer/CSP/HSTS）+ 管理 API/探针 no-store
 ├── metrics.rs       # Prometheus /metrics（prometheus-client；requests/errors/latency/tokens + 日志队列深度/溢出）
 ├── entities.rs      # 业务实体行结构（api_keys/upstreams/model_routes/proxy_configs/usage_logs/usage_hourly）
 ├── cache.rs         # 实体内存快照（RwLock<Arc<Snapshot>>，写路径失效刷新）

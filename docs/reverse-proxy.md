@@ -191,13 +191,33 @@ server:
   （均为 env-only；`openssl rand -base64 48`）。
 - 管理后台首次登录后立即修改默认管理员密码，并开启 TOTP（后台支持）。
 - 网关 Key 按最小权限分配模型白名单；日志不落 Authorization / API Key / Cookie。
-- 用 `X-Forwarded-Proto` 仅作展示/诊断，安全决策（Cookie Secure 等）依赖 HTTPS 本身。
+- `X-Forwarded-Proto` 用于展示/诊断与 HSTS 判定；真正的传输安全仍由代理层 HTTPS 保证。
+
+后端对所有响应统一补以下安全头：
+
+| 响应头 | 值 | 说明 |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | 禁止浏览器自行猜测脚本/样式类型 |
+| `X-Frame-Options` | `DENY` | 管理后台禁止被 iframe 嵌入 |
+| `Content-Security-Policy` | `frame-ancestors 'none'; object-src 'none'; base-uri 'self'` | 只限制嵌入、object 与 base；不限制脚本，避免影响首屏主题脚本和跨域 API 部署 |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | 跨站只发送 origin |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=()` | 关闭管理后台不需要的浏览器能力 |
+| `Strict-Transport-Security` | `max-age=31536000` | 仅当请求带 `X-Forwarded-Proto: https` 时下发；代理必须传递该头 |
+
+`/api/*`、`/healthz`、`/readyz` 额外返回 `Cache-Control: no-store`，登录 token、上游配置与
+探针结果不会被浏览器或中间缓存保存。反向代理不要删除或改写这些响应头；静态资源的
+`Cache-Control` 由应用自行设置，代理层无需再套 CDN 缓存。
+
+> CSP 只做了最小化限制，不是完整的 XSS 防护。真正的 XSS 防线仍是 Vue 默认转义、
+> 不渲染不可信 HTML，以及管理端同源访问。
 
 ### 6.4 运维护栏
 
 - `client_max_body_size` 不得小于 100 MiB（后端上限）；代理侧更大无意义，后端仍会 413。
 - 代理超时必须大于 `gateway.stream_timeout_secs` / 上游 `timeout_ms`，否则长流被代理先断。
 - 不要把静态缓存、CDN 缓存套在 `/v1/*`、`/api/*` 上（动态 + 计费数据）。
+- 反代必须传递 `X-Forwarded-Proto`（HTTPS 时值为 `https`），否则后端不会下发 HSTS；
+  HSTS 不含 `includeSubDomains`，避免误伤同一父域下的其他站点。
 - 更新 Nginx 后先 `nginx -t` 再 `nginx -s reload`。
 
 ## 7. 常见问题速查

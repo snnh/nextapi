@@ -29,6 +29,7 @@ mod netguard;
 mod presets;
 mod protocol;
 mod routing;
+mod security;
 mod seed;
 mod settings;
 mod state;
@@ -424,6 +425,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(middleware::map_response(move |resp| async move {
             shape_payload_too_large(resp, max_body_mb)
         }))
+        // 安全响应头置于最外层：连 413 塑形与静态资源响应也统一带上。
+        .layer(middleware::from_fn(security::headers))
         .with_state(state);
 
     let addr: SocketAddr = listen

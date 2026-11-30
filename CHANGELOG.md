@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- **统一安全响应头**：所有响应补 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、
+  `Referrer-Policy: strict-origin-when-cross-origin`、最小化 CSP（禁止 iframe/object，不限制脚本）
+  与 `Permissions-Policy`；反向代理传 `X-Forwarded-Proto: https` 时补 HSTS（一年，不含子域）。
+- **管理 API 禁止缓存**：`/api/*` 与 `/healthz`、`/readyz` 返回 `Cache-Control: no-store`，
+  避免登录 token、上游配置和探针结果被浏览器或中间缓存保存。
+
+### Docs
+- 反向代理指南补充安全响应头表、HSTS 前提与代理缓存注意事项。
+
 ## [0.5.1] - 2026-11-26
 
 ### Changed
