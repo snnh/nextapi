@@ -4,8 +4,31 @@
 
 ### Security
 - **统一安全响应头**：所有响应补 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、
-  `Referrer-Policy: strict-origin-when-cross-origin`、最小化 CSP（禁止 iframe/object，不限制脚本）
-  与 `Permissions-Policy`；反向代理传 `X-Forwarded-Proto: https` 时补 HSTS（一年，不含子域）。
+  `Referrer-Policy: strict-origin-when-cross-origin`、CSP（禁止 iframe/object/form 外跳，
+  `script-src` 仅同源 bundle + 首屏主题脚本哈希）与 `Permissions-Policy`；反向代理传
+  `X-Forwarded-Proto: https` 时补 HSTS（一年，不含子域）。
+- **未认证 body 预检**：网关入口先校验 Key 再读取请求体，登录/改密路由限制 64KiB，
+  避免未认证请求用大 body 消耗内存。
+- **登录防爆破**：按来源 IP 在密码校验前限速，用户名桶只在失败后计数，避免攻击者用
+  错误密码把唯一管理员锁在 429 之外。
+- **SSRF 加固**：补齐 0/8、benchmark、TEST-NET、组播/保留段、IPv4-compatible/6to4/
+  NAT64/Teredo 等地址；出站 client 构建失败不再降级为未钉住 DNS 的直连。
+- **管理敏感字段**：配置导出掩码 `database.url`，回传 `***` 时保持原值；发布页
+  `html_url` 仅接受 `https://`。
+- **初始密码不再入日志**：未配置初始密码时随机密码写入 `0600` 文件（默认
+  `/data/initial-admin-password.txt`，可用 `NEXTAPI_INITIAL_PASSWORD_FILE` 覆盖），
+  首次成功登录后自动删除（默认路径；自定义路径需手动清理）；无法落盘时启动失败并提示显式配置密码。
+- **日志与前端**：流式响应中途断流记 502/error，并计入熔断与错误指标；使用量 tooltip 对模型名与
+  数值做 HTML 转义；改密后强制退出；登出清理本地凭据并调用服务端 logout 递增
+  `session_version`（旧 token 立即失效）；OAuth 新窗口加 `noopener,noreferrer`；
+  `X-Forwarded-Prefix` 拒绝协议相对/点段/百分号编码前缀。
+- **依赖审计**：`curve25519-dalek` 升级到 5.1.0，修复 AVX-512 标量乘法缺陷
+  （RUSTSEC-2026-0620）；`cargo audit` 当前无漏洞告警，余 3 条 unmaintained 提示。
+- **前端依赖审计**：`echarts` 升级到 6.1.0（修复 tooltip XSS）；Vite 5 → 7.3.8、
+  `@vitejs/plugin-vue` 6、Vue 3.5.46、TypeScript 5.9.3、axios 1.21.1、Element Plus
+  2.14.9；`follow-redirects` 1.16.3、`source-map-js` 1.3.0 收紧。`npm audit --omit=dev`
+  当前 0 漏洞；完整审计仅剩 vue-tsc 2.x 的 3 条 dev-only moderate（3.x 对本项目表单
+  模板存在 `.value` 误判，暂保留 2.2.12）。
 - **管理 API 禁止缓存**：`/api/*` 与 `/healthz`、`/readyz` 返回 `Cache-Control: no-store`，
   避免登录 token、上游配置和探针结果被浏览器或中间缓存保存。
 
@@ -31,6 +54,10 @@
   `codeExecutionResult` 等官方工具产物时同样识别。无同协议上游时返回 503 并说明原因。
 
 ### Changed
+- **媒体下载默认关闭请求侧**：`media_download.enabled` 现在同时控制响应侧 URL→b64 与
+  请求侧 URL→Gemini inlineData；默认关闭时不再发起外连，URL 图片按降级丢弃。
+- **官方工具透传**：Devin 渠道虽声明 Responses，但实际走 Connect 私有协议，带官方工具
+  时不再作为候选（返回 503 并说明原因），避免工具被静默丢弃。
 - **透传链路补强**：
   - 请求侧固定发送匹配流式/非流式的 `Accept`；`openai-beta` 与 `anthropic-beta` 一样默认
     透传，渠道可分别关闭。

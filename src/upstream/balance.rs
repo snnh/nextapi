@@ -460,13 +460,8 @@ async fn client_for_url(
         Vec::new()
     };
     let proxy_id = up.proxy_id.map(|p| p.to_string()).unwrap_or_default();
-    Ok(crate::netguard::onetime_client_via_matrix(
-        state,
-        up.use_proxy,
-        &proxy_id,
-        url,
-        &pinned,
-    ))
+    crate::netguard::onetime_client_via_matrix(state, up.use_proxy, &proxy_id, url, &pinned)
+        .map_err(|e| e.to_string())
 }
 
 struct HttpJson {

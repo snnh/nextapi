@@ -11,3 +11,6 @@ PLAN.md
 contracts/
 # 本地运行配置（含密钥，勿入库；模板见 config.example.yaml）
 /config.yaml
+
+# 本地生成的初始管理员密码（默认 /data 已忽略）
+initial-admin-password.txt

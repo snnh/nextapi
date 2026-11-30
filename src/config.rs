@@ -209,7 +209,7 @@ impl Default for GatewayCfg {
 #[serde(default)]
 pub struct AdminCfg {
     pub username: String,
-    /// 首次启动若为空则生成随机密码并打印一次到日志
+    /// 首次启动若为空则生成随机密码并写入 0600 文件（不再写日志）
     pub initial_password: String,
     /// 已存在则忽略 initial_password（argon2 哈希）
     pub password_hash: String,
@@ -588,12 +588,17 @@ fn mask_string_field(v: &mut serde_json::Value) {
     }
 }
 
-/// 导出配置时对敏感字段掩码（上游 api_key、admin_jwt_secret、代理密码等）。
+/// 导出配置时对敏感字段掩码（上游 api_key、admin_jwt_secret、database.url、代理密码等）。
 /// 输入为 ConfigFile 序列化后的 JSON，原地修改。
 pub fn mask_config_json(v: &mut serde_json::Value) {
     if let Some(server) = v.get_mut("server").and_then(|s| s.as_object_mut()) {
         if let Some(sec) = server.get_mut("admin_jwt_secret") {
             mask_string_field(sec);
+        }
+    }
+    if let Some(db) = v.get_mut("database").and_then(|d| d.as_object_mut()) {
+        if let Some(url) = db.get_mut("url") {
+            mask_string_field(url);
         }
     }
     if let Some(admin) = v.get_mut("admin").and_then(|a| a.as_object_mut()) {
@@ -817,6 +822,7 @@ mod tests {
     fn mask_sensitive_fields() {
         let mut v = serde_json::json!({
             "server": { "listen": "0.0.0.0:3220", "admin_jwt_secret": "s3cret", "debug": false },
+            "database": { "url": "postgres://user:pw@db/nextapi" },
             "admin": { "username": "admin", "initial_password": "init123", "password_hash": "$argon2$..." },
             "upstreams": [{ "name": "u1", "api_key": "sk-aaa" }],
             "proxies": [
@@ -827,6 +833,7 @@ mod tests {
         mask_config_json(&mut v);
 
         assert_eq!(v["server"]["admin_jwt_secret"], "***");
+        assert_eq!(v["database"]["url"], "***");
         assert_eq!(v["admin"]["initial_password"], "***");
         assert_eq!(v["admin"]["password_hash"], "***");
         assert_eq!(v["upstreams"][0]["api_key"], "***");

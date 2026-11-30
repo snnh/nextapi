@@ -70,6 +70,16 @@ pub(crate) fn deployment_prefix(headers: &HeaderMap) -> String {
     if !s.starts_with('/') {
         s.insert(0, '/');
     }
+    // 纯斜杠（`//`、`///`）trim 后归一为根，避免拼出协议相对 `//`。
+    if s == "/" {
+        return "/".to_string();
+    }
+    // 拒绝协议相对前缀：<base href="//evil.com/"> 会把相对资源/接口请求带到外站。
+    // `%` 一并拒绝：浏览器 URL 解析会把 %2e 归一为点段，编码后的 `..` 可能绕过下面的检查。
+    if s.starts_with("//") || s.contains('%') || s.split('/').any(|seg| seg == "..") {
+        tracing::warn!("X-Forwarded-Prefix 非法前缀，已忽略: {raw}");
+        return "/".to_string();
+    }
     if !s
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '~'))
@@ -255,6 +265,12 @@ mod tests {
         assert_eq!(deployment_prefix(&prefix_headers("/a/b/")), "/a/b/");
         // 非法字符（可能注入 HTML）→ 忽略
         assert_eq!(deployment_prefix(&prefix_headers("/a\"onload=")), "/");
+        // 协议相对 / 点段 / 百分号编码 → 忽略，避免 base href 指向外站或穿越
+        assert_eq!(deployment_prefix(&prefix_headers("//evil.example")), "/");
+        assert_eq!(deployment_prefix(&prefix_headers("//")), "/");
+        assert_eq!(deployment_prefix(&prefix_headers("///")), "/");
+        assert_eq!(deployment_prefix(&prefix_headers("/a/../b")), "/");
+        assert_eq!(deployment_prefix(&prefix_headers("/%2e%2e/nextapi")), "/");
     }
 
     #[test]

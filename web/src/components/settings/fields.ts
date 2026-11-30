@@ -374,7 +374,7 @@ export const SETTING_FIELDS: Record<string, SettingField> = {
     label: '启用媒体下载',
     type: 'boolean',
     default: false,
-    help: '媒体 URL 下载转内联（默认关闭，SSRF 防护）。',
+    help: '响应侧 URL→b64 与请求侧 URL→Gemini 内联的总开关（默认关闭，SSRF 防护）。',
   },
   'media_download.max_size_mb': {
     label: '最大大小',

@@ -2,8 +2,8 @@
 //!
 //! 目标是最小且不破坏现有部署：
 //! - 所有响应补 `X-Content-Type-Options` / `X-Frame-Options` / `Referrer-Policy`
-//!   / `Permissions-Policy` / 最小 CSP（只限制嵌入、object 与 base，不限制脚本，
-//!   避免影响首屏内联主题脚本和 `VITE_API_BASE` 跨域部署）；
+//!   / `Permissions-Policy` / CSP（禁止嵌入/object/form 外跳，script-src 仅同源
+//!   bundle 与首屏主题脚本哈希；连接/样式仍允许跨域部署所需的来源）；
 //! - `/api/*` 与健康探针统一 `Cache-Control: no-store`，避免管理数据与登录 token
 //!   被浏览器或中间缓存保存；
 //! - 反向代理已终止 TLS（`X-Forwarded-Proto: https`）时补 HSTS。HSTS 在 HTTP
@@ -22,7 +22,35 @@ use axum::{
     response::Response,
 };
 
-const CSP: &str = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'";
+/// CSP：script-src 只允许同源 bundle 与内嵌 index.html 中首屏主题脚本的 sha256。
+/// 哈希在首次请求时从 `web/dist/index.html` 计算，避免页面改动后硬编码哈希失效导致白屏；
+/// rust-embed 本身已要求该产物存在。
+fn csp() -> &'static str {
+    static CSP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSP.get_or_init(|| {
+        let html = include_str!("../web/dist/index.html");
+        let hash = html
+            .find("<script>")
+            .and_then(|start| {
+                let body = &html[start + "<script>".len()..];
+                body.find("</script>").map(|end| &body[..end])
+            })
+            .map(|script| {
+                use base64::Engine;
+                use sha2::{Digest, Sha256};
+                let digest = Sha256::digest(script.as_bytes());
+                format!(
+                    "'sha256-{}'",
+                    base64::engine::general_purpose::STANDARD.encode(digest)
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; \
+             script-src 'self' {hash}; form-action 'self'"
+        )
+    })
+}
 const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 const HSTS: &str = "max-age=31536000";
 
@@ -59,7 +87,7 @@ fn apply_headers(resp: &mut Response, path: &str, https: bool) {
     insert_if_absent(
         headers,
         HeaderName::from_static("content-security-policy"),
-        CSP,
+        csp(),
     );
 
     // 管理 API 可能包含上游 Key 状态、配置与登录 token；健康探针也不应被缓存。
@@ -106,9 +134,11 @@ mod tests {
             Some("strict-origin-when-cross-origin")
         );
         assert!(header(&resp, "permissions-policy").is_some());
-        assert!(header(&resp, "content-security-policy")
-            .unwrap()
-            .contains("frame-ancestors 'none'"));
+        let csp = header(&resp, "content-security-policy").unwrap();
+        assert!(csp.contains("frame-ancestors 'none'"));
+        // 首屏内联主题脚本的哈希必须与 web/index.html 一致；XSS 注入的内联脚本
+        // 没有匹配哈希，会被 script-src 拦截。
+        assert!(csp.contains("script-src 'self' 'sha256-"));
         // 非 HTTPS 不下发 HSTS
         assert!(header(&resp, "strict-transport-security").is_none());
         // 非 API / 探针不覆盖缓存策略

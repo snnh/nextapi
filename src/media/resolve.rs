@@ -4,6 +4,7 @@
 //! inlineData，而非 fileData.fileUri 直传——兼容性最广，旧模型/中转均可用）。
 //!
 //! 语义（与协议层 degrade 体系一致，不阻断主链路）：
+//! - 受 `media_download.enabled` 总开关控制，默认关闭时完全不发起外连；
 //! - 同请求内同 URL 只下载一次（调用方传入跨候选共享的缓存）；
 //! - 并发下载（上限 4）；单张受 media_download 大小/超时限制（netguard SSRF 防护）；
 //! - 下载失败 / 非 https URL / mime 非 Gemini 支持集 → ctx.degrade 记录并丢弃该 part；
@@ -128,6 +129,19 @@ pub async fn resolve_url_images(
 ) {
     let urls = collect_image_urls(ir);
     if urls.is_empty() {
+        return;
+    }
+    // 默认关闭：不发起任何外连，直接按「开关未启用」降级。
+    if !state.hot.load().media_download.enabled {
+        for url in &urls {
+            // 覆盖已有缓存：开关关闭时即使本请求早先缓存过成功结果也不得再使用，
+            // 保证「关闭后不发起/不复用外连结果」的语义。
+            cache.insert(
+                url.clone(),
+                Arc::new(Err("媒体下载未启用（media_download.enabled=false）".into())),
+            );
+        }
+        rewrite_with_cache(ir, cache, ctx);
         return;
     }
     // 超出上限的 URL 不下载，rewrite 时按「超过上限」degrade 丢弃

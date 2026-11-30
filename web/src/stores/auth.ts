@@ -10,7 +10,7 @@ export const useAuthStore = defineStore('auth', () => {
   const loggedIn = computed(() => !!token.value)
 
   async function login(user: string, pass: string, totpCode?: string) {
-    if (import.meta.env.VITE_UI_PREVIEW === 'true') {
+    if (import.meta.env.DEV && import.meta.env.VITE_UI_PREVIEW === 'true') {
       token.value = 'ui-preview-token'
       username.value = user || 'admin'
       setToken(token.value)
@@ -25,10 +25,14 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
+    const oldToken = token.value
     token.value = null
     username.value = null
     clearToken()
     localStorage.removeItem(USER_KEY)
+    // 服务端递增 session_version 吊销该 token（含其它标签页）。失败不阻塞本地退出：
+    // 改密/TOTP 场景下 token 已被服务端吊销，这里只会得到 401。
+    if (oldToken) void authApi.logout(oldToken).catch(() => {})
   }
 
   return { token, username, loggedIn, login, logout }

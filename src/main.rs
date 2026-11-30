@@ -139,9 +139,12 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     // 已知占位值（docker-compose.yml / config.example.yaml 中的 CHANGE_ME）一律拒绝——
     // 公开仓库的固定占位串等同公开密钥，不可用于签名/加密。
-    const KNOWN_PLACEHOLDERS: &[&str] =
-        &["__CHANGE_ME__请替换为随机密钥__", "CHANGE_ME", "changeme"];
-    let is_placeholder = |v: &str| KNOWN_PLACEHOLDERS.iter().any(|p| v.contains(p));
+    const KNOWN_PLACEHOLDERS: &[&str] = &["change_me", "changeme"];
+    // 大小写不敏感：避免 CHANGE_ME / change_me / ChangeMe 变体绕过占位值检查。
+    let is_placeholder = |v: &str| {
+        let lower = v.to_ascii_lowercase();
+        KNOWN_PLACEHOLDERS.iter().any(|p| lower.contains(p))
+    };
     let mut jwt_secret = jwt_secret;
     if is_placeholder(&jwt_secret) {
         anyhow::bail!("JWT 密钥仍是占位值，请替换为随机密钥（openssl rand -base64 48）");
@@ -157,6 +160,13 @@ async fn main() -> anyhow::Result<()> {
         rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
         jwt_secret = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, buf);
         warn!("server.debug 且未配置 JWT 密钥：已生成随机临时密钥（重启后所有会话失效）");
+    }
+    // HS256 密钥长度直接决定离线爆破成本；生产环境要求至少 32 字节（README 推荐
+    // `openssl rand -base64 48`）。debug 模式允许短密钥，方便本地联调。
+    if !cfg.server.debug && jwt_secret.len() < 32 {
+        anyhow::bail!(
+            "server.admin_jwt_secret 太短（至少 32 字节），请用 `openssl rand -base64 48` 重新生成"
+        );
     }
     {
         let sk = std::env::var("NEXTAPI_SECRET_KEY").unwrap_or_default();
@@ -411,7 +421,7 @@ async fn main() -> anyhow::Result<()> {
                 auth::require_admin,
             )),
         )
-        .merge(gateway::router())
+        .merge(gateway::router(state.clone()))
         // M8：管理后台静态资源（web/dist 内嵌；SPA fallback）
         .fallback(embed::spa_fallback)
         .layer(tower_http::trace::TraceLayer::new_for_http())

@@ -106,8 +106,9 @@ export NEXTAPI_ADMIN_JWT_SECRET=$(openssl rand -base64 48)  # 管理端 JWT 签�
 # 2. 启动
 docker compose up -d
 
-# 3. 取初始管理员密码（没设 NEXTAPI_ADMIN_INITIAL_PASSWORD 时会随机生成，只打印这一次）
-docker compose logs nextapi | grep 管理员密码
+# 3. 取初始管理员密码（没设 NEXTAPI_ADMIN_INITIAL_PASSWORD 时会随机生成并写入容器内
+#    /data/initial-admin-password.txt，权限 600，不写入日志；首次登录成功后自动删除）
+docker compose exec nextapi cat /data/initial-admin-password.txt
 ```
 
 然后浏览器打开 `http://<主机IP>:3220` 登录。
@@ -198,7 +199,8 @@ v0.4.0 起新增：
 | :--- | :--- |
 | `NEXTAPI_SECRET_KEY` | 上游 Key、OAuth token、代理密码等敏感字段的 AES-256-GCM 加密密钥，生产必配 |
 | `NEXTAPI_ADMIN_JWT_SECRET` / `NEXTAPI_LISTEN` / `DATABASE_URL` | 启动类参数的 env 覆盖 |
-| `NEXTAPI_ADMIN_INITIAL_PASSWORD` | 首次启动的管理员初始密码，留空则随机生成并打印一次 |
+| `NEXTAPI_ADMIN_INITIAL_PASSWORD` | 首次启动的管理员初始密码，留空则随机生成并写入 0600 文件 |
+| `NEXTAPI_INITIAL_PASSWORD_FILE` | 随机初始密码的落盘路径（Docker 默认 `/data/initial-admin-password.txt`，本地回退当前目录；自定义路径需自行删除） |
 
 ## 核心链路
 

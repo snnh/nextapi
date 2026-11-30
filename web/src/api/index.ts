@@ -74,6 +74,11 @@ export const authApi = {
   login: (body: LoginReq) => http.post<LoginResp>('/api/auth/login', body).then((r) => r.data),
   changePassword: (body: ChangePasswordReq) =>
     http.put<OkResp>('/api/auth/password', body).then((r) => r.data),
+  /** 带显式 token：store 先清本地态再发请求，避免默认拦截器取不到已清空的 token。 */
+  logout: (token: string) =>
+    http
+      .post<OkResp>('/api/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.data),
   totpStatus: () => http.get<TotpStatusResp>('/api/auth/totp').then((r) => r.data),
   totpSetup: (password: string) =>
     http.post<TotpSetupResp>('/api/auth/totp/setup', { password }).then((r) => r.data),

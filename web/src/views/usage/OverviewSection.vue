@@ -844,18 +844,32 @@ interface TooltipParam {
   value?: unknown
 }
 
+/** HTML 转义：tooltip 是 innerHTML 渲染，模型名等展示值可能来自用户输入。 */
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => {
+    switch (c) {
+      case '&': return '&amp;'
+      case '<': return '&lt;'
+      case '>': return '&gt;'
+      case '"': return '&quot;'
+      default: return '&#39;'
+    }
+  })
+}
+
 /** 自定义 tooltip：请求数/Token 千分位、成本货币格式 */
 function axisTooltip(params: unknown): string {
   const list = (Array.isArray(params) ? params : [params]) as TooltipParam[]
   const head = list.find((p) => p.axisValueLabel !== undefined)?.axisValueLabel
-  const title = head !== undefined && head !== null ? String(head) : ''
+  const title = head !== undefined && head !== null ? escapeHtml(String(head)) : ''
   const rows: string[] = []
   for (const it of list) {
     const v = it.value
     if (v === null || v === undefined) continue
     const marker = it.marker ?? ''
-    const name = it.seriesName ?? ''
-    rows.push(`${marker}${name}<span style="float:right;margin-left:16px">${fmtMetricValue(v)}</span>`)
+    const name = escapeHtml(it.seriesName ?? '')
+    const value = escapeHtml(fmtMetricValue(v))
+    rows.push(`${marker}${name}<span style="float:right;margin-left:16px">${value}</span>`)
   }
   const body = rows.join('<br/>')
   if (!body) return title

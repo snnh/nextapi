@@ -480,9 +480,9 @@ fn is_mask_sentinel(value: &serde_json::Value) -> bool {
     matches!(value, serde_json::Value::String(s) if s == "***")
 }
 
-/// 键是否敏感（仅 server.admin_jwt_secret 标记 secret）。
+/// 键是否敏感（JWT 密钥与数据库连接串；后者可能含明文口令）。
 fn key_is_secret(key: &str) -> bool {
-    key == "server.admin_jwt_secret"
+    matches!(key, "server.admin_jwt_secret" | "database.url")
 }
 
 /// 键是否为需重启的启动类键。
@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn secret_and_restart_flags() {
         assert!(key_is_secret("server.admin_jwt_secret"));
-        assert!(!key_is_secret("database.url"));
+        assert!(key_is_secret("database.url"));
         assert!(!key_is_secret("server.listen"));
 
         assert!(key_is_restart("server.listen"));

@@ -27,7 +27,7 @@
 # -----------------------------------------------------------------------------
 server:
   listen: "0.0.0.0:3220"          # 监听地址。环境变量 NEXTAPI_LISTEN 可覆盖。
-  admin_jwt_secret: ""            # 管理端 JWT 签名密钥。生产必填；为空且非 debug 模式拒绝启动。
+  admin_jwt_secret: ""            # 管理端 JWT 签名密钥。生产必填且至少 32 字节；为空/过短且非 debug 拒绝启动。
                                   # 环境变量 NEXTAPI_ADMIN_JWT_SECRET 可覆盖。
                                   # ⚠️ 敏感字段：用足够长的随机串；/api/config 导出时掩码。
   debug: false                    # 调试模式：放宽启动检查。仅本地开发使用。
@@ -90,7 +90,8 @@ gateway:
 # -----------------------------------------------------------------------------
 admin:
   username: "admin"               # 唯一管理员用户名
-  initial_password: ""            # 为空则首次启动生成随机密码并打印一次到日志；
+  initial_password: ""            # 为空则首次启动生成随机密码并写入 0600 文件
+                                  # （默认 /data/initial-admin-password.txt，见 README）；
                                   # 环境变量 NEXTAPI_ADMIN_INITIAL_PASSWORD 亦可提供
   password_hash: ""               # argon2 哈希；非空则忽略 initial_password
 
@@ -186,7 +187,8 @@ price_import:
   use_proxy: false
   proxy_id: ""
 
-# hot 类：媒体 URL 下载转内联（默认关闭，SSRF 防护）
+# hot 类：媒体 URL 下载（默认关闭，SSRF 防护）
+# 同时控制：响应侧 URL→b64_json 回填、请求侧 URL→Gemini inlineData 下载
 media_download:
   enabled: false
   max_size_mb: 10

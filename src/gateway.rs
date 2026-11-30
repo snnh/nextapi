@@ -6,8 +6,9 @@
 
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::{get, post},
     Router,
@@ -341,6 +342,10 @@ struct TeeStream {
     ctx: Option<TeeLogCtx>,
     done: bool,
     finalized: bool,
+    /// 上游流中途错误；非空时最终日志记为 502，而不是 HTTP 已发出的 200。
+    failed: Option<String>,
+    /// 上述错误是否属于凭证失效（凭证失效走隔离，不重复计入熔断）。
+    failed_auth: bool,
 }
 
 impl Stream for TeeStream {
@@ -365,6 +370,11 @@ impl Stream for TeeStream {
                     // 流中鉴权失效（devin 用 HTTP 200 + end 帧 unauthenticated 表达）：
                     // 状态码已发出无法改判，但凭证守卫要立刻生效，避免后续请求继续白打上游
                     let msg = e.to_string();
+                    self.failed_auth = crate::upstream::cred::classify(&msg).is_some();
+                    self.failed = Some(crate::text::truncate_chars(
+                        &format!("上游流中断: {msg}"),
+                        500,
+                    ));
                     if let Some(ctx) = self.ctx.as_ref() {
                         if let (Some(uid), Some(code)) =
                             (ctx.tmpl.upstream_id, crate::upstream::cred::classify(&msg))
@@ -407,6 +417,8 @@ fn finalize_stream(stream: &mut TeeStream) {
     let Some(ctx) = stream.ctx.take() else { return };
     let collect = stream.collect.clone();
     let start = stream.start;
+    let failed = stream.failed.take();
+    let failed_auth = stream.failed_auth;
     tokio::spawn(async move {
         // take 而非 clone：收集缓冲此后即废弃，避免最多 256KB 的整段拷贝
         let (text, ttfb) = {
@@ -416,7 +428,33 @@ fn finalize_stream(stream: &mut TeeStream) {
 
         let usage = crate::upstream::usage::extract_sse_usage(ctx.entry_protocol, &text);
         let mut ev = ctx.tmpl.clone();
-        ev.status = 200;
+        // 响应头已经发出 200，无法再改 HTTP 状态；但日志必须反映上游中断/失败，
+        // 否则统计会把半截流当作成功并掩盖故障。
+        ev.status = if failed.is_some() { 502 } else { 200 };
+        let had_failure = failed.is_some();
+        ev.error = failed;
+        // 流式响应头已发出 200，成功路径已经在收到首帧时清零熔断；这里对
+        // 中途断流补记失败，避免「半截流 + 熔断器认为健康」的假成功。
+        if had_failure {
+            // 响应头已经按 200 计入 gateway_requests；断流必须单独计入错误，
+            // 否则 Prometheus 上看不到「半截流」故障。
+            ctx.state
+                .metrics
+                .gateway_errors
+                .get_or_create(&ctx.labels)
+                .inc();
+        }
+        if had_failure && !failed_auth {
+            if let Some(uid) = ev.upstream_id {
+                let snap = ctx.state.cache.snapshot();
+                if let Some(up) = snap.upstreams.get(&uid).cloned() {
+                    ctx.state
+                        .breaker
+                        .on_failure(&ctx.state.db, &up, ctx.state.auto_disable_active(&up))
+                        .await;
+                }
+            }
+        }
         ev.latency_ms = Some(start.elapsed().as_millis() as i32);
         ev.ttfb_ms = ttfb;
         ev.retry_count = ctx.retry_count;
@@ -482,6 +520,8 @@ fn tee_log_stream(
         }),
         done: false,
         finalized: false,
+        failed: None,
+        failed_auth: false,
     };
     Body::from_stream(stream)
 }
@@ -753,6 +793,13 @@ fn decide_mode(entry: Protocol, up: &UpstreamRow) -> Option<Mode> {
     None
 }
 
+/// 官方工具透传能力：上游必须原生支持入口协议，且不能是「声明 Responses 但实际
+/// 走私有 Connect 协议」的 Devin 渠道（其请求构造只认 function 工具，官方工具会被
+/// 静默丢弃）。不具备时交由上层返回 503，而不是让跨协议转换吞掉工具。
+fn supports_server_tool_passthrough(up: &UpstreamRow, entry: Protocol) -> bool {
+    up.kind != "devin" && up.protocol_list().contains(&entry)
+}
+
 /// 候选排序构建：按 priority 升序分组，每组 weighted_pick 得一个主候选，同组其余作为
 /// 故障转移后续候选（按权重降序排列）；每组均出现在有序尝试列表中。
 fn order_candidates(candidates: Vec<Candidate>) -> Vec<Candidate> {
@@ -785,9 +832,10 @@ fn order_candidates(candidates: Vec<Candidate>) -> Vec<Candidate> {
     ordered
 }
 
-/// 异步版请求构建：转换目标为 Gemini 时先受控下载 URL 图片转 inlineData
-/// （参考 new-api：URL 一律下载转 inlineData，不用 fileData.fileUri 直传，
-/// 兼容旧模型与 Gemini 中转）。其余情况委托同步 build_outbound。
+/// 异步版请求构建：转换目标为 Gemini 时，若 `media_download.enabled` 开启，
+/// 先受控下载 URL 图片转 inlineData（参考 new-api：不用 fileData.fileUri 直传，
+/// 兼容旧模型与 Gemini 中转）；关闭时按降级丢弃 URL 图片，不发起外连。
+/// 其余情况委托同步 build_outbound。
 /// img_cache 由调用方在重试循环外持有，同 URL 跨候选只下载一次。
 async fn build_outbound_any(
     state: &AppState,
@@ -1061,7 +1109,13 @@ fn mode_str(mode: Mode) -> &'static str {
     }
 }
 
-/// 从 Fail 中抽取人类可读的消息摘要。
+/// 是否计入熔断失败：客户端参数错误不计数；凭证失效走独立隔离，避免把
+/// 「Key 过期」误判成上游不可用。其余 5xx/超时/连接/读体失败都计数，
+/// 即使该状态码未配置在 route.retry_status_codes 中。
+fn breaker_counts_failure(e: &UpstreamError) -> bool {
+    !e.client_causal() && e.auth_failure().is_none()
+}
+
 /// 凭证失效联动（token 失效四项之①→②→③）：命中上游鉴权失败时把该上游临时摘出候选
 /// （内存守卫，冷却 [`crate::upstream::cred::AUTH_FAIL_TTL_SECS`] 秒）并异步落库
 /// `upstreams.extra.auth_state`（后台可见）。返回是否命中。
@@ -1559,7 +1613,7 @@ async fn run_gateway(
     for route in matched {
         if let Some(up) = snap.upstreams.get(&route.upstream_id).cloned() {
             if server_tool_use.requires_passthrough()
-                && !up.protocol_list().contains(&entry_protocol)
+                && !supports_server_tool_passthrough(&up, entry_protocol)
             {
                 cap_filtered.push(format!(
                     "{} 不支持 {} 官方工具透传",
@@ -2178,7 +2232,7 @@ async fn run_gateway(
                 Err(e) => {
                     note_auth_failure(&state, upstream, &e);
                     let retryable = e.retryable(&route.retry_status_codes);
-                    if retryable {
+                    if breaker_counts_failure(&e) {
                         state
                             .breaker
                             .on_failure(&state.db, upstream, state.auto_disable_active(upstream))
@@ -2789,7 +2843,7 @@ async fn openai_responses_compact(
                 Err(e) => {
                     note_auth_failure(&state, upstream, &e);
                     let retryable = e.retryable(&route.retry_status_codes);
-                    if retryable {
+                    if breaker_counts_failure(&e) {
                         state
                             .breaker
                             .on_failure(&state.db, upstream, state.auto_disable_active(upstream))
@@ -3457,7 +3511,7 @@ async fn images_generations(
                 Err(e) => {
                     note_auth_failure(&state, upstream, &e);
                     let retryable = e.retryable(&route.retry_status_codes);
-                    if retryable {
+                    if breaker_counts_failure(&e) {
                         state
                             .breaker
                             .on_failure(&state.db, upstream, state.auto_disable_active(upstream))
@@ -3616,7 +3670,26 @@ async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
 /// - GET  /v1/images/tasks/{task_id}  → 异步图片任务查询（M6-C）
 /// - POST /v1/videos/generations      → 视频占位（501，v1.18 未接入）
 /// - GET  /v1/videos/tasks/{*task_id} → 视频任务占位（501）
-pub fn router() -> Router<Arc<AppState>> {
+pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    // 所有会读取请求体的网关入口先过 Key 中间件：鉴权失败时 handler 的 Bytes/Json
+    // 提取器不会执行，避免未认证请求先把 100MiB body 读进内存（纯 DoS 面）。
+    // handler 内仍保留同一鉴权调用，便于单测与直接调用，不依赖扩展。
+    let protected = routes().route_layer(axum::middleware::from_fn_with_state(
+        state,
+        require_gateway_key,
+    ));
+    // 视频占位（v1.18 未接入，恒 501）：无 body 且不触达上游，不强制 Key。
+    let videos = Router::new()
+        .route(
+            "/v1/videos/generations",
+            post(video_generations_placeholder),
+        )
+        .route("/v1/videos/tasks/{*task_id}", get(video_tasks_placeholder));
+    protected.merge(videos)
+}
+
+/// 需要 Key 的网关路由集合（不挂中间件，便于单独校验通配符路由模式）。
+fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/chat/completions", post(openai_chat))
         .route("/v1/responses", post(openai_responses))
@@ -3632,12 +3705,18 @@ pub fn router() -> Router<Arc<AppState>> {
             "/v1/images/tasks/{task_id}",
             get(media::tasks::get_image_task),
         )
-        // 视频占位（v1.18 未接入，恒 501）
-        .route(
-            "/v1/videos/generations",
-            post(video_generations_placeholder),
-        )
-        .route("/v1/videos/tasks/{*task_id}", get(video_tasks_placeholder))
+}
+
+/// 网关 Key 前置中间件：只读请求头，不消费 body。
+async fn require_gateway_key(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    match authenticate_gateway_key(&state, req.headers()) {
+        Ok(_) => next.run(req).await,
+        Err(resp) => *resp,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3683,6 +3762,26 @@ mod tests {
         assert_eq!(body["error"]["type"], "upstream_auth_failed");
     }
 
+    #[test]
+    fn breaker_failure_classification() {
+        assert!(breaker_counts_failure(&UpstreamError::Status(
+            500,
+            "".into()
+        )));
+        assert!(breaker_counts_failure(&UpstreamError::Timeout));
+        assert!(breaker_counts_failure(&UpstreamError::BodyRead(
+            "eof".into()
+        )));
+        assert!(!breaker_counts_failure(&UpstreamError::Status(
+            400,
+            "".into()
+        )));
+        assert!(!breaker_counts_failure(&UpstreamError::AuthFailed(
+            401,
+            "bad key".into()
+        )));
+    }
+
     /// compact 候选判定：codex 渠道或声明 openai_responses 协议的上游可服务。
     #[test]
     fn compact_capable_rules() {
@@ -3716,6 +3815,21 @@ mod tests {
         assert!(compact_capable(&mk_up("openai", vec!["openai_responses"])));
         assert!(!compact_capable(&mk_up("openai", vec!["openai_chat"])));
         assert!(!compact_capable(&mk_up("anthropic", vec!["anthropic"])));
+
+        // 官方工具：原生声明入口协议的上游才放行；Devin 虽声明 Responses，
+        // 实际走 Connect 私有协议，必须排除，避免工具被静默丢弃。
+        assert!(supports_server_tool_passthrough(
+            &mk_up("openai", vec!["openai_responses"]),
+            Protocol::OpenaiResponses
+        ));
+        assert!(!supports_server_tool_passthrough(
+            &mk_up("devin", vec!["openai_responses"]),
+            Protocol::OpenaiResponses
+        ));
+        assert!(!supports_server_tool_passthrough(
+            &mk_up("openai", vec!["openai_chat"]),
+            Protocol::OpenaiResponses
+        ));
     }
 
     /// 粘性重排（M11.3）：pinned 在最优组 → 提首；跨组/不存在 → 不动。
@@ -3881,6 +3995,8 @@ mod tests {
             ctx: None,
             done: false,
             finalized: false,
+            failed: None,
+            failed_auth: false,
         };
         let mut n = 0;
         while let Some(Ok(_)) = Pin::new(&mut tee).next().await {
@@ -4022,8 +4138,8 @@ mod tests {
 
     #[test]
     fn router_builds_without_panic() {
-        // 验证通配符路由模式合法（matchit 于构建时校验）
-        let _ = router();
+        // 验证通配符路由模式合法（matchit 于构建时校验）；鉴权中间件由 router() 另挂。
+        let _ = routes();
     }
 
     #[tokio::test]

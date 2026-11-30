@@ -144,6 +144,10 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/totp/enable", post(totp_enable))
         .route("/totp/disable", post(totp_disable))
         .route("/password", put(change_password))
+        .route("/logout", post(logout))
+        // 登录/改密/TOTP/登出都是小体积 JSON：在全局 100MiB 之外再收紧，
+        // 防止未认证请求先缓冲大 body 造成内存型 DoS。
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
 }
 
 /// 登录请求体。
@@ -175,13 +179,20 @@ async fn login(
     // 时才解析转发头，否则一律使用对端 IP（转发头视为可伪造，直接忽略）。
     let ip = client_ip(&state, &headers, peer.map(|Extension(c)| c.0.ip()));
     let limit = state.hot.load().gateway.admin_login_rate_limit_per_min;
-    // 限速键只取 username：即使 M15 已校验对端可信性，XFF 链中不可信段的内容
-    // 仍由客户端控制，掺入 IP 会使限速可被随机 XFF 绕过（发布审阅 H1）。
-    // 单管理员场景下 username 维度已足够防爆破；IP 仍记录进审计。
-    let rate_key = body.username.trim().to_ascii_lowercase();
-    if !login_rate_limiter().check(&rate_key, limit) {
+    // 限速分两层：
+    // - IP 桶在密码校验前检查，挡住同一来源的 Argon2 CPU 消耗；IP 来自可信代理
+    //   解析结果，不直接信任可伪造的 XFF（M15）。
+    // - username 桶只在密码/TOTP 校验失败后检查，避免攻击者用错误密码把唯一管理员
+    //   锁在 429 之外；正确密码始终有机会通过，同时仍限制失败尝试。
+    let ip_key = format!(
+        "ip:{}",
+        ip.map(|v| v.to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    );
+    if !login_rate_limiter().check(&ip_key, limit) {
         return Err(ApiError::RateLimited);
     }
+    let rate_key = format!("user:{}", body.username.trim().to_ascii_lowercase());
 
     // 2. 查用户；查不到与密码错误统一返回 401（不区分）。
     //    用户不存在不写审计（防随机用户名刷爆审计表）；仅密码错误写失败审计，
@@ -193,6 +204,10 @@ async fn login(
     .fetch_optional(&state.db)
     .await?;
     let Some(row) = row else {
+        // 不存在的用户名也计入失败桶，避免「有效用户 429 / 无效用户 401」的枚举差异。
+        if !login_rate_limiter().check(&rate_key, limit) {
+            return Err(ApiError::RateLimited);
+        }
         return Err(ApiError::Unauthorized);
     };
     let hash: String = row.get("password_hash");
@@ -203,6 +218,9 @@ async fn login(
     let password_ok = verify_password(&hash, &body.password);
     crate::mem::trim_allocator_soon();
     if !password_ok {
+        if !login_rate_limiter().check(&rate_key, limit) {
+            return Err(ApiError::RateLimited);
+        }
         let _ = audit(
             &state,
             &body.username,
@@ -248,6 +266,9 @@ async fn login(
             None => false,
         };
         if !consumed {
+            if !login_rate_limiter().check(&rate_key, limit) {
+                return Err(ApiError::RateLimited);
+            }
             let _ = audit(
                 &state,
                 &body.username,
@@ -284,6 +305,8 @@ async fn login(
         ip,
     )
     .await?;
+    // 初始密码文件只在首次引导时需要；成功登录后立即删除，避免明文长期留盘。
+    crate::seed::remove_initial_password_file();
     Ok(Json(
         serde_json::json!({ "token": token, "username": body.username, "expires_in": ttl_secs }),
     ))
@@ -296,6 +319,30 @@ async fn me(
 ) -> ApiResult<Json<serde_json::Value>> {
     let username = current_username(&state, &headers).await?;
     Ok(Json(serde_json::json!({ "username": username })))
+}
+
+/// POST /logout：递增 session_version 使当前及所有旧 JWT 立即失效（单管理员场景
+/// 等价于全端退出）。前端本地清理后仍会带上原 token 调用此端点；失败不影响本地退出。
+async fn logout(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    let username = current_username(&state, &headers).await?;
+    sqlx::query("UPDATE admin_users SET session_version = session_version + 1 WHERE username = $1")
+        .bind(&username)
+        .execute(&state.db)
+        .await?;
+    let _ = audit(
+        &state,
+        &username,
+        "auth.logout",
+        "admin",
+        Some(&username),
+        serde_json::json!({}),
+        None,
+    )
+    .await;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 /// PUT /password：校验旧密码后更新为新密码，并写审计。

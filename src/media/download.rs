@@ -1,5 +1,7 @@
-//! 媒体受控下载（M11.1）：`media_download.enabled` 开启后，把上游返回的图片 URL
-//! 下载转为 b64_json 回填给客户端（防 CDN URL 过期/客户端网络不可达上游 CDN）。
+//! 媒体受控下载：`media_download.enabled` 是响应侧 URL→b64_json 与请求侧
+//! URL→Gemini inlineData 的统一总开关，默认关闭（SSRF 默认面最小）。
+//! 开启后：响应侧把上游返回的图片 URL 下载转为 b64_json 回填（防 CDN URL 过期）；
+//! 请求侧在跨协议转 Gemini 时把 URL 图片下载为 inlineData。
 //!
 //! 安全：SSRF 防护（netguard：仅 https + 内网段 + DNS 复核 + 禁重定向）+
 //! 大小/超时上限（media_download.max_size_mb / timeout_secs）+ 代理矩阵
@@ -27,7 +29,7 @@ pub async fn download_b64(state: &AppState, url: &str) -> ApiResult<(String, Str
         &cfg.proxy_id,
         url,
         &pinned,
-    );
+    )?;
     let out =
         crate::netguard::fetch_limited(&client, url, cfg.timeout_secs, cfg.max_size_mb).await?;
     let mime = smart_image_mime(out.content_type.as_deref(), url, &out.bytes);
@@ -38,9 +40,9 @@ pub async fn download_b64(state: &AppState, url: &str) -> ApiResult<(String, Str
 }
 
 /// 请求侧图片下载（M10 收尾，参考 new-api：URL 图片一律受控下载转 inlineData）。
-/// 与 download_b64 的区别：不受 `media_download.enabled` 开关控制——
-/// 该开关是「响应侧 b64 回填」的语义；请求侧 URL→inline 是 Gemini 转换的必需步骤。
-/// 安全约束一致：netguard SSRF 校验 + 大小/超时上限 + 代理矩阵（均复用 media_download 段）。
+/// 与 download_b64 共用 `media_download.enabled` 总开关：默认关闭时不会发起任何外连，
+/// 由协议层记录降级并丢弃 URL part。开启后才做 netguard SSRF 校验、大小/超时限制
+/// 与代理矩阵选择。
 pub async fn download_image_for_request(
     state: &AppState,
     url: &str,
@@ -48,6 +50,9 @@ pub async fn download_image_for_request(
     let hot = state.hot.load();
     let cfg = hot.media_download.clone();
     drop(hot);
+    if !cfg.enabled {
+        return Err(crate::error::ApiError::Forbidden);
+    }
     let pinned = crate::netguard::check_outbound_url(url).await?;
     let client = crate::netguard::onetime_client_via_matrix(
         state,
@@ -55,7 +60,7 @@ pub async fn download_image_for_request(
         &cfg.proxy_id,
         url,
         &pinned,
-    );
+    )?;
     let out =
         crate::netguard::fetch_limited(&client, url, cfg.timeout_secs, cfg.max_size_mb).await?;
     let mime = smart_image_mime(out.content_type.as_deref(), url, &out.bytes);

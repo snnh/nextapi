@@ -56,7 +56,7 @@
           {{ fmtTime(resp.published_at) }}
         </el-descriptions-item>
         <el-descriptions-item label="发布页面">
-          <el-link v-if="resp.html_url" type="primary" :href="resp.html_url" target="_blank" rel="noopener">
+          <el-link v-if="resp.html_url" type="primary" :href="resp.html_url" target="_blank" rel="noopener noreferrer">
             {{ resp.html_url }}
           </el-link>
           <span v-else>—</span>

@@ -425,9 +425,12 @@ fn build_check_response(current_version: &str, body: &serde_json::Value) -> serd
         .get("published_at")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
+    // 只接受 https 发布页链接：上游响应可被自定义 update_check 端点影响，
+    // 不能让 javascript:/data: 之类进入前端 href。
     let html_url = body
         .get("html_url")
         .and_then(|v| v.as_str())
+        .filter(|s| s.starts_with("https://"))
         .unwrap_or("")
         .to_string();
     let release_body = body.get("body").and_then(|v| v.as_str()).unwrap_or("");
@@ -589,5 +592,11 @@ mod tests {
         );
         assert_eq!(out["update_available"], true);
         assert_eq!(out["release_notes"], "notes");
+
+        let bad = serde_json::json!({
+            "tag_name": "v9.9.9",
+            "html_url": "javascript:alert(1)",
+        });
+        assert_eq!(build_check_response("0.1.0", &bad)["html_url"], "");
     }
 }

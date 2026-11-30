@@ -68,7 +68,7 @@ finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filte
 
 | 字段 | 原因 |
 |------|------|
-| `image_url` | Gemini 需内联数据；以 `file_data{file_uri}` 携带并降级（受控下载转内联由 `media_download` 开关控制） |
+| `image_url` | Gemini 需内联数据；`media_download.enabled` 开启时受控下载转 inlineData，关闭（默认）时记录降级并丢弃 URL 图片 |
 | `tool_response_name` | `functionResponse` 需要函数名，缺失时用 `tool_call_id` 代替 |
 | `tool_choice` / `seed` / `n` / `user` | Gemini 无对应字段 |
 | `usage.cache_write_tokens` | Gemini 无对应 |

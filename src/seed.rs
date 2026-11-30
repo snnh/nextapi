@@ -5,6 +5,8 @@
 //!
 //! 全部 SQL 使用运行时校验（sqlx::query），不使用 query! 宏（无编译期数据库）。
 
+use std::io::Write;
+
 use crate::config::ConfigFile;
 use crate::crypto::Crypto;
 use rand::RngExt;
@@ -13,7 +15,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 /// 若 app_meta.seeded_at 不存在，则执行种子写入并设置标记；否则直接返回。
 /// 种子内容（M1 范围）：
 /// - admin_users：admin.username + （password_hash 优先，其次 initial_password /
-///   env NEXTAPI_ADMIN_INITIAL_PASSWORD，皆空则生成随机密码并打印一次到日志）；
+///   env NEXTAPI_ADMIN_INITIAL_PASSWORD，皆空则生成随机密码写入仅属主可读的文件，
+///   不再写入日志）；
 /// - proxy_configs：cfg.proxies（密码经 Crypto 加密；有密码但无密钥时报错）；
 /// - fx_rates：cfg.fx_rates（source=manual 等）。
 pub async fn seed_if_needed(
@@ -66,7 +69,7 @@ async fn seed_admin(tx: &mut Transaction<'_, Postgres>, cfg: &ConfigFile) -> any
 }
 
 /// 密码哈希优先级：password_hash（已是 argon2）> initial_password >
-/// env NEXTAPI_ADMIN_INITIAL_PASSWORD > 生成随机密码（打印一次）。
+/// env NEXTAPI_ADMIN_INITIAL_PASSWORD > 生成随机密码（写入 0600 文件）。
 fn resolve_admin_password_hash(cfg: &ConfigFile) -> anyhow::Result<String> {
     // 种子发生在设置引擎之前，这里只能看到 YAML/文件配置（UI 覆盖此时读不到）；
     // 之后改密走 gateway.argon2_memory_kib 的生效值。
@@ -82,14 +85,87 @@ fn resolve_admin_password_hash(cfg: &ConfigFile) -> anyhow::Result<String> {
             return argon2_hash(&p, memory_kib);
         }
     }
+    // 随机密码只落盘（0600），绝不写入日志：日志常被集中采集，明文密码会扩大泄露面。
     let password = generate_random_password();
+    let path = initial_password_path();
+    write_private_file(&path, &format!("{password}\n")).map_err(|e| {
+        anyhow::anyhow!(
+            "未配置管理员初始密码，且无法写入 {}: {e}；请设置 NEXTAPI_ADMIN_INITIAL_PASSWORD \
+             或 admin.initial_password，或通过 NEXTAPI_INITIAL_PASSWORD_FILE 指定可写文件",
+            path.display()
+        )
+    })?;
     tracing::warn!(
         username = %cfg.admin.username,
-        password = %password,
-        "初始管理员密码仅显示一次：未配置 admin.password_hash / admin.initial_password / \
-         NEXTAPI_ADMIN_INITIAL_PASSWORD，已生成随机密码，请立即保存并修改"
+        path = %path.display(),
+        "未配置管理员初始密码：已生成随机密码并写入该文件（权限 600）。请读取后立即登录修改；\
+         密码不会写入日志"
     );
     argon2_hash(&password, memory_kib)
+}
+
+/// 初始管理员密码文件路径：显式 env > Docker 持久卷 /data > 当前目录。
+pub(crate) fn initial_password_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("NEXTAPI_INITIAL_PASSWORD_FILE") {
+        let p = p.trim();
+        if !p.is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    let data = std::path::Path::new("/data");
+    if data.is_dir() {
+        data.join("initial-admin-password.txt")
+    } else {
+        std::path::PathBuf::from("initial-admin-password.txt")
+    }
+}
+
+/// 写入仅属主可读写（0600）的文件；非 Unix 平台退回普通写入。
+fn write_private_file(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // 不跟随符号链接：避免 cwd/数据卷中的软链把写入重定向到其他文件。
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(content.as_bytes())?;
+    f.sync_all()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// 首次成功登录后删除初始密码文件：明文口令不应长期停留在磁盘上。
+/// 只处理默认路径；`NEXTAPI_INITIAL_PASSWORD_FILE` 自定义路径由管理员自行管理，
+/// 避免环境变量指向任意文件时被误删。文件不存在（显式配置了密码）时静默跳过。
+pub(crate) fn remove_initial_password_file() {
+    if std::env::var("NEXTAPI_INITIAL_PASSWORD_FILE")
+        .map(|p| !p.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let path = initial_password_path();
+    if path.file_name().and_then(|s| s.to_str()) != Some("initial-admin-password.txt") {
+        return;
+    }
+    if !path.exists() {
+        return;
+    }
+    match std::fs::remove_file(&path) {
+        Ok(()) => tracing::info!(path = %path.display(), "已删除初始管理员密码文件"),
+        Err(e) => tracing::warn!(
+            path = %path.display(),
+            error = %e,
+            "删除初始管理员密码文件失败，请手动删除"
+        ),
+    }
 }
 
 /// argon2（默认参数）计算 PHC 字符串。
@@ -198,6 +274,27 @@ mod tests {
         assert!(Argon2::default()
             .verify_password(b"wrong", &parsed)
             .is_err());
+    }
+
+    #[test]
+    fn generated_password_file_is_private() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nextapi-seed-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("initial-admin-password.txt");
+        write_private_file(&path, "s3cret\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "s3cret\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

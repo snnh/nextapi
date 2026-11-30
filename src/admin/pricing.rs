@@ -891,7 +891,7 @@ async fn fetch_url(state: &AppState, url: &str) -> ApiResult<Vec<u8>> {
         &cfg.proxy_id,
         url,
         &pinned,
-    );
+    )?;
     crate::netguard::fetch_limited(&client, url, timeout_secs, max_size_mb)
         .await
         .map(|o| o.bytes)

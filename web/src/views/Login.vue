@@ -100,6 +100,21 @@ function errCode(e: unknown): string | null {
   return null
 }
 
+/** 登录后跳转只允许站内绝对路径，防止 redirect 查询参数变成开放重定向。 */
+function safeRedirect(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw : ''
+  const lower = s.toLowerCase()
+  if (
+    !s.startsWith('/') ||
+    s.startsWith('//') ||
+    s.includes('\\') ||
+    lower.startsWith('/%2f') ||
+    lower.startsWith('/%5c')
+  )
+    return '/usage'
+  return s
+}
+
 async function handleLogin() {
   if (loading.value || !formRef.value) return
   try {
@@ -111,8 +126,7 @@ async function handleLogin() {
   loading.value = true
   try {
     await auth.login(form.username, form.password, form.totpCode || undefined)
-    const redirect = (route.query.redirect as string) || '/usage'
-    router.push(redirect)
+    router.push(safeRedirect(route.query.redirect))
   } catch (e) {
     const code = errCode(e)
     if (code === 'totp_required') {

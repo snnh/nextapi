@@ -40,7 +40,11 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { authApi } from '@/api'
 import { errMsg } from '@/api/http'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 
+const router = useRouter()
+const auth = useAuthStore()
 const visible = ref(false)
 const saving = ref(false)
 const errorMsg = ref('')
@@ -116,8 +120,11 @@ async function submit() {
   errorMsg.value = ''
   try {
     await authApi.changePassword({ old_password: form.old_password, new_password: form.new_password })
-    ElMessage.success('密码已修改，下次登录请使用新密码')
+    ElMessage.success('密码已修改，请使用新密码重新登录')
     visible.value = false
+    // 后端改密会递增 session_version 吊销旧 JWT；前端必须同步退出，避免下一次请求被 401 硬跳。
+    auth.logout()
+    router.push('/login')
   } catch (e) {
     errorMsg.value = errMsg(e)
   } finally {

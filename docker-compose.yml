@@ -59,7 +59,7 @@ services:
       NEXTAPI_SECRET_KEY: "${NEXTAPI_SECRET_KEY:-}"
       # ⚠️ 必填：管理端 JWT 签名密钥；留空/占位值拒绝启动。
       NEXTAPI_ADMIN_JWT_SECRET: "${NEXTAPI_ADMIN_JWT_SECRET:-}"
-      # 可选：首次启动的管理员初始密码；留空则生成随机密码并打印到容器日志。
+      # 可选：首次启动的管理员初始密码；留空则生成随机密码并写入 /data/initial-admin-password.txt（0600，不入日志）。
       NEXTAPI_ADMIN_INITIAL_PASSWORD: ""
     volumes:
       # 配置文件只读挂载（hot 参数热加载仍生效，需容器内可见文件变化）

@@ -449,7 +449,7 @@ async function devinStartAuth() {
   try {
     const r = await upstreamApi.devinPkceStart()
     devinPkce.value = { state: r.state, code_verifier: r.code_verifier }
-    window.open(r.authorize_url, '_blank')
+    window.open(r.authorize_url, '_blank', 'noopener,noreferrer')
     ElMessage.info('已在新窗口打开 Devin 授权页；完成授权后把页面给出的授权码粘贴回来兑换')
   } catch (e) {
     ElMessage.error(errMsg(e))

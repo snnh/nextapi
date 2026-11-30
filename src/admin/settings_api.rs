@@ -184,6 +184,12 @@ fn restore_masked_fields(value: &mut serde_json::Value, old: &ConfigFile) {
             *v = serde_json::Value::String(old.server.admin_jwt_secret.clone());
         }
     }
+    // database.url（可能含明文口令，GET 掩码；回传 *** 时保持原值）
+    if let Some(v) = value.pointer_mut("/database/url") {
+        if v.as_str() == Some("***") {
+            *v = serde_json::Value::String(old.database.url.clone());
+        }
+    }
     // admin.password_hash / admin.initial_password
     for field in ["password_hash", "initial_password"] {
         let path = format!("/admin/{field}");
