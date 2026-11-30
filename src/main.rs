@@ -2,8 +2,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use uuid::Uuid;
-
 use arc_swap::ArcSwap;
 use axum::{extract::DefaultBodyLimit, middleware, routing::get, Router};
 use tracing::{error, info, warn};
@@ -332,7 +330,13 @@ async fn main() -> anyhow::Result<()> {
                 loop {
                     tokio::time::sleep(Duration::from_secs(interval_minutes * 60)).await;
                     let cfg = state_fx.hot.load().fx_auto_fetch.clone();
-                    let client = build_fx_client(&state_fx, &cfg);
+                    let client = match build_fx_client(&state_fx, &cfg).await {
+                        Ok(c) => c,
+                        Err(e) => {
+                            warn!("fx 自动刷新 client 构建失败（保留旧值）: {e}");
+                            continue;
+                        }
+                    };
                     if let Err(e) = billing::fx::fetch_and_store(&state_fx.db, &client, &cfg).await
                     {
                         warn!("fx 自动刷新失败（保留旧值）: {e}");
@@ -525,45 +529,15 @@ fn fx_fetch_url(cfg: &crate::config::FxAutoFetchCfg) -> String {
     }
 }
 
-/// 构建 fx 拉取 client：按 fx_auto_fetch.use_proxy/proxy_id（空则跟随 proxy.default_proxy_id）
-/// + 全局 no_proxy 并集命中直连（参照 gateway.rs 的 client 选择写法）。
-fn build_fx_client(state: &Arc<AppState>, cfg: &crate::config::FxAutoFetchCfg) -> reqwest::Client {
-    let hot = state.hot.load();
-    let snap = state.cache.snapshot();
+/// 构建 fx 拉取 client：先对端点做 netguard 校验（仅 https、禁内网/回环），
+/// 再用钉住 DNS、禁重定向的一次性 client；代理选择沿用 fx_auto_fetch 配置。
+async fn build_fx_client(
+    state: &Arc<AppState>,
+    cfg: &crate::config::FxAutoFetchCfg,
+) -> crate::error::ApiResult<reqwest::Client> {
     let url = fx_fetch_url(cfg);
-    let mut lists = vec![hot.proxy.no_proxy.clone()];
-    let eff_proxy_id = if cfg.use_proxy {
-        Uuid::parse_str(&cfg.proxy_id)
-            .ok()
-            .or_else(|| Uuid::parse_str(&hot.proxy.default_proxy_id).ok())
-    } else {
-        None
-    };
-    if let Some(pid) = eff_proxy_id {
-        if let Some(p) = snap.proxies.get(&pid) {
-            lists.push(p.no_proxy.clone());
-        }
-    }
-    let use_proxy = cfg.use_proxy && !crate::upstream::no_proxy_match(&lists, &url);
-    if use_proxy {
-        if let Some(pid) = eff_proxy_id {
-            if let Some(p) = snap.proxies.get(&pid) {
-                if let Some(client) = build_proxy_client(p) {
-                    return client;
-                }
-            }
-        }
-    }
-    state.client_pools.direct_client()
-}
-
-/// 由代理行构建 reqwest client；不可用/禁用 → None（回退直连）。
-fn build_proxy_client(p: &crate::entities::ProxyRow) -> Option<reqwest::Client> {
-    if !p.enabled {
-        return None;
-    }
-    let proxy = reqwest::Proxy::all(p.proxy_url()).ok()?;
-    reqwest::Client::builder().proxy(proxy).build().ok()
+    let pinned = crate::netguard::check_outbound_url(&url).await?;
+    crate::netguard::onetime_client_via_matrix(state, cfg.use_proxy, &cfg.proxy_id, &url, &pinned)
 }
 
 async fn healthz() -> axum::Json<serde_json::Value> {

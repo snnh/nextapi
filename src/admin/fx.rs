@@ -17,7 +17,6 @@ use axum::{
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use std::sync::Arc;
-use uuid::Uuid;
 
 use crate::auth::{self, AdminUsername};
 use crate::billing::fx as billing_fx;
@@ -133,7 +132,7 @@ async fn refresh_fx(
     let hot = state.hot.load();
     let cfg = hot.fx_auto_fetch.clone();
     let probe_url = fx_probe_url(&cfg);
-    let client = build_fx_client(&state, &cfg, &probe_url);
+    let client = build_fx_client(&state, &cfg, &probe_url).await?;
 
     match billing_fx::fetch_and_store(&state.db, &client, &cfg).await {
         Ok(report) => {
@@ -175,44 +174,16 @@ fn fx_probe_url(cfg: &crate::config::FxAutoFetchCfg) -> String {
     }
 }
 
-/// 构建汇率拉取 client（按 fx_auto_fetch.use_proxy/proxy_id + 全局 no_proxy 并集）。
-fn build_fx_client(
+/// 构建汇率拉取 client：统一走 netguard（仅 https、DNS 钉住、禁重定向、禁自动解压），
+/// 代理选择沿用 fx_auto_fetch.use_proxy/proxy_id。构建/校验失败返回错误，不降级成
+/// 可跟随重定向的默认 client（否则 custom 地址可 302 到内网）。
+async fn build_fx_client(
     state: &AppState,
     cfg: &crate::config::FxAutoFetchCfg,
     url: &str,
-) -> reqwest::Client {
-    let hot = state.hot.load();
-    let snap = state.cache.snapshot();
-
-    let mut lists = vec![hot.proxy.no_proxy.clone()];
-    let eff_proxy_id = if cfg.use_proxy {
-        Uuid::parse_str(&cfg.proxy_id)
-            .ok()
-            .or_else(|| Uuid::parse_str(&hot.proxy.default_proxy_id).ok())
-    } else {
-        None
-    };
-    if let Some(pid) = eff_proxy_id {
-        if let Some(p) = snap.proxies.get(&pid) {
-            lists.push(p.no_proxy.clone());
-        }
-    }
-    let use_proxy = cfg.use_proxy && !crate::upstream::no_proxy_match(&lists, url);
-    if use_proxy {
-        if let Some(pid) = eff_proxy_id {
-            if let Some(p) = snap.proxies.get(&pid) {
-                if let Some(client) = proxy_client(p) {
-                    return client;
-                }
-            }
-        }
-    }
-    state.client_pools.direct_client()
-}
-
-fn proxy_client(p: &crate::entities::ProxyRow) -> Option<reqwest::Client> {
-    let proxy = reqwest::Proxy::all(p.proxy_url()).ok()?;
-    reqwest::Client::builder().proxy(proxy).build().ok()
+) -> ApiResult<reqwest::Client> {
+    let pinned = crate::netguard::check_outbound_url(url).await?;
+    crate::netguard::onetime_client_via_matrix(state, cfg.use_proxy, &cfg.proxy_id, url, &pinned)
 }
 
 fn json_response(status: StatusCode, body: serde_json::Value) -> Response {
