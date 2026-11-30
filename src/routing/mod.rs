@@ -125,6 +125,10 @@ pub fn match_routes(model: &str, routes: &[ModelRouteRow]) -> Vec<ModelRouteRow>
             .cmp(&b.priority)
             .then(a.sort_order.cmp(&b.sort_order))
     });
+    // 同一上游配置了多条都能命中当前模型的路由时，只保留排序最靠前的一条：
+    // 重复候选会把同一个上游重试两次（首次已可能在上游侧计费），也会重复消耗熔断计数。
+    let mut seen_upstreams = std::collections::HashSet::new();
+    matched.retain(|r| seen_upstreams.insert(r.upstream_id));
     matched
 }
 
@@ -595,6 +599,17 @@ mod tests {
             vec!["early-p10-s0", "early-p10-s1", "late-p10-s2", "late-p20"]
         );
         assert!(out.iter().all(|r| r.enabled));
+    }
+
+    #[test]
+    fn match_routes_dedups_same_upstream() {
+        let mut first = route("first", "gpt-*", 10, 1, true, 0);
+        let mut second = route("second", "*", 20, 1, true, 0);
+        second.upstream_id = first.upstream_id;
+        first.override_model = Some("first".into());
+        let out = match_routes("gpt-4o", &[second, first.clone()]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, first.id);
     }
 
     #[test]

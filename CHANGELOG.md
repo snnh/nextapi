@@ -56,6 +56,8 @@
   `codeExecutionResult` 等官方工具产物时同样识别。无同协议上游时返回 503 并说明原因。
 
 ### Changed
+- **候选去重**：同一上游有多条路由同时命中所请求模型时，只保留排序最靠前的一条，
+  避免重复尝试同一上游（可能重复计费）并重复消耗熔断计数。
 - **媒体下载默认关闭请求侧**：`media_download.enabled` 现在同时控制响应侧 URL→b64 与
   请求侧 URL→Gemini inlineData；默认关闭时不再发起外连，URL 图片按降级丢弃。
 - **官方工具透传**：Devin 渠道虽声明 Responses，但实际走 Connect 私有协议，带官方工具
