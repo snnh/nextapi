@@ -12,12 +12,12 @@ NextAPI 单端口对外提供全部能力（默认 `server.listen = 0.0.0.0:3220
 | 路径 | 内容 | 鉴权 |
 |---|---|---|
 | `/` | 管理后台 SPA（`web/dist` 内嵌，SPA fallback） | 登录后（`/api/auth/login`） |
-| `/api/*` | 管理后台 API | `Authorization: Bearer <admin JWT>` |
+| `/api/*` | 管理后台 API | HttpOnly Cookie（浏览器）或 `Authorization: Bearer <admin JWT>`（脚本） |
 | `/api/auth/*` | 登录 / 会话 | 公开（登录限速） |
 | `/v1/*`、`/v1beta/*` | 四协议网关 API（OpenAI / Anthropic / Gemini / 图片） | 网关 Key（各协议鉴权头） |
 | `/healthz` | 存活探针（进程活着即 200） | 无 |
 | `/readyz` | 就绪探针（DB `SELECT 1` 通过才 200） | 无 |
-| `/metrics` | Prometheus 指标 | 管理 JWT（建议代理层再加 IP 白名单） |
+| `/metrics` | Prometheus 指标 | 管理会话/`Bearer <admin JWT>`（建议代理层再加 IP 白名单） |
 
 反向代理只需把整站（`location /`）转发到 NextAPI 监听端口即可，不需要为管理面/API 面分别写规则。
 
@@ -131,8 +131,10 @@ curl -N https://nextapi.example.com/v1/chat/completions \
 - 若证书由 ACME（certbot）托管，`ssl_certificate` 路径随你的签发工具而定；
   续期后 `systemctl reload nginx` 即可，无需重启 NextAPI。
 - 在 NextAPI 侧无需特殊配置：网关只接收代理转发来的 HTTP，且按 `X-Forwarded-Proto`
-  等头感知外部协议（见 §5）。管理后台 API 依赖的 cookie/JWT 均以 bearer 方式传递，
-  域名不变时不需要额外设置。
+  等头感知外部协议（见 §5）。管理后台会话使用 HttpOnly Cookie；代理必须传递
+  `X-Forwarded-Proto: https`，后端据此给 Cookie 加 `Secure`（缺失时仍可用，但不会标记 Secure）。
+  脚本/CLI 仍可使用 `Authorization: Bearer`。浏览器 Cookie 认证的写请求由前端自动带
+  `X-Requested-With: XMLHttpRequest`，与 `SameSite=Strict` 一起防 CSRF。
 
 ## 4. 健康检查
 
@@ -199,7 +201,7 @@ server:
 |---|---|---|
 | `X-Content-Type-Options` | `nosniff` | 禁止浏览器自行猜测脚本/样式类型 |
 | `X-Frame-Options` | `DENY` | 管理后台禁止被 iframe 嵌入 |
-| `Content-Security-Policy` | `frame-ancestors 'none'; object-src 'none'; base-uri 'self'` | 只限制嵌入、object 与 base；不限制脚本，避免影响首屏主题脚本和跨域 API 部署 |
+| `Content-Security-Policy` | `frame-ancestors 'none'; object-src 'none'; base-uri 'self'; script-src 'self' <首屏脚本 sha256>; form-action 'self'` | 禁止嵌入/object/form 外跳；脚本仅允许同源 bundle 与 index.html 首屏主题脚本哈希 |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | 跨站只发送 origin |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=()` | 关闭管理后台不需要的浏览器能力 |
 | `Strict-Transport-Security` | `max-age=31536000` | 仅当请求带 `X-Forwarded-Proto: https` 时下发；代理必须传递该头 |
@@ -208,8 +210,8 @@ server:
 探针结果不会被浏览器或中间缓存保存。反向代理不要删除或改写这些响应头；静态资源的
 `Cache-Control` 由应用自行设置，代理层无需再套 CDN 缓存。
 
-> CSP 只做了最小化限制，不是完整的 XSS 防护。真正的 XSS 防线仍是 Vue 默认转义、
-> 不渲染不可信 HTML，以及管理端同源访问。
+> CSP 不能替代输出编码；真正的 XSS 防线仍是 Vue 默认转义、不渲染不可信 HTML、
+> 管理端同源访问，以及 HttpOnly Cookie（token 不可被脚本读取）。
 
 ### 6.4 运维护栏
 

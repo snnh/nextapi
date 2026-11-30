@@ -16,6 +16,9 @@
   （手动/定时）与代理探测地址也走 netguard：仅 https、DNS 钉住、禁重定向，拒绝内网/回环。
 - **管理敏感字段**：配置导出掩码 `database.url`，回传 `***` 时保持原值；发布页
   `html_url` 仅接受 `https://`。
+- **管理端会话 Cookie**：登录 JWT 改为写入 `HttpOnly; SameSite=Strict` Cookie，前端不再把
+  token 存 localStorage；脚本/CLI 仍兼容 Bearer。Cookie 认证的写请求要求
+  `X-Requested-With: XMLHttpRequest`，登出/改密/TOTP 变更同时清除 Cookie。
 - **初始密码不再入日志**：未配置初始密码时随机密码写入 `0600` 文件（默认
   `/data/initial-admin-password.txt`，可用 `NEXTAPI_INITIAL_PASSWORD_FILE` 覆盖），
   首次成功登录后自动删除（默认路径；自定义路径需手动清理）；无法落盘时启动失败并提示显式配置密码。
@@ -57,6 +60,9 @@
   `codeExecutionResult` 等官方工具产物时同样识别。无同协议上游时返回 503 并说明原因。
 
 ### Changed
+- **空态统一**：管理后台剩余的 `el-empty` 全部收敛到 `EmptyState`，统一图标、标题与间距。
+- **依赖审计口径**：新增 `.cargo/audit.toml` 与 `docs/dependency-risk.md`，对三条无修复版本的
+  unmaintained 公告显式接受并记录迁移方向；漏洞类公告仍使审计失败。
 - **候选去重**：同一上游有多条路由同时命中所请求模型时，只保留排序最靠前的一条，
   避免重复尝试同一上游（可能重复计费）并重复消耗熔断计数。
 - **媒体下载默认关闭请求侧**：`media_download.enabled` 现在同时控制响应侧 URL→b64 与

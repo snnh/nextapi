@@ -417,7 +417,10 @@ async fn main() -> anyhow::Result<()> {
                 auth::require_admin,
             )),
         )
-        .nest("/api/auth", auth::router())
+        .nest(
+            "/api/auth",
+            auth::router().route_layer(middleware::from_fn(auth::require_cookie_csrf)),
+        )
         .nest(
             "/api",
             admin::router().route_layer(middleware::from_fn_with_state(

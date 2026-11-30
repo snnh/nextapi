@@ -52,8 +52,10 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  // 首次导航先探测 HttpOnly Cookie 会话；已探测过则直接复用结果。
+  await auth.bootstrap()
   if (!to.meta.public && !auth.loggedIn) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }

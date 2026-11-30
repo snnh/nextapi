@@ -1,0 +1,20 @@
+# cargo-audit 项目配置
+#
+# 2026-11 评审：以下三条均为 unmaintained 信息类公告，当前没有已知漏洞，
+# 且上游没有可用的修复版本。显式接受并记录理由，避免 CI 产生无法处理的噪声；
+# 后续若迁移依赖，应同步删除对应 ignore。
+[advisories]
+ignore = [
+    # chrono 维护者停止维护；项目大量使用其 DateTime/Utc/Duration API，
+    # 迁移到 time/jiff 属于跨模块改造，需单独评估。
+    "RUSTSEC-2026-0543",
+    # chrono-tz 随 chrono 生态停止维护；仅用于计价时区换算。
+    "RUSTSEC-2026-0555",
+    # unsafe-libyaml 由 serde_yaml 引入；替代品（serde_yaml_ng）仍依赖同一库，
+    # 纯 Rust 替代（noyalib）尚未达到稳定迁移条件。
+    "RUSTSEC-2024-0449",
+]
+
+# 仍然检查 yanked crate；sha2 已从 0.11.2 升到 0.11.3。
+[yanked]
+enabled = true

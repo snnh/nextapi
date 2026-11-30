@@ -1,8 +1,12 @@
-//! 单管理员认证：用户名/密码（argon2）→ JWT 短期 access token；登录防爆破限速。
+//! 单管理员认证：用户名/密码（argon2）→ JWT 会话；登录防爆破限速。
+//!
+//! 浏览器会话使用 HttpOnly + SameSite=Strict Cookie（前端不可读取 token）；
+//! 脚本/CLI 仍可使用 `Authorization: Bearer`。Cookie 认证的非安全方法必须带
+//! `X-Requested-With: XMLHttpRequest`，与 SameSite 一起防 CSRF。
 //!
 //! 路由：
 //! - `POST /login`：公开，按 username 做滑动窗口限速，失败统一返回 401；
-//! - `GET /me`、`PUT /password`：需登录（从 Authorization: Bearer 解析并校验 JWT）。
+//! - `GET /me`、`PUT /password`、TOTP：需登录（Bearer 或 Cookie）。
 //!
 //! `require_admin` 由 `main.rs` 通过 `middleware::from_fn_with_state` 挂到 `/api/*`，
 //! 校验通过后把用户名写入请求扩展（`AdminUsername`），供下方 handler 提取。
@@ -16,10 +20,9 @@ use argon2::password_hash::{phc::PasswordHash, PasswordVerifier};
 use argon2::Argon2;
 use axum::{
     extract::{ConnectInfo, FromRequestParts, Request, State},
-    http::request::Parts,
-    http::HeaderMap,
+    http::{header, request::Parts, HeaderMap, HeaderValue, Method},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post, put},
     Extension, Json, Router,
 };
@@ -38,6 +41,11 @@ use crate::state::AppState;
 
 /// 登录 JWT 有效期上限（分钟）：30 天（下限 1 分钟）。
 pub const MAX_LOGIN_EXPIRE_MINUTES: u64 = 43200;
+
+/// 管理会话 Cookie 名。HttpOnly 防止 XSS 读取 JWT；SameSite=Strict 阻止跨站携带。
+const SESSION_COOKIE: &str = "nextapi_admin";
+/// Cookie 认证下，非安全方法必须携带该请求头（配合 SameSite 防 CSRF）。
+const CSRF_HEADER: &str = "x-requested-with";
 
 /// 登录防爆破滑动窗口（秒）：1 分钟。
 const RATE_WINDOW_SECS: u64 = 60;
@@ -133,7 +141,7 @@ where
 /// 认证路由：POST /login（公开，限速）、GET /me、PUT /password（受保护）。
 ///
 /// 注意：`router()` 无参且每次调用新建，无法在此处持有 State 实例，
-/// 因此 `/me`、`/password` 改为在 handler 内部自行校验 Bearer（见 `current_username`）。
+/// 因此 `/me`、`/password` 改为在 handler 内部自行校验 Bearer/Cookie（见 `current_username`）。
 /// 登录防爆破由模块级 `static` + `OnceLock` 持有滑窗状态。
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -173,7 +181,7 @@ async fn login(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<LoginReq>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
     // 1. 防爆破：按 username 的 1 分钟滑动窗口限速
     // M15：审计 IP 结合 TCP 对端（ConnectInfo）判定——仅对端命中 trusted_proxies
     // 时才解析转发头，否则一律使用对端 IP（转发头视为可伪造，直接忽略）。
@@ -307,8 +315,11 @@ async fn login(
     .await?;
     // 初始密码文件只在首次引导时需要；成功登录后立即删除，避免明文长期留盘。
     crate::seed::remove_initial_password_file();
-    Ok(Json(
+    // 浏览器会话走 HttpOnly Cookie；token 仍返回给需要 Bearer 的脚本/CLI 兼容使用。
+    let cookie = session_cookie(&token, ttl_secs, request_is_https(&headers));
+    Ok(json_with_cookie(
         serde_json::json!({ "token": token, "username": body.username, "expires_in": ttl_secs }),
+        cookie,
     ))
 }
 
@@ -322,11 +333,8 @@ async fn me(
 }
 
 /// POST /logout：递增 session_version 使当前及所有旧 JWT 立即失效（单管理员场景
-/// 等价于全端退出）。前端本地清理后仍会带上原 token 调用此端点；失败不影响本地退出。
-async fn logout(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
+/// 等价于全端退出），并清除 HttpOnly 会话 Cookie。失败不影响前端本地退出。
+async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult<Response> {
     let username = current_username(&state, &headers).await?;
     sqlx::query("UPDATE admin_users SET session_version = session_version + 1 WHERE username = $1")
         .bind(&username)
@@ -342,7 +350,10 @@ async fn logout(
         None,
     )
     .await;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(json_with_cookie(
+        serde_json::json!({ "ok": true }),
+        clear_session_cookie(),
+    ))
 }
 
 /// PUT /password：校验旧密码后更新为新密码，并写审计。
@@ -351,7 +362,7 @@ async fn change_password(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<ChangePasswordReq>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
     let username = current_username(&state, &headers).await?;
     sensitive_rate_check(&state, &username)?;
     let ip = client_ip(&state, &headers, peer.map(|Extension(c)| c.0.ip()));
@@ -403,7 +414,11 @@ async fn change_password(
     )
     .await?;
 
-    Ok(Json(serde_json::json!({ "ok": true })))
+    // 改密已递增 session_version；顺手清除浏览器 Cookie，避免前端残留失效会话。
+    Ok(json_with_cookie(
+        serde_json::json!({ "ok": true }),
+        clear_session_cookie(),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +518,7 @@ async fn totp_enable(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<TotpCodeReq>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
     let username = current_username(&state, &headers).await?;
     sensitive_rate_check(&state, &username)?;
     let ip = client_ip(&state, &headers, peer.map(|Extension(c)| c.0.ip()));
@@ -544,7 +559,10 @@ async fn totp_enable(
         ip,
     )
     .await?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(json_with_cookie(
+        serde_json::json!({ "ok": true }),
+        clear_session_cookie(),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -561,7 +579,7 @@ async fn totp_disable(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<TotpDisableReq>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Response> {
     let username = current_username(&state, &headers).await?;
     sensitive_rate_check(&state, &username)?;
     let ip = client_ip(&state, &headers, peer.map(|Extension(c)| c.0.ip()));
@@ -611,7 +629,10 @@ async fn totp_disable(
         ip,
     )
     .await?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    Ok(json_with_cookie(
+        serde_json::json!({ "ok": true }),
+        clear_session_cookie(),
+    ))
 }
 
 /// 敏感端点（改密/TOTP 管理）限速：与登录共用滑窗限速器，
@@ -713,6 +734,10 @@ pub async fn require_admin(
     next: Next,
 ) -> Result<Response, ApiError> {
     let username = current_username(&state, req.headers()).await?;
+    // HttpOnly Cookie 认证必须配合显式 CSRF 头；Bearer 客户端不受影响。
+    if cookie_auth(req.headers()) && !safe_method(req.method()) && !csrf_header_ok(req.headers()) {
+        return Err(ApiError::Forbidden);
+    }
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -858,10 +883,10 @@ fn resolve_client_ip(
     Some(peer)
 }
 
-/// 从请求头解析 Bearer 并校验 JWT，返回管理员用户名。
+/// 从请求头解析管理会话 token：Authorization: Bearer 优先，其次 HttpOnly Cookie。
 /// `require_admin` 与被保护的 handler 复用同一逻辑。
 pub async fn current_username(state: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
-    let token = bearer_from_headers(headers)?;
+    let token = session_token(headers).ok_or(ApiError::Unauthorized)?;
     let claims = state
         .jwt
         .verify_claims(token)
@@ -880,13 +905,124 @@ pub async fn current_username(state: &AppState, headers: &HeaderMap) -> Result<S
     Ok(claims.sub)
 }
 
-/// 从 Authorization: Bearer 头提取 token。
-fn bearer_from_headers(headers: &HeaderMap) -> Result<&str, ApiError> {
+/// 从 Authorization: Bearer 头提取 token（脚本/CLI 兼容路径）。
+fn bearer_from_headers(headers: &HeaderMap) -> Option<&str> {
     headers
-        .get(axum::http::header::AUTHORIZATION)
+        .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or(ApiError::Unauthorized)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// 从 Cookie 头读取管理会话（同名 Cookie 多处出现时取第一个非空值）。
+fn cookie_from_headers<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    for value in headers.get_all(header::COOKIE) {
+        let Ok(raw) = value.to_str() else { continue };
+        for part in raw.split(';') {
+            let Some((k, v)) = part.split_once('=') else {
+                continue;
+            };
+            if k.trim() == name {
+                let v = v.trim();
+                if !v.is_empty() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 当前会话 token：Bearer 优先，其次 Cookie。
+fn session_token(headers: &HeaderMap) -> Option<&str> {
+    bearer_from_headers(headers).or_else(|| cookie_from_headers(headers, SESSION_COOKIE))
+}
+
+/// 请求是否使用 Cookie 认证（用于 CSRF 校验；Bearer 请求不需要 CSRF 头）。
+fn cookie_auth(headers: &HeaderMap) -> bool {
+    bearer_from_headers(headers).is_none() && cookie_from_headers(headers, SESSION_COOKIE).is_some()
+}
+
+fn csrf_header_ok(headers: &HeaderMap) -> bool {
+    headers
+        .get(CSRF_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("xmlhttprequest"))
+}
+
+fn safe_method(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE
+    )
+}
+
+/// Cookie 认证下的 CSRF 前置检查：跨站表单无法设置 X-Requested-With，
+/// 配合 SameSite=Strict 形成双层防护。登录端点无会话，跳过。
+pub async fn require_cookie_csrf(req: Request, next: Next) -> Result<Response, ApiError> {
+    if req.uri().path().ends_with("/login") {
+        return Ok(next.run(req).await);
+    }
+    if cookie_auth(req.headers()) && !safe_method(req.method()) && !csrf_header_ok(req.headers()) {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(next.run(req).await)
+}
+
+/// 判断当前请求是否经 HTTPS（反向代理常用 X-Forwarded-Proto / Forwarded）。
+/// 仅用于决定是否给 Cookie 加 Secure：误判为 https 只会导致 HTTP 下会话不可用，
+/// 不会把会话发到明文链路；反向代理应正确设置该头。
+fn request_is_https(headers: &HeaderMap) -> bool {
+    if headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(',')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("https")
+        })
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    headers
+        .get("forwarded")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(';').any(|part| {
+                part.trim()
+                    .strip_prefix("proto=")
+                    .map(|p| p.trim_matches('"').eq_ignore_ascii_case("https"))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn session_cookie(token: &str, ttl_secs: u64, secure: bool) -> HeaderValue {
+    let mut value =
+        format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={ttl_secs}");
+    if secure {
+        value.push_str("; Secure");
+    }
+    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+fn clear_session_cookie() -> HeaderValue {
+    HeaderValue::from_static(
+        "nextapi_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; \
+         Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+    )
+}
+
+/// 把 JSON 响应与 Set-Cookie 合并（登录设置会话 / 登出与改密清理会话）。
+fn json_with_cookie(body: serde_json::Value, cookie: HeaderValue) -> Response {
+    let mut resp = Json(body).into_response();
+    resp.headers_mut().insert(header::SET_COOKIE, cookie);
+    resp
 }
 
 /// argon2 校验密码：无法解析的 PHC 串一律视为校验失败。
@@ -1324,6 +1460,62 @@ mod tests {
         assert!(bad.verify(&token).is_err());
         // 非法 token
         assert!(svc.verify("not-a-jwt").is_err());
+    }
+
+    #[test]
+    fn session_token_reads_bearer_and_cookie() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::AUTHORIZATION,
+            "Bearer bearer-token".parse().unwrap(),
+        );
+        h.insert(
+            header::COOKIE,
+            "a=1; nextapi_admin=cookie-token; b=2".parse().unwrap(),
+        );
+        assert_eq!(session_token(&h), Some("bearer-token"));
+        assert!(!cookie_auth(&h));
+
+        h.remove(header::AUTHORIZATION);
+        assert_eq!(session_token(&h), Some("cookie-token"));
+        assert!(cookie_auth(&h));
+
+        h.insert(header::COOKIE, "other=1; nextapi_admin=".parse().unwrap());
+        assert_eq!(session_token(&h), None);
+        assert!(!cookie_auth(&h));
+    }
+
+    #[test]
+    fn csrf_and_secure_cookie_flags() {
+        let mut h = HeaderMap::new();
+        assert!(!csrf_header_ok(&h));
+        h.insert(CSRF_HEADER, "XMLHttpRequest".parse().unwrap());
+        assert!(csrf_header_ok(&h));
+        assert!(!request_is_https(&h));
+
+        h.insert("x-forwarded-proto", "https".parse().unwrap());
+        assert!(request_is_https(&h));
+        let cookie = session_cookie("tok", 60, true);
+        let text = cookie.to_str().unwrap();
+        assert!(text.contains("HttpOnly"));
+        assert!(text.contains("SameSite=Strict"));
+        assert!(text.contains("Secure"));
+        assert!(!session_cookie("tok", 60, false)
+            .to_str()
+            .unwrap()
+            .contains("Secure"));
+        let clear = clear_session_cookie();
+        let clear = clear.to_str().unwrap();
+        assert!(clear.contains("Max-Age=0"));
+        assert!(!clear.contains('\\'));
+    }
+
+    #[test]
+    fn safe_methods_do_not_require_csrf() {
+        assert!(safe_method(&Method::GET));
+        assert!(safe_method(&Method::HEAD));
+        assert!(!safe_method(&Method::POST));
+        assert!(!safe_method(&Method::PUT));
     }
 
     #[test]

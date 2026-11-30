@@ -24,6 +24,7 @@ import type {
   KeyUpdateResp,
   LoginReq,
   LoginResp,
+  MeResp,
   TotpSetupResp,
   TotpStatusResp,
   LogItem,
@@ -72,13 +73,12 @@ import type {
 // ---------------------------------------------------------------------------
 export const authApi = {
   login: (body: LoginReq) => http.post<LoginResp>('/api/auth/login', body).then((r) => r.data),
+  /** 会话自检：Cookie 有效时返回当前用户名，用于启动时恢复登录态。 */
+  me: () => http.get<MeResp>('/api/auth/me', { timeout: 5000 }).then((r) => r.data),
   changePassword: (body: ChangePasswordReq) =>
     http.put<OkResp>('/api/auth/password', body).then((r) => r.data),
-  /** 带显式 token：store 先清本地态再发请求，避免默认拦截器取不到已清空的 token。 */
-  logout: (token: string) =>
-    http
-      .post<OkResp>('/api/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.data),
+  /** Cookie 随请求自动携带；后端同时清除 HttpOnly 会话。 */
+  logout: () => http.post<OkResp>('/api/auth/logout').then((r) => r.data),
   totpStatus: () => http.get<TotpStatusResp>('/api/auth/totp').then((r) => r.data),
   totpSetup: (password: string) =>
     http.post<TotpSetupResp>('/api/auth/totp/setup', { password }).then((r) => r.data),

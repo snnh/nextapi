@@ -78,7 +78,7 @@ NextAPI 是一个自托管的 LLM 网关，Rust + axum + PostgreSQL 写就，管
 - **多上游聚合**：模型名支持 `*` 通配，同优先级组内加权随机，配合重试与故障转移；渠道自动禁用（熔断）默认关闭，需要时到系统设置里打开，支持全局与单渠道两级开关。
 - **渠道接入**：内置常见供应商预设，填个 API Key 就能接（百炼、千帆、火山、智谱、Kimi、OpenRouter 等）；Codex 用 OAuth，粘贴 `~/.codex/auth.json` 即可，token 临期自动刷新并轮换回写；渠道的模型列表可以拉取后自动同步成托管路由。
 - **上游余额监控**：只读查询 DeepSeek、Kimi、OpenRouter、Zenmux、OpenAI billing 兼容、智谱 GLM 套餐额度，也支持自定义余额端点；只展示上游供应商侧余额/额度，不涉及用户余额或扣费。
-- **鉴权与限流**：网关 Key 以 SHA-256 哈希落库，完整 Key 只在创建时显示一次；每个 Key 可单独配 RPM、TPM 和 token / 成本配额。管理员登录有防爆破限速，可以开启 TOTP 二次验证。
+- **鉴权与限流**：网关 Key 以 SHA-256 哈希落库，完整 Key 只在创建时显示一次；每个 Key 可单独配 RPM、TPM 和 token / 成本配额。管理员登录有防爆破限速，会话走 HttpOnly Cookie，可以开启 TOTP 二次验证。
 - **日志与成本**：请求明细按 30 天声明式分区存放，不做自动清理（要腾空间就在后台手动 `DROP` 分区）；小时聚合表供长区间统计。计价支持分时段、分上下文长度分段与 CNY / USD 双币种，价格表可用 XML / JSON 导入导出。写库是异步批量的，队列满了先落 WAL 再丢内存条目，不阻塞转发。
 - **图片生成**：`/v1/images/generations` 统一入口，适配 OpenAI / Gemini / Dashscope 同步 / Dashscope 异步任务四种上游形状，异步任务自动轮询并在完成时计费。
 - **可观测**：Prometheus `/metrics`（管理员 JWT 鉴权）、含来源 IP 的审计日志、日志 CSV 导出、按 Key 开关的 debug 抓包（自动脱敏、有 TTL）。
