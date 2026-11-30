@@ -7,10 +7,26 @@
 // loading 时调用 showLoading()/hideLoading()，并暴露 role="img" + aria-label 便于无障碍读屏。
 // 主题：从 --nx-chart-* 读取色板/坐标轴/tooltip，浅/深主题切换时自动重绘。
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+// 按需引入 ECharts：用量页只用到折线/柱状、直角坐标轴、tooltip 与 legend。
+// 全量 `import * as echarts from 'echarts'` 会把 1MB+ 图表运行时打进 UsageView chunk。
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import type { EChartsOption } from 'echarts'
 import { useTheme } from '@/composables/useTheme'
 import { readChartTheme, type ChartTheme } from '@/utils/chartTheme'
+
+echarts.use([
+  BarChart,
+  LineChart,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+  CanvasRenderer,
+])
+
+type EChartsInstance = ReturnType<typeof echarts.init>
 
 const props = withDefaults(
   defineProps<{
@@ -24,7 +40,7 @@ const props = withDefaults(
 )
 
 const el = ref<HTMLDivElement>()
-let chart: echarts.ECharts | null = null
+let chart: EChartsInstance | null = null
 let observer: ResizeObserver | null = null
 const { resolved } = useTheme()
 
@@ -108,11 +124,8 @@ onMounted(() => {
   observer.observe(el.value)
 })
 
-watch(
-  () => props.option,
-  () => render(),
-  { deep: true },
-)
+// option 由父组件 computed 整体替换；浅监听即可，避免每次刷新深度遍历大数组。
+watch(() => props.option, () => render())
 
 // 浅色/深色切换：重取 token 并重绘（不销毁实例）
 watch(resolved, () => {

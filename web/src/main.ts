@@ -2,11 +2,11 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus, { ElMessage } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import * as Icons from '@element-plus/icons-vue'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import App from './App.vue'
 import router from './router'
+import { registerIcons } from './icons'
 import { initTheme } from './composables/useTheme'
 import { initDensity } from './composables/useDensity'
 import './styles/index.css'
@@ -30,9 +30,7 @@ app.config.errorHandler = (err, _instance, info) => {
   ElMessage.error('页面出现异常，请刷新页面重试')
 }
 
-// 全量注册 Element Plus 图标（按名使用 <el-icon><component :is="..."/>）
-for (const [name, comp] of Object.entries(Icons)) {
-  app.component(name, comp as never)
-}
+// 全量注册会打爆入口 chunk；只注册模板/路由实际用到的图标。
+registerIcons(app)
 
 app.mount('#app')

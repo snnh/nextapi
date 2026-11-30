@@ -353,6 +353,113 @@ fn hour_bucket(ts: DateTime<Utc>) -> DateTime<Utc> {
     DateTime::<Utc>::from_timestamp(secs, 0).unwrap_or(DateTime::<Utc>::UNIX_EPOCH)
 }
 
+/// 将单批的小时聚合一次性 upsert，避免每个 (hour, model) 一次数据库往返。
+/// 单批最多 500 条事件，按小时/模型聚合后通常只有几十到几百个桶，批量后固定 1 次 SQL。
+async fn upsert_usage_hourly(
+    conn: &mut sqlx::PgConnection,
+    hourly: HashMap<(DateTime<Utc>, String), HourlyAcc>,
+) -> ApiResult<()> {
+    if hourly.is_empty() {
+        return Ok(());
+    }
+    let mut hours = Vec::with_capacity(hourly.len());
+    let mut models = Vec::with_capacity(hourly.len());
+    let mut requests = Vec::with_capacity(hourly.len());
+    let mut errors = Vec::with_capacity(hourly.len());
+    let mut prompt_tokens = Vec::with_capacity(hourly.len());
+    let mut completion_tokens = Vec::with_capacity(hourly.len());
+    let mut cache_write = Vec::with_capacity(hourly.len());
+    let mut cache_read = Vec::with_capacity(hourly.len());
+    let mut cost_cny = Vec::with_capacity(hourly.len());
+    let mut cost_usd = Vec::with_capacity(hourly.len());
+    for ((hour, model), agg) in hourly {
+        hours.push(hour);
+        models.push(model);
+        requests.push(agg.requests);
+        errors.push(agg.errors);
+        prompt_tokens.push(agg.prompt_tokens);
+        completion_tokens.push(agg.completion_tokens);
+        cache_write.push(agg.cache_write_tokens);
+        cache_read.push(agg.cache_read_tokens);
+        cost_cny.push(agg.cost_cny);
+        cost_usd.push(agg.cost_usd);
+    }
+    sqlx::query(
+        "INSERT INTO usage_hourly \
+         (hour, model, requests, errors, prompt_tokens, completion_tokens, \
+          cache_write_tokens, cache_read_tokens, cost_cny, cost_usd) \
+         SELECT v.hour, v.model, v.requests, v.errors, v.prompt_tokens, v.completion_tokens, \
+                v.cache_write_tokens, v.cache_read_tokens, v.cost_cny, v.cost_usd \
+           FROM UNNEST($1::timestamptz[], $2::text[], $3::bigint[], $4::bigint[], \
+                       $5::bigint[], $6::bigint[], $7::bigint[], $8::bigint[], \
+                       $9::numeric[], $10::numeric[]) \
+                AS v(hour, model, requests, errors, prompt_tokens, completion_tokens, \
+                     cache_write_tokens, cache_read_tokens, cost_cny, cost_usd) \
+         ON CONFLICT (hour, model) DO UPDATE SET \
+           requests = usage_hourly.requests + EXCLUDED.requests, \
+           errors = usage_hourly.errors + EXCLUDED.errors, \
+           prompt_tokens = usage_hourly.prompt_tokens + EXCLUDED.prompt_tokens, \
+           completion_tokens = usage_hourly.completion_tokens + EXCLUDED.completion_tokens, \
+           cache_write_tokens = usage_hourly.cache_write_tokens + EXCLUDED.cache_write_tokens, \
+           cache_read_tokens = usage_hourly.cache_read_tokens + EXCLUDED.cache_read_tokens, \
+           cost_cny = CASE WHEN EXCLUDED.cost_cny IS NULL THEN usage_hourly.cost_cny \
+                           ELSE COALESCE(usage_hourly.cost_cny, 0) + EXCLUDED.cost_cny END, \
+           cost_usd = CASE WHEN EXCLUDED.cost_usd IS NULL THEN usage_hourly.cost_usd \
+                           ELSE COALESCE(usage_hourly.cost_usd, 0) + EXCLUDED.cost_usd END",
+    )
+    .bind(&hours)
+    .bind(&models)
+    .bind(&requests)
+    .bind(&errors)
+    .bind(&prompt_tokens)
+    .bind(&completion_tokens)
+    .bind(&cache_write)
+    .bind(&cache_read)
+    .bind(&cost_cny)
+    .bind(&cost_usd)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// 将单批的 quota_usage 增量一次性 upsert（tokens / cost_cny / cost_usd 各一次）。
+/// 同一批已按 (key, window, period_start) 聚合，不会在同一条 SQL 内产生重复冲突行。
+async fn upsert_quota_usage(
+    conn: &mut sqlx::PgConnection,
+    unit: &str,
+    usage: HashMap<(Uuid, String, DateTime<Utc>), Decimal>,
+) -> ApiResult<()> {
+    if usage.is_empty() {
+        return Ok(());
+    }
+    let mut key_ids = Vec::with_capacity(usage.len());
+    let mut windows = Vec::with_capacity(usage.len());
+    let mut period_starts = Vec::with_capacity(usage.len());
+    let mut values = Vec::with_capacity(usage.len());
+    for ((key_id, window, period_start), value) in usage {
+        key_ids.push(key_id);
+        windows.push(window);
+        period_starts.push(period_start);
+        values.push(value);
+    }
+    sqlx::query(
+        "INSERT INTO quota_usage (key_id, unit, window_kind, period_start, value, updated_at) \
+         SELECT v.key_id, $2::text, v.window_kind, v.period_start, v.value, now() \
+           FROM UNNEST($1::uuid[], $3::text[], $4::timestamptz[], $5::numeric[]) \
+                AS v(key_id, window_kind, period_start, value) \
+         ON CONFLICT (key_id, unit, window_kind, period_start) DO UPDATE \
+         SET value = quota_usage.value + EXCLUDED.value, updated_at = now()",
+    )
+    .bind(&key_ids)
+    .bind(unit)
+    .bind(&windows)
+    .bind(&period_starts)
+    .bind(&values)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// 批量落库（单事务）：usage_logs UNNEST 多行（ON CONFLICT (request_id,ts) DO NOTHING）
 /// + usage_hourly upsert + quota_usage tokens/cost 累加 + last_used_at 批量更新。
 ///   任何一步失败 → 整事务回滚，由调用方写 WAL 兜底。返回实际插入 usage_logs 行数。
@@ -526,37 +633,7 @@ pub async fn insert_batch(
         add_opt_sum(&mut agg.cost_cny, ev.cost_cny);
         add_opt_sum(&mut agg.cost_usd, ev.cost_usd);
     }
-    for ((hour, model), agg) in hourly {
-        sqlx::query(
-            "INSERT INTO usage_hourly \
-             (hour, model, requests, errors, prompt_tokens, completion_tokens, \
-              cache_write_tokens, cache_read_tokens, cost_cny, cost_usd) \
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) \
-             ON CONFLICT (hour, model) DO UPDATE SET \
-               requests = usage_hourly.requests + EXCLUDED.requests, \
-               errors = usage_hourly.errors + EXCLUDED.errors, \
-               prompt_tokens = usage_hourly.prompt_tokens + EXCLUDED.prompt_tokens, \
-               completion_tokens = usage_hourly.completion_tokens + EXCLUDED.completion_tokens, \
-               cache_write_tokens = usage_hourly.cache_write_tokens + EXCLUDED.cache_write_tokens, \
-               cache_read_tokens = usage_hourly.cache_read_tokens + EXCLUDED.cache_read_tokens, \
-               cost_cny = CASE WHEN EXCLUDED.cost_cny IS NULL THEN usage_hourly.cost_cny \
-                               ELSE COALESCE(usage_hourly.cost_cny, 0) + EXCLUDED.cost_cny END, \
-               cost_usd = CASE WHEN EXCLUDED.cost_usd IS NULL THEN usage_hourly.cost_usd \
-                               ELSE COALESCE(usage_hourly.cost_usd, 0) + EXCLUDED.cost_usd END",
-        )
-        .bind(hour)
-        .bind(&model)
-        .bind(agg.requests)
-        .bind(agg.errors)
-        .bind(agg.prompt_tokens)
-        .bind(agg.completion_tokens)
-        .bind(agg.cache_write_tokens)
-        .bind(agg.cache_read_tokens)
-        .bind(agg.cost_cny)
-        .bind(agg.cost_usd)
-        .execute(&mut *tx)
-        .await?;
-    }
+    upsert_usage_hourly(&mut tx, hourly).await?;
 
     // ---- 3) token 配额累加（仅 quota_unit='tokens'）----
     let distinct_keys: Vec<Uuid> = {
@@ -612,20 +689,7 @@ pub async fn insert_batch(
             .or_insert(Decimal::ZERO);
         *entry += Decimal::from(tokens);
     }
-    for ((key_id, window, period_start), value) in quota_tokens {
-        sqlx::query(
-            "INSERT INTO quota_usage (key_id, unit, window_kind, period_start, value, updated_at) \
-             VALUES ($1,'tokens',$2,$3,$4, now()) \
-             ON CONFLICT (key_id, unit, window_kind, period_start) DO UPDATE \
-             SET value = quota_usage.value + EXCLUDED.value, updated_at = now()",
-        )
-        .bind(key_id)
-        .bind(&window)
-        .bind(period_start)
-        .bind(value)
-        .execute(&mut *tx)
-        .await?;
-    }
+    upsert_quota_usage(&mut tx, "tokens", quota_tokens).await?;
 
     // ---- 3b) 成本配额累加（仅 quota_unit='cost_cny'/'cost_usd'）----
     // PLAN v1.10：未定价事件 cost=None → 不计入成本配额（但 token 配额照常，见上）。
@@ -661,34 +725,8 @@ pub async fn insert_batch(
             _ => {}
         }
     }
-    for ((key_id, window, period_start), value) in quota_cost_cny {
-        sqlx::query(
-            "INSERT INTO quota_usage (key_id, unit, window_kind, period_start, value, updated_at) \
-             VALUES ($1,'cost_cny',$2,$3,$4, now()) \
-             ON CONFLICT (key_id, unit, window_kind, period_start) DO UPDATE \
-             SET value = quota_usage.value + EXCLUDED.value, updated_at = now()",
-        )
-        .bind(key_id)
-        .bind(&window)
-        .bind(period_start)
-        .bind(value)
-        .execute(&mut *tx)
-        .await?;
-    }
-    for ((key_id, window, period_start), value) in quota_cost_usd {
-        sqlx::query(
-            "INSERT INTO quota_usage (key_id, unit, window_kind, period_start, value, updated_at) \
-             VALUES ($1,'cost_usd',$2,$3,$4, now()) \
-             ON CONFLICT (key_id, unit, window_kind, period_start) DO UPDATE \
-             SET value = quota_usage.value + EXCLUDED.value, updated_at = now()",
-        )
-        .bind(key_id)
-        .bind(&window)
-        .bind(period_start)
-        .bind(value)
-        .execute(&mut *tx)
-        .await?;
-    }
+    upsert_quota_usage(&mut tx, "cost_cny", quota_cost_cny).await?;
+    upsert_quota_usage(&mut tx, "cost_usd", quota_cost_usd).await?;
 
     // ---- 4) last_used_at 批量更新（批内按 key 取 max ts；仅新插入事件）----
     let mut last_used: HashMap<Uuid, DateTime<Utc>> = HashMap::new();

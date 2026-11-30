@@ -420,11 +420,18 @@ pub struct UsageLogRow {
     pub pricing_source: Option<String>,
     pub cost_cny: Option<Decimal>,
     pub cost_usd: Option<Decimal>,
+    // 以下大字段只在详情接口返回；列表/导出查询不 SELECT，由 sqlx default 填 None。
+    // 日志量上来后，列表每行携带 usage_raw/debug_payload 会显著放大 SQL 结果与 JSON 响应。
+    #[sqlx(default)]
     pub price_used: Option<serde_json::Value>,
+    #[sqlx(default)]
     pub fx_snapshot: Option<serde_json::Value>,
+    #[sqlx(default)]
     pub usage_raw: Option<serde_json::Value>,
+    #[sqlx(default)]
     pub debug_payload: Option<serde_json::Value>,
     /// 白名单请求头摘要（M14.3；仅 user-agent 等调试头，绝不含敏感头；旧行为 NULL）
+    #[sqlx(default)]
     pub request_headers: Option<serde_json::Value>,
 }
 

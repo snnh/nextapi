@@ -45,8 +45,15 @@ where
     }
 }
 
-/// usage_logs 查询列清单（与 entities::UsageLogRow 字段名一一对应）。
-const LOG_COLS: &str = "id, request_id, ts, key_id, model, requested_model, upstream_model, upstream_id, protocol_in, protocol_out, \
+/// 列表/导出查询列：不读 `price_used/fx_snapshot/usage_raw/debug_payload/request_headers`
+/// 这些大 JSON 字段。列表页只用轻量列，详情接口再按 request_id 单行查询。
+const LOG_LIST_COLS: &str = "id, request_id, ts, key_id, model, requested_model, upstream_model, upstream_id, protocol_in, protocol_out, \
+    convert_mode, stream, prompt_tokens, completion_tokens, cache_write_tokens, cache_read_tokens, \
+    images, image_size, video_seconds, video_resolution, video_task_type, latency_ms, status, error, \
+    retry_count, ttfb_ms, degraded, pricing_source, cost_cny, cost_usd";
+
+/// 详情查询列：列表列 + 大 JSON 字段（与 `UsageLogRow` 字段一一对应）。
+const LOG_DETAIL_COLS: &str = "id, request_id, ts, key_id, model, requested_model, upstream_model, upstream_id, protocol_in, protocol_out, \
     convert_mode, stream, prompt_tokens, completion_tokens, cache_write_tokens, cache_read_tokens, \
     images, image_size, video_seconds, video_resolution, video_task_type, latency_ms, status, error, \
     retry_count, ttfb_ms, degraded, pricing_source, cost_cny, cost_usd, price_used, fx_snapshot, \
@@ -186,7 +193,8 @@ async fn list_logs(
     };
 
     // 数据页
-    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {LOG_COLS} FROM usage_logs WHERE"));
+    let mut qb =
+        QueryBuilder::<Postgres>::new(format!("SELECT {LOG_LIST_COLS} FROM usage_logs WHERE"));
     push_log_where(&mut qb, &f);
     if let Some((cts, cid)) = cursor {
         qb.push(" AND (ts, id) < (")
@@ -245,7 +253,8 @@ async fn export_csv(
         .execute(&mut *tx)
         .await?;
     // 多查一行以判断是否截断
-    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {LOG_COLS} FROM usage_logs WHERE"));
+    let mut qb =
+        QueryBuilder::<Postgres>::new(format!("SELECT {LOG_LIST_COLS} FROM usage_logs WHERE"));
     push_log_where(&mut qb, &f);
     qb.push(" ORDER BY ts DESC, id DESC LIMIT ")
         .push_bind(LIMIT as i64 + 1);
@@ -290,7 +299,7 @@ async fn get_log(
 
     let row = with_log_timeout(
         sqlx::query_as::<_, UsageLogRow>(sqlx::AssertSqlSafe(format!(
-            "SELECT {LOG_COLS} FROM usage_logs WHERE request_id = $1 \
+            "SELECT {LOG_DETAIL_COLS} FROM usage_logs WHERE request_id = $1 \
              ORDER BY ts DESC, id DESC LIMIT 1"
         )))
         .bind(&request_id)
@@ -710,6 +719,20 @@ mod tests {
 
     fn utc(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn list_columns_exclude_heavy_detail_payloads() {
+        for col in [
+            "price_used",
+            "fx_snapshot",
+            "usage_raw",
+            "debug_payload",
+            "request_headers",
+        ] {
+            assert!(!LOG_LIST_COLS.split(',').map(str::trim).any(|c| c == col));
+            assert!(LOG_DETAIL_COLS.split(',').map(str::trim).any(|c| c == col));
+        }
     }
 
     #[test]

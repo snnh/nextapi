@@ -59,6 +59,19 @@
   只带 `server_tool_use` / `web_search_call` / Chat `server_tool_calls` /
   `codeExecutionResult` 等官方工具产物时同样识别。无同协议上游时返回 503 并说明原因。
 
+### Performance
+- **管理后台首屏减重**：ECharts 改为按需模块（折线/柱状、Grid、Tooltip、Legend、Canvas），
+  并延迟到图表首次渲染时再加载；Element Plus 图标由全量 293 个改为按模板实际引用注册。
+  `/usage` 首屏 JS 由约 2.47MB（1.20MB UsageView + 1.27MB 入口）降到约 1.21MB，
+  其中图表独立 chunk 约 539KB 异步加载；入口 chunk 由 1.27MB 降到 1.15MB。
+- **日志列表/导出瘦身**：`/api/logs` 与 CSV 导出不再读取 `price_used`、`fx_snapshot`、
+  `usage_raw`、`debug_payload`、`request_headers` 等大 JSON 列，详情接口仍返回全字段，
+  降低 SQL 结果集、内存拷贝与网络响应。
+- **日志批量落库减少往返**：`usage_hourly` 与 `quota_usage` 的增量改为单条 `UNNEST`
+  批量 upsert，批次内不再按桶/Key 逐条执行 SQL。
+- **内嵌静态资源零拷贝**：`assets/` 命中 rust-embed 的 `Cow::Borrowed` 时直接交给响应体，
+  避免每次请求复制整块 JS/CSS。
+
 ### Changed
 - **空态统一**：管理后台剩余的 `el-empty` 全部收敛到 `EmptyState`，统一图标、标题与间距。
 - **依赖审计口径**：新增 `.cargo/audit.toml` 与 `docs/dependency-risk.md`，对三条无修复版本的

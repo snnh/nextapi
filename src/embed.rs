@@ -10,9 +10,11 @@
 //!   （前端 vue-router history 模式刷新直达）。
 //! - 非 GET 且未匹配 → 404。
 
+use axum::body::Body;
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
+use std::borrow::Cow;
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -162,13 +164,13 @@ pub async fn spa_fallback(uri: Uri, method: Method, headers: HeaderMap) -> Respo
         return index_html(&prefix);
     }
     if let Some(f) = Assets::get(file) {
-        return file_response(file, f.data.into_owned());
+        return file_response(file, f.data);
     }
     // 兜底：反代保留前缀但未传 X-Forwarded-Prefix 时，剥离首段再试一次
     // （仅在原路径未命中时触发；深层路径刷新仍需 X-Forwarded-Prefix 才能注入正确的 <base>）
     if let Some((_seg, rest)) = file.split_once('/') {
         if let Some(f) = Assets::get(rest) {
-            return file_response(rest, f.data.into_owned());
+            return file_response(rest, f.data);
         }
     }
     // Vite 构建产物（assets/ 下均为内容哈希文件名）未命中即不存在——
@@ -185,18 +187,24 @@ pub async fn spa_fallback(uri: Uri, method: Method, headers: HeaderMap) -> Respo
 /// - `assets/`（Vite 哈希文件，内容变即文件名变）→ 一年强缓存 immutable；
 /// - 其它（index.html / favicon.svg 等固定名）→ no-cache，每次校验，避免升级后
 ///   浏览器拿旧 index.html 引用已删除的旧哈希资源（本次线上问题的根因类型）。
-fn file_response(file: &str, data: Vec<u8>) -> Response {
+fn file_response(file: &str, data: Cow<'static, [u8]>) -> Response {
     let cache = if file.starts_with("assets/") {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
+    };
+    // rust-embed 对编译进二进制的资源返回 Cow::Borrowed；直接交给 Body 可避免
+    // 每次请求把 1MB+ 的 JS/CSS 整块复制到 Vec。
+    let body = match data {
+        Cow::Borrowed(bytes) => Body::from(bytes::Bytes::from_static(bytes)),
+        Cow::Owned(bytes) => Body::from(bytes),
     };
     (
         [
             (header::CONTENT_TYPE, content_type(file)),
             (header::CACHE_CONTROL, cache),
         ],
-        data,
+        body,
     )
         .into_response()
 }

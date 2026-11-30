@@ -80,7 +80,12 @@
           </div>
         </template>
         <SkeletonBlock v-if="chartSkeleton" height="320px" radius="10px" />
-        <EChart v-else-if="hasData" :option="chartOption" :height="isMobile ? '240px' : '320px'" />
+        <Suspense v-else-if="hasData">
+          <EChart :option="chartOption" :height="isMobile ? '240px' : '320px'" />
+          <template #fallback>
+            <SkeletonBlock :height="isMobile ? '240px' : '320px'" radius="10px" />
+          </template>
+        </Suspense>
         <ErrorState v-else-if="loadError" title="统计加载失败" :message="loadError" @retry="loadData" />
         <EmptyState v-else title="当前条件下暂无数据" description="调整时间范围或筛选条件后再试" />
         <div class="hint metric-note">
@@ -242,12 +247,13 @@
 
 <script setup lang="ts">
 // 统计报表页（M8 §4.8）：汇总卡 + 趋势图 + 维度明细 + CSV 导出
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { Download, Refresh, Setting } from '@element-plus/icons-vue'
-import EChart from '@/components/EChart.vue'
+// 图表运行时按需加载：不进 UsageView 首屏 chunk，数据先渲染、图表块到达后接管。
+const EChart = defineAsyncComponent(() => import('@/components/EChart.vue'))
 import StatCards from '@/components/stats/StatCards.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
