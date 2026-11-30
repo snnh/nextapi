@@ -79,8 +79,8 @@
       </p>
     </div>
 
-    <!-- 宽屏双栏 / 窄屏详情 -->
-    <div v-if="showContent" class="settings-layout" :class="{ 'is-wide': isWide }">
+    <!-- 宽屏双栏 / 窄屏详情；v-if 控制首次挂载，v-show 保留返回列表后的未保存状态 -->
+    <div v-if="contentMounted" v-show="showContent" class="settings-layout" :class="{ 'is-wide': isWide }">
       <SettingsNav
         v-if="isWide"
         class="settings-side"
@@ -256,6 +256,8 @@ const runtimeDirty = ref(0)
 const activeTab = ref<TabName>('runtime')
 /** 窄屏是否停在分类列表；宽屏忽略此值 */
 const navListOpen = ref(true)
+/** 首次进入详情后才挂载面板，之后用 v-show 隐藏，返回列表不丢未保存状态 */
+const contentReady = ref(false)
 const keyword = ref('')
 const totpEnabled = ref<boolean | null>(null)
 
@@ -266,7 +268,8 @@ const settingsLoading = ref(false)
 const loadError = ref('')
 
 const showHome = computed(() => !isWide.value && navListOpen.value)
-const showContent = computed(() => isWide.value || !navListOpen.value)
+const showContent = computed(() => isWide.value || (contentReady.value && !navListOpen.value))
+const contentMounted = computed(() => isWide.value || contentReady.value)
 
 const currentTab = computed<SettingsTab>(
   () => SETTINGS_TABS.find((t) => t.name === activeTab.value) ?? SETTINGS_TABS[0],
@@ -458,6 +461,7 @@ async function onNavSelect(name: string) {
   if (isWide.value) {
     await router.replace({ query: { ...route.query, tab: target } })
   } else {
+    contentReady.value = true
     navListOpen.value = false
     if (fromHome) await router.push({ query: { ...route.query, tab: target } })
     else await router.replace({ query: { ...route.query, tab: target } })
@@ -512,9 +516,10 @@ watch(
   },
 )
 
-// 从宽屏缩到平板/手机时，按 URL 决定停在列表还是详情
+// 宽屏进入过详情后保留面板实例；缩回窄屏时按 URL 决定停在列表还是详情
 watch(isWide, (wide) => {
-  if (!wide) navListOpen.value = !tabFromQuery()
+  if (wide) contentReady.value = true
+  else navListOpen.value = !tabFromQuery()
 })
 
 onMounted(() => {
@@ -528,6 +533,7 @@ onMounted(() => {
     activeTab.value = initial
     visited.add(initial)
   }
+  contentReady.value = isWide.value || !!initial
   // 窄屏：无 tab 时停在分组列表；深链/刷新带 tab 时直接进入详情
   if (!isWide.value) navListOpen.value = !initial
   void loadSettings()
