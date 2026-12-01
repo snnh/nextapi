@@ -14,7 +14,7 @@
         </div>
       </div>
       <div class="page-head-actions">
-        <el-button :icon="Refresh" :loading="settingsLoading" @click="refreshSettings">刷新</el-button>
+        <el-button :icon="Refresh" :loading="settingsLoading" @click="refreshSettings">刷新设置</el-button>
       </div>
     </div>
 

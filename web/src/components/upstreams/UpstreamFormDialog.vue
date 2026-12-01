@@ -119,7 +119,29 @@
         </div>
       </el-form-item>
 
-      <el-form-item label="分协议地址">
+      <el-form-item label="协议" prop="protocols">
+        <el-select
+          class="w-full"
+          v-model="form.protocols"
+          multiple
+          collapse-tags
+          collapse-tags-tooltip
+          placeholder="选择支持的协议"
+        >
+          <el-option-group label="标准协议">
+            <el-option v-for="p in STANDARD_PROTOCOLS" :key="p" :label="PROTOCOL_LABELS[p]" :value="p" />
+          </el-option-group>
+          <el-option-group label="图片协议（媒体请求）">
+            <el-option v-for="p in IMAGE_PROTOCOLS" :key="p" :label="PROTOCOL_LABELS[p]" :value="p" />
+          </el-option-group>
+        </el-select>
+      </el-form-item>
+
+      <el-form-item v-if="standardSelected.length" label="优先级">
+        <ProtocolPriorityEditor v-model="form.protocolPriority" :selected="standardSelected" />
+      </el-form-item>
+
+      <el-form-item v-if="pbuProtocols.length" label="分协议地址">
         <div class="pbu-block">
           <div v-for="proto in pbuProtocols" :key="proto" class="pbu-row">
             <span class="pbu-label">{{ PROTOCOL_LABELS[proto] ?? proto }}</span>
@@ -129,10 +151,7 @@
               clearable
             />
           </div>
-          <div v-if="!pbuProtocols.length" class="hint">
-            先选择协议；同一 Key 下不同协议根地址不同（如 DeepSeek 的 Anthropic 根）时可在此分别覆盖。
-          </div>
-          <div v-else class="hint">留空即回落 Base URL；同一套 API Key，多协议各自独立地址。</div>
+          <div class="hint">留空即回落 Base URL；同一套 API Key，多协议各自独立地址。</div>
         </div>
       </el-form-item>
 
@@ -323,6 +342,10 @@
         </el-form-item>
       </template>
 
+      <div v-if="!isEdit" class="hint form-note">
+        保存后可在编辑页管理模型与路由：拉取上游模型列表、勾选生成路由或开启自动跟随更新。
+      </div>
+
       <!-- 余额/额度查询：codex/devin 已有专用额度，不显示 -->
       <template v-if="!isCodex && !isDevin">
         <el-divider content-position="left" id="up-balance" class="form-anchor">
@@ -436,28 +459,6 @@
         </el-form-item>
         </div>
       </template>
-
-      <el-form-item label="协议" prop="protocols">
-        <el-select
-          class="w-full"
-          v-model="form.protocols"
-          multiple
-          collapse-tags
-          collapse-tags-tooltip
-          placeholder="选择支持的协议"
-        >
-          <el-option-group label="标准协议">
-            <el-option v-for="p in STANDARD_PROTOCOLS" :key="p" :label="PROTOCOL_LABELS[p]" :value="p" />
-          </el-option-group>
-          <el-option-group label="图片协议（媒体请求）">
-            <el-option v-for="p in IMAGE_PROTOCOLS" :key="p" :label="PROTOCOL_LABELS[p]" :value="p" />
-          </el-option-group>
-        </el-select>
-      </el-form-item>
-
-      <el-form-item v-if="standardSelected.length" label="优先级">
-        <ProtocolPriorityEditor v-model="form.protocolPriority" :selected="standardSelected" />
-      </el-form-item>
 
       <template v-if="isEdit">
         <el-divider content-position="left" id="up-routes" class="form-anchor">模型与路由</el-divider>
@@ -613,10 +614,6 @@
           </div>
         </el-form-item>
       </template>
-      <el-form-item v-else label="模型与路由">
-        <span class="hint">保存后可在编辑页管理：拉取上游模型列表、勾选生成路由或开启自动跟随更新。</span>
-      </el-form-item>
-
       <el-divider content-position="left" id="up-runtime" class="form-anchor">运行</el-divider>
 
       <el-row :gutter="16">
@@ -1839,6 +1836,9 @@ async function submit(afterTest = false) {
 
 /** 抽屉内锚点跳转 */
 function scrollToSection(id: string) {
+  // 分区本身可折叠时先展开，避免只滚到标题、内容仍收着
+  if (id === 'up-balance') balanceOpen.value = true
+  if (id === 'up-advanced') advancedOpen.value = ['advanced']
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
@@ -2115,6 +2115,14 @@ defineExpose({ open })
 }
 .test-alert {
   border-radius: var(--nx-radius-md);
+}
+.form-note {
+  margin: 4px 0 8px 120px;
+}
+@media (max-width: 839px) {
+  .form-note {
+    margin-left: 0;
+  }
 }
 .anchor-toggle {
   margin-left: 8px;

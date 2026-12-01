@@ -7,7 +7,7 @@
       :aria-pressed="modelValue === 'card'"
       aria-label="卡片视图"
       title="卡片视图"
-      @click="modelValue = 'card'"
+      @click="select('card')"
     >
       <el-icon><Grid /></el-icon>
     </button>
@@ -18,7 +18,7 @@
       :aria-pressed="modelValue === 'list'"
       aria-label="列表视图"
       title="列表视图"
-      @click="modelValue = 'list'"
+      @click="select('list')"
     >
       <el-icon><List /></el-icon>
     </button>
@@ -30,6 +30,10 @@ import { Grid, List } from '@element-plus/icons-vue'
 import type { ListViewMode } from '@/composables/useListView'
 
 const modelValue = defineModel<ListViewMode>({ required: true })
+
+function select(mode: ListViewMode) {
+  if (modelValue.value !== mode) modelValue.value = mode
+}
 </script>
 
 <style scoped>

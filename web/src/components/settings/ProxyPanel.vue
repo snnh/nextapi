@@ -32,7 +32,15 @@
       />
       <div class="spacer" />
       <ListViewToggle v-model="listView" />
-      <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+      <el-button
+        :icon="Refresh"
+        :loading="loading"
+        title="刷新代理列表"
+        aria-label="刷新代理列表"
+        @click="load"
+      >
+        刷新
+      </el-button>
     </div>
 
     <el-card shadow="never" class="section-card">
