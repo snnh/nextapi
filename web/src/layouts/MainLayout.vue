@@ -506,10 +506,8 @@ async function onCommand(cmd: string) {
   height: calc(58px + env(safe-area-inset-bottom, 0px));
   padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--nx-border-subtle);
-  background: color-mix(in srgb, var(--nx-surface) 92%, transparent);
+  background: var(--nx-surface);
   box-shadow: var(--nx-shadow-bar);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 .bottom-item {
   display: flex;

@@ -156,7 +156,7 @@ NextAPI（M15 起）结合真实 TCP 对端（axum `ConnectInfo<SocketAddr>`）�
 ```yaml
 server:
   listen: "0.0.0.0:3220"
-  trusted_proxies: []          # 例：["192.168.123.0/24", "10.0.0.0/8"]（支持 CIDR 与裸 IP）
+  trusted_proxies: []          # 例：["192.168.0.0/16", "10.0.0.0/8"]（支持 CIDR 与裸 IP）
 ```
 
 - `trusted_proxies` 为空，或 TCP 对端不在可信网段 → 一律忽略 `X-Forwarded-For` / `X-Real-IP`
