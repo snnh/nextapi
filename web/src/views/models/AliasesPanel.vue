@@ -17,13 +17,14 @@
         :prefix-icon="Search"
       />
       <div class="spacer" />
+      <ListViewToggle v-model="listView" />
     </div>
 
     <el-card shadow="never" class="section-card">
       <ErrorState v-if="listError" title="别名列表加载失败" :message="listError" @retry="load" />
       <template v-else>
-      <!-- 手机：卡片列表，别名、实际模型与操作不再挤在表格里 -->
-      <div v-if="isNarrow" class="alias-cards">
+      <!-- 卡片视图：窄屏默认；宽屏可切换为卡片，别名与目标模型更易扫读 -->
+      <div v-if="showCards" class="alias-cards">
         <EmptyState v-if="!pagedItems.length" title="暂无别名" :description="emptyText">
           <template #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
@@ -70,7 +71,7 @@
           </EmptyState>
         </template>
 
-        <el-table-column label="别名" :min-width="isNarrow ? 120 : 220">
+        <el-table-column label="别名" :min-width="isNarrow ? 100 : 220">
           <template #default="{ row }">
             <CopyText :text="row.alias" :truncate="isNarrow ? 18 : 24" />
             <div v-if="isNarrow || isTablet" class="sub-line muted">→ {{ row.model }}</div>
@@ -81,7 +82,7 @@
             <CopyText :text="row.model" :truncate="24" />
           </template>
         </el-table-column>
-        <el-table-column label="启用" :width="isNarrow ? 70 : 90" align="center">
+        <el-table-column label="启用" :width="isNarrow ? 56 : 90" align="center">
           <template #default="{ row }">
             <el-switch
               v-model="row.enabled"
@@ -96,7 +97,7 @@
         </el-table-column>
         <el-table-column
           label="操作"
-          :width="isNarrow || isTablet ? 88 : 150"
+          :width="isNarrow ? 76 : isTablet ? 88 : 150"
           :fixed="isNarrow || isTablet ? false : 'right'"
         >
           <template #default="{ row }">
@@ -196,10 +197,12 @@ import CopyText from '@/components/common/CopyText.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import type { AliasIn, ModelAliasRow } from '@/api/types'
 import { fmtTime } from '@/utils/format'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 
 const items = ref<ModelAliasRow[]>([])
 const pageLoading = ref(false)
@@ -212,6 +215,7 @@ const deletingSet = reactive(new Set<string>())
 
 /** 窄屏/平板：隐藏次要列 + 操作列收成下拉菜单 */
 const { isMobile: isNarrow, isTablet } = useBreakpoint()
+const { viewMode: listView, isCard: showCards } = useListView('aliases')
 
 /** 窄屏操作列下拉菜单分发（桌面端仍是行内链接按钮） */
 function onRowAction(command: string, row: ModelAliasRow) {
@@ -484,5 +488,13 @@ watch(
 }
 .alias-card-foot .spacer {
   flex: 1;
+}
+
+@media (min-width: 1100px) {
+  .alias-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    align-items: start;
+  }
 }
 </style>

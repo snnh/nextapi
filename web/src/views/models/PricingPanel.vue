@@ -1,7 +1,42 @@
 <template>
   <div class="section-body" v-loading="pageLoading">
-    <div class="page-head">
-      <p class="page-desc">维护每个上游模型的输入、输出、缓存读写单价（按每百万 tokens）；支持分段、分时与图片/视频维度规则。</p>
+    <div class="page-head pricing-page-head">
+      <p class="page-desc pricing-desc">{{ pricingDesc }}</p>
+    </div>
+
+    <!-- 手机：3 个主 Tab + 更多，避免 5 个页签横向溢出 -->
+    <div v-if="isNarrow" class="mobile-tabs" role="tablist" aria-label="价格管理页签">
+      <button
+        v-for="t in MOBILE_TABS"
+        :key="t.name"
+        type="button"
+        class="mobile-tab"
+        :class="{ 'is-active': activeTab === t.name }"
+        role="tab"
+        :aria-selected="activeTab === t.name"
+        @click="selectTab(t.name)"
+      >
+        {{ t.label }}
+      </button>
+      <el-dropdown trigger="click" class="mobile-tab-more" @command="selectTab">
+        <button
+          type="button"
+          class="mobile-tab mobile-tab-more-btn"
+          :class="{ 'is-active': isMoreTabActive }"
+          role="tab"
+          :aria-selected="isMoreTabActive"
+          aria-haspopup="menu"
+        >
+          {{ moreTabLabel }}
+          <el-icon><ArrowDown /></el-icon>
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="import">导入 / 导出</el-dropdown-item>
+            <el-dropdown-item command="fx">汇率</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </div>
 
     <!-- 页签本身不做卡片容器：内容区各卡自带边框，避免卡片套卡片 -->
@@ -22,23 +57,41 @@
           <el-input
             v-model="filterModel"
             class="filter-select"
-            placeholder="按模型名过滤（本地搜索）"
+            :placeholder="isNarrow ? '搜索模型名' : '按模型名过滤（本地搜索）'"
             clearable
           />
-          <el-button :icon="Refresh" @click="loadRules">刷新</el-button>
-          <el-button :icon="RefreshLeft" @click="resetFilter">重置</el-button>
+          <el-button :icon="Refresh" class="tool-icon" title="刷新" aria-label="刷新" @click="loadRules">
+            {{ isNarrow ? '' : '刷新' }}
+          </el-button>
+          <el-button v-if="!isNarrow" :icon="RefreshLeft" @click="resetFilter">重置</el-button>
+          <ListViewToggle v-model="listView" />
           <div class="spacer" />
-          <el-button type="primary" :icon="Plus" @click="openModelPrice()">按模型定价</el-button>
-          <el-tooltip content="单条规则（图片/视频维度、有效期等高级项）" placement="top">
-            <el-button :icon="Setting" @click="openCreate">高级规则</el-button>
+          <el-button type="primary" class="primary-action" :icon="Plus" @click="openModelPrice()">
+            按模型定价
+          </el-button>
+          <el-tooltip
+            v-if="!isNarrow"
+            content="单条规则（图片/视频维度、有效期等高级项）"
+            placement="top"
+          >
+            <el-button class="advanced-rule-btn" :icon="Setting" @click="openCreate">高级规则</el-button>
           </el-tooltip>
+          <el-dropdown v-if="isNarrow" class="mobile-more-actions" trigger="click" @command="onMobileMore">
+            <el-button :icon="MoreFilled" aria-label="更多操作" />
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="reset" :icon="RefreshLeft">重置筛选</el-dropdown-item>
+                <el-dropdown-item command="advanced" :icon="Setting" divided>高级规则</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
 
         <el-card shadow="never" class="section-card">
           <ErrorState v-if="rulesError" title="价格规则加载失败" :message="rulesError" @retry="loadRules" />
           <template v-else>
-          <!-- 手机：按模型聚合的卡片；展开后可逐条查看/操作规则 -->
-          <div v-if="isNarrow" v-loading="rulesLoading" class="price-cards">
+          <!-- 卡片视图：按模型聚合，展开后可逐条查看/操作规则 -->
+          <div v-if="showCards" v-loading="rulesLoading" class="price-cards">
             <EmptyState v-if="!pageGroups.length" :title="rulesEmptyText" description="配置后请求即可计入成本；未定价仍可调用，但成本记为空。">
               <template #actions>
                 <el-button type="primary" :icon="Plus" @click="openModelPrice()">按模型定价</el-button>
@@ -283,7 +336,7 @@
               </template>
             </el-table-column>
           </el-table>
-          <div v-if="(isTablet || isDense) && !isNarrow" class="hint table-note">
+          <div v-if="!showCards && (isTablet || isDense) && !isNarrow" class="hint table-note">
             当前宽度已收起{{ isTablet ? '上游、' : '' }}部分缓存列与其他次要列；展开行可查看全部规则，编辑定价不受影响。
           </div>
           <TablePager
@@ -356,7 +409,7 @@
               <span class="hint" style="margin-left: 10px">留空 = 现在</span>
             </el-form-item>
 
-            <el-divider content-position="left">用量（数字，可空）</el-divider>
+            <div class="form-subhead">用量（数字，可空）</div>
             <el-form-item label="输入 tokens">
               <el-input-number class="w-200" v-model="previewForm.prompt_tokens" :min="0" :controls="false" />
             </el-form-item>
@@ -457,7 +510,18 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Download, ArrowDown, Plus, PriceTag, Refresh, RefreshLeft, Search, Setting, View } from '@element-plus/icons-vue'
+import {
+  ArrowDown,
+  Download,
+  MoreFilled,
+  Plus,
+  PriceTag,
+  Refresh,
+  RefreshLeft,
+  Search,
+  Setting,
+  View,
+} from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { pricingApi, upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
@@ -469,6 +533,7 @@ import CopyText from '@/components/common/CopyText.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import type {
   PreviewReq,
   PreviewResp,
@@ -481,12 +546,14 @@ import type {
 } from '@/api/types'
 import { fmtDimensionValue } from '@/components/pricing/types'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 import { useModelBadges } from '@/composables/useModelBadges'
 import RuleFormDialog from '@/components/pricing/RuleFormDialog.vue'
 import ModelPriceDialog from '@/components/pricing/ModelPriceDialog.vue'
 import PreviewPanel from '@/components/pricing/PreviewPanel.vue'
 import ImportPanel from '@/components/pricing/ImportPanel.vue'
 import FxPanel from '@/components/pricing/FxPanel.vue'
+import { PRICING_DESC } from './pricingCopy'
 
 const upstreams = ref<UpstreamOut[]>([])
 const pageLoading = ref(false)
@@ -494,6 +561,7 @@ const route = useRoute()
 
 /** 窄屏卡片；平板/密集宽度隐藏次要列，操作列收成下拉菜单 */
 const { isMobile: isNarrow, isCompact, isTablet, isDense } = useBreakpoint()
+const { viewMode: listView, isCard: showCards } = useListView('pricing')
 
 /** 窄屏模型聚合行操作分发 */
 function onModelAction(command: string, row: ModelGroup) {
@@ -508,6 +576,31 @@ function onRuleAction(command: string, row: RuleItem) {
 }
 
 const activeTab = ref('rules')
+const pricingDesc = PRICING_DESC
+const MOBILE_TABS = [
+  { name: 'rules', label: '价格规则' },
+  { name: 'unpriced', label: '未定价模型' },
+  { name: 'preview', label: '价格试算' },
+] as const
+const isMoreTabActive = computed(() => activeTab.value === 'import' || activeTab.value === 'fx')
+const moreTabLabel = computed(() => {
+  if (activeTab.value === 'import') return '导入导出'
+  if (activeTab.value === 'fx') return '汇率'
+  return '更多'
+})
+
+/** 手机自定义页签：与 el-tabs 共用 activeTab，并补齐懒加载触发 */
+function selectTab(name: string) {
+  activeTab.value = name
+  onTabChange(name)
+}
+
+/** 手机筛选区「更多」：高级规则入口 */
+function onMobileMore(command: string) {
+  if (command === 'advanced') openCreate()
+  else if (command === 'reset') resetFilter()
+}
+
 const formDialogRef = ref<InstanceType<typeof RuleFormDialog>>()
 const modelDialogRef = ref<InstanceType<typeof ModelPriceDialog>>()
 
@@ -974,7 +1067,7 @@ watch(
   content: ' · ';
   color: var(--el-text-color-placeholder);
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .price-line {
     display: block;
   }
@@ -1073,18 +1166,114 @@ watch(
   border-top: 1px solid var(--nx-border-subtle);
 }
 
-@media (max-width: 800px) {
-  /* 手机：筛选各占一行，按钮均分，避免两列输入框在 390px 互相截断 */
-  .pricing-toolbar > .filter-select {
-    flex: 1 0 100%;
-    width: 100%;
+/* 手机：页名与说明在顶栏，内容区直接进 3 个主 Tab + 更多 */
+.mobile-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+  border-radius: 16px;
+  background: var(--nx-subtle);
+  scrollbar-width: none;
+}
+.mobile-tabs::-webkit-scrollbar {
+  display: none;
+}
+.mobile-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mobile-tab.is-active {
+  background: var(--nx-surface);
+  color: var(--nx-accent);
+  font-weight: 600;
+  box-shadow: var(--nx-shadow-card);
+}
+.mobile-tab-more {
+  flex: 0 0 auto;
+}
+.mobile-tab-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 10px;
+}
+
+@media (max-width: 839px) {
+  .pricing-page-head {
+    display: none;
   }
-  .pricing-toolbar > .el-button,
-  .pricing-toolbar > .el-tooltip {
-    flex: 1 1 0;
+  /* 手机不显示 Element 的 5 页签头，改用上面的自定义 Tab */
+  .page-tabs :deep(.el-tabs__header) {
+    display: none;
+  }
+
+  /* 筛选两行：第一行搜索 + 上游；第二行刷新/重置/主操作/更多 */
+  .pricing-toolbar > .filter-select {
+    flex: 1 1 calc(50% - 4px);
+    width: auto;
+    min-width: 0;
+  }
+  .pricing-toolbar .spacer {
+    display: none;
   }
   .pricing-toolbar > .el-button {
     margin-left: 0;
+  }
+  .pricing-toolbar > .tool-icon {
+    flex: 0 0 40px;
+    width: 40px;
+    padding: 0;
+  }
+  .pricing-toolbar > .primary-action {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .pricing-toolbar > .mobile-more-actions {
+    flex: 0 0 auto;
+  }
+  .pricing-toolbar > .mobile-more-actions :deep(.el-button) {
+    width: 40px;
+    padding: 0;
+  }
+}
+
+.form-subhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--nx-border-subtle);
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+  font-weight: 600;
+}
+.form-subhead::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--nx-accent);
+}
+
+@media (min-width: 1100px) {
+  .price-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(410px, 1fr));
+    align-items: start;
   }
 }
 </style>

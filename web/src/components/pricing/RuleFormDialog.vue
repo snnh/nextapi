@@ -8,52 +8,84 @@
     :before-close="handleBeforeClose"
     destroy-on-close
   >
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" @submit.prevent @keyup.enter="onFormKeyEnter">
-      <el-form-item label="上游" prop="upstream_id">
-        <el-select class="w-full" v-model="form.upstream_id" filterable placeholder="请选择上游">
-          <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
-        </el-select>
-      </el-form-item>
+    <el-form
+      ref="formRef"
+      :model="form"
+      :rules="rules"
+      label-position="top"
+      class="rule-form"
+      @submit.prevent
+      @keyup.enter="onFormKeyEnter"
+    >
+      <nav class="form-nav" aria-label="表单分区">
+        <el-button size="small" @click="scrollToSection('rule-basic')">基础</el-button>
+        <el-button size="small" @click="scrollToSection('rule-price')">维度与分段</el-button>
+        <el-button size="small" @click="scrollToSection('rule-period')">生效与排序</el-button>
+        <el-button size="small" @click="scrollToSection('rule-reference')">参考工具</el-button>
+      </nav>
 
-      <el-form-item label="模型 ID" prop="model_id">
-        <el-input v-model="form.model_id" placeholder="如 gpt-4o / gemini-2.0-flash" clearable />
-      </el-form-item>
+      <section id="rule-basic" class="form-section">
+        <div class="form-section-head">
+          <div>
+            <h3>基础</h3>
+            <p>选择上游与模型，并确认计价口径</p>
+          </div>
+        </div>
+        <div class="form-grid">
+          <el-form-item label="上游" prop="upstream_id">
+            <el-select class="w-full" v-model="form.upstream_id" filterable placeholder="请选择上游">
+              <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
+            </el-select>
+          </el-form-item>
 
-      <el-form-item label="计价单位" prop="unit">
-        <el-select class="w-full" v-model="form.unit">
-          <el-option v-for="o in UNIT_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
-        </el-select>
-      </el-form-item>
+          <el-form-item label="模型 ID" prop="model_id">
+            <el-input v-model="form.model_id" placeholder="如 gpt-4o / gemini-2.0-flash" clearable />
+          </el-form-item>
 
-      <el-form-item label="币种" prop="currency">
-        <el-radio-group v-model="form.currency">
-          <el-radio-button v-for="c in CURRENCIES" :key="c" :value="c">{{ c }}</el-radio-button>
-        </el-radio-group>
-      </el-form-item>
+          <el-form-item label="计价单位" prop="unit">
+            <el-select class="w-full" v-model="form.unit">
+              <el-option v-for="o in UNIT_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+            </el-select>
+          </el-form-item>
 
-      <el-form-item label="基础单价" prop="base_price">
-        <el-input-number class="w-240" v-model="form.base_price" :min="0" :precision="10" :controls="false" />
-        <span class="hint" style="margin-left: 10px">按计价单位设置（如每 1M token / 每张 / 每秒）</span>
-      </el-form-item>
+          <el-form-item label="币种" prop="currency">
+            <el-radio-group v-model="form.currency">
+              <el-radio-button v-for="c in CURRENCIES" :key="c" :value="c">{{ c }}</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
 
-      <el-form-item label="上下文基准" prop="context_basis">
-        <el-select class="w-240" v-model="form.context_basis">
-          <el-option value="prompt_tokens" label="按 prompt_tokens（仅输入 token）" />
-          <el-option value="total_tokens" label="按 total_tokens（输入 + 输出）" />
-        </el-select>
-        <span class="hint" style="margin-left: 10px">分段「min/max_prompt_tokens」按此基准判定</span>
-      </el-form-item>
+          <el-form-item label="基础单价" prop="base_price">
+            <el-input-number class="w-full" v-model="form.base_price" :min="0" :precision="10" :controls="false" />
+            <p class="form-hint">按计价单位设置（如每 1M token / 每张 / 每秒）</p>
+          </el-form-item>
 
-      <template v-if="isMediaUnit(form.unit)">
-        <el-form-item label="维度" prop="dimensions">
+          <el-form-item label="上下文基准" prop="context_basis">
+            <el-select class="w-full" v-model="form.context_basis">
+              <el-option value="prompt_tokens" label="按 prompt_tokens（仅输入 token）" />
+              <el-option value="total_tokens" label="按 total_tokens（输入 + 输出）" />
+            </el-select>
+            <p class="form-hint">分段「min/max_prompt_tokens」按此基准判定</p>
+          </el-form-item>
+        </div>
+      </section>
+
+      <section id="rule-price" class="form-section">
+        <div class="form-section-head">
+          <div>
+            <h3>维度与分段</h3>
+            <p>按图片/视频维度，或按上下文长度、时段设置阶梯价</p>
+          </div>
+        </div>
+
+        <el-form-item v-if="isMediaUnit(form.unit)" label="维度" prop="dimensions">
           <div class="dim-editor">
-            <div class="hint" style="margin-bottom: 8px">
+            <p class="form-hint">
               图片/视频按维度（dimensions）计价。维度键建议：
               <el-tag v-for="k in DIMENSION_KEY_HINTS" :key="k" size="small" effect="plain" class="dim-khint">
                 {{ k }}
               </el-tag>
               。dimension_key 由服务端根据请求自动归一化，请勿手工填写。
-            </div>
+            </p>
             <div v-for="(d, di) in form.dimensions" :key="di" class="dim-row">
               <el-input v-model="d.key" placeholder="维度键" class="dim-key" clearable />
               <el-input v-model="d.value" placeholder="维度值" class="dim-value" clearable />
@@ -65,66 +97,87 @@
             </div>
           </div>
         </el-form-item>
-      </template>
 
-      <el-form-item label="分段" prop="segments">
-        <div class="w-full">
-          <SegmentsEditor ref="segEditorRef" v-model="form.segments" :unit="form.unit" />
+        <el-form-item label="分段" prop="segments">
+          <div class="w-full">
+            <SegmentsEditor ref="segEditorRef" v-model="form.segments" :unit="form.unit" />
+          </div>
+        </el-form-item>
+      </section>
+
+      <section id="rule-period" class="form-section">
+        <div class="form-section-head">
+          <div>
+            <h3>生效与排序</h3>
+            <p>控制规则生效时间、命中优先级与启用状态</p>
+          </div>
         </div>
-      </el-form-item>
+        <div class="form-grid">
+          <el-form-item label="有效期开始" prop="effective_from">
+            <el-date-picker
+              class="w-full"
+              v-model="form.effective_from"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              placeholder="（可选）"
+              clearable
+            />
+          </el-form-item>
 
-      <el-form-item label="有效期开始" prop="effective_from">
-        <el-date-picker
-          class="w-240"
-          v-model="form.effective_from"
-          type="datetime"
-          value-format="YYYY-MM-DD HH:mm:ss"
-          placeholder="（可选）"
-          clearable
+          <el-form-item label="有效期结束" prop="effective_to">
+            <el-date-picker
+              class="w-full"
+              v-model="form.effective_to"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              placeholder="（可选）"
+              clearable
+            />
+          </el-form-item>
+
+          <el-form-item label="优先级">
+            <el-input-number class="w-full" v-model="form.priority" :min="0" />
+            <p class="form-hint">数值大优先</p>
+          </el-form-item>
+
+          <el-form-item label="排序">
+            <el-input-number class="w-full" v-model="form.sort_order" :min="0" />
+          </el-form-item>
+
+          <el-form-item label="启用">
+            <div class="switch-line">
+              <el-switch v-model="form.enabled" />
+              <span class="form-hint">关闭后该规则不参与计价</span>
+            </div>
+          </el-form-item>
+        </div>
+      </section>
+
+      <section id="rule-reference" class="form-section">
+        <div class="form-section-head">
+          <div>
+            <h3>参考工具</h3>
+            <p>从其它上游复制同类定价，或用倍率快速换算单价</p>
+          </div>
+        </div>
+
+        <div class="ref-block">
+          <h4>猜你想用</h4>
+          <SuggestCard
+            :upstream="form.upstream_id"
+            :model="form.model_id"
+            :current-upstream-id="form.upstream_id"
+            @adopt="adoptRule"
           />
-      </el-form-item>
+        </div>
 
-      <el-form-item label="有效期结束" prop="effective_to">
-        <el-date-picker
-          class="w-240"
-          v-model="form.effective_to"
-          type="datetime"
-          value-format="YYYY-MM-DD HH:mm:ss"
-          placeholder="（可选）"
-          clearable
-          />
-      </el-form-item>
-
-      <el-form-item label="优先级">
-        <el-input-number class="w-160" v-model="form.priority" :min="0" />
-        <span class="hint" style="margin-left: 10px">数值大优先</span>
-      </el-form-item>
-
-      <el-form-item label="排序">
-        <el-input-number class="w-160" v-model="form.sort_order" :min="0" />
-      </el-form-item>
-
-      <el-form-item label="启用">
-        <el-switch v-model="form.enabled" />
-      </el-form-item>
-
-      <el-divider content-position="left">猜你想用</el-divider>
-      <div class="form-indent" style="margin-bottom: 16px">
-        <SuggestCard
-          :upstream="form.upstream_id"
-          :model="form.model_id"
-          :current-upstream-id="form.upstream_id"
-          @adopt="adoptRule"
-        />
-      </div>
-
-      <el-divider content-position="left">倍率试算</el-divider>
-      <el-collapse v-model="calcOpen" class="form-indent">
-        <el-collapse-item name="calc">
-          <template #title>倍率试算器</template>
-          <MultiplierCalc @fill="fillBasePrice" />
-        </el-collapse-item>
-      </el-collapse>
+        <el-collapse v-model="calcOpen" class="ref-block">
+          <el-collapse-item name="calc">
+            <template #title><span class="ref-title">倍率试算器</span></template>
+            <MultiplierCalc @fill="fillBasePrice" />
+          </el-collapse-item>
+        </el-collapse>
+      </section>
     </el-form>
 
     <template #footer>
@@ -330,6 +383,7 @@ function onFormKeyEnter(e: KeyboardEvent) {
   const target = e.target as HTMLElement | null
   if (!target) return
   if (target.closest('.el-select')) return
+  if (target.closest('button')) return
   if (target.tagName === 'TEXTAREA') return
   submit()
 }
@@ -397,10 +451,118 @@ async function submit() {
   }
 }
 
+/** 表单内锚点跳转：抽屉自身滚动，滚动位置由 CSS scroll-margin-top 预留 */
+function scrollToSection(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 defineExpose({ open })
 </script>
 
 <style scoped>
+.rule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 分区导航：吸顶横向胶囊，窄屏可横向滑动 */
+.form-nav {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  margin: -4px 0 0;
+  overflow-x: auto;
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-subtle);
+  scrollbar-width: none;
+}
+.form-nav::-webkit-scrollbar {
+  display: none;
+}
+.form-nav :deep(.el-button) {
+  flex: none;
+  margin-left: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nx-text-2);
+}
+.form-nav :deep(.el-button:hover) {
+  border-color: var(--nx-border-subtle);
+  background: var(--nx-surface);
+  color: var(--nx-text);
+}
+
+.form-section {
+  padding: 16px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: 18px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+  scroll-margin-top: 56px;
+}
+.form-section-head {
+  margin-bottom: 12px;
+}
+.form-section-head h3 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: var(--nx-font-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.form-section-head p {
+  margin: 2px 0 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+
+.rule-form :deep(.el-form-item) {
+  margin-bottom: 14px;
+}
+.rule-form :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-caption);
+  line-height: 1.4;
+}
+.rule-form :deep(.el-form-item__content) {
+  flex-wrap: wrap;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 16px;
+}
+@media (min-width: 720px) {
+  .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.form-hint {
+  width: 100%;
+  margin: 6px 0 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.switch-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 32px;
+}
+.switch-line .form-hint {
+  margin: 0;
+}
+
 .dim-editor {
   width: 100%;
 }
@@ -415,6 +577,7 @@ defineExpose({ open })
 }
 .dim-value {
   flex: 1;
+  min-width: 0;
 }
 .dim-khint {
   margin: 0 4px;
@@ -425,13 +588,58 @@ defineExpose({ open })
   gap: 10px;
   flex-wrap: wrap;
 }
-/* 与 label-width=120px 对齐的内容区缩进；窄屏移除，避免横向溢出 */
-.form-indent {
-  margin-left: 120px;
+
+.ref-block + .ref-block {
+  margin-top: 12px;
 }
-@media (max-width: 800px) {
-  .form-indent {
-    margin-left: 0;
+.ref-block h4 {
+  margin: 0 0 8px;
+  color: var(--nx-text);
+  font-size: var(--nx-font-small);
+  font-weight: 600;
+}
+.ref-block :deep(.el-collapse) {
+  border-top: 0;
+  border-bottom: 0;
+}
+.ref-block :deep(.el-collapse-item__header) {
+  height: auto;
+  padding: 8px 0;
+  border-bottom: 0;
+  background: transparent;
+  font-weight: 600;
+}
+.ref-block :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+  background: transparent;
+}
+.ref-title {
+  color: var(--nx-text);
+  font-size: var(--nx-font-small);
+}
+
+@media (max-width: 359px) {
+  .form-nav {
+    gap: 2px;
+    padding: 4px;
+  }
+  .form-nav :deep(.el-button) {
+    padding: 5px 8px;
+    font-size: var(--nx-font-caption);
+  }
+}
+@media (max-width: 599px) {
+  .form-section {
+    padding: 14px;
+    border-radius: 16px;
+  }
+  .dim-row {
+    flex-wrap: wrap;
+  }
+  .dim-key,
+  .dim-value {
+    width: 100%;
+    flex: 1 1 100%;
   }
 }
 </style>

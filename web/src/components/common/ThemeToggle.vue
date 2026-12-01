@@ -59,11 +59,11 @@ function onCommand(command: string | number | object) {
 
 <style scoped>
 .theme-toggle {
-  width: 32px;
-  height: 32px;
+  width: var(--el-component-size);
+  height: var(--el-component-size);
   padding: 0;
   color: var(--nx-text-2);
-  border-radius: var(--nx-radius);
+  border-radius: 50%;
 }
 .theme-toggle:hover {
   color: var(--nx-text);
@@ -82,7 +82,7 @@ function onCommand(command: string | number | object) {
   margin-left: auto;
   color: var(--nx-accent);
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .theme-toggle {
     width: 40px;
     height: 40px;

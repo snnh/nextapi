@@ -43,6 +43,7 @@
               <el-option label="异常 / 熔断" value="error" />
               <el-option label="凭证失效" value="auth" />
             </el-select>
+            <ListViewToggle v-model="listView" />
             <el-button
               :icon="Refresh"
               :circle="isNarrow"
@@ -58,8 +59,8 @@
 
       <ErrorState v-if="listError" :message="`上游列表加载失败：${listError}`" @retry="loadUpstreams" />
 
-      <!-- 手机：卡片列表。表格在 390px 下只剩三列也仍显拥挤，卡片能把状态、凭证与额度一起展开。 -->
-      <div v-else-if="isNarrow" class="up-cards">
+      <!-- 卡片视图：窄屏默认；宽屏也可手动切换为卡片，便于一眼看到状态、凭证与额度。 -->
+      <div v-else-if="showCards" class="up-cards">
         <EmptyState
           v-if="!filteredUpstreams.length && hasFilter"
           title="没有匹配的上游"
@@ -173,7 +174,7 @@
         </template>
 
         <!-- 上游：名称 + kind/协议/地址副行；窄屏把状态折到名称下方 -->
-        <el-table-column prop="name" label="上游" :min-width="isNarrow ? 60 : isTablet ? 180 : 240">
+        <el-table-column prop="name" label="上游" :min-width="isNarrow ? 60 : isTablet ? 180 : isDense ? 220 : 240">
           <template #default="{ row }">
             <div class="up-name">{{ row.name || '(未命名)' }}</div>
             <div v-if="!isTablet" class="meta-list up-meta">
@@ -182,6 +183,12 @@
               <span class="meta-item" :title="row.base_url">{{ hostOf(row.base_url) }}</span>
               <span v-if="testingId === row.id" class="meta-item">测试中…</span>
               <span v-if="capsTags(row).length" class="meta-item">{{ capsTags(row).join(' · ') }}</span>
+              <span
+                v-if="isDense"
+                class="meta-item up-credential"
+                :class="{ 'is-missing': !row.has_oauth && !row.has_api_key, 'is-oauth': row.has_oauth }"
+              >{{ credentialLabel(row) }}</span>
+              <span v-if="isDense" class="meta-item">{{ row.use_proxy ? proxyName(row.proxy_id) : '直连' }}</span>
             </div>
             <div v-else class="up-meta-compact">
               <div class="sub-line">
@@ -210,7 +217,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet" label="凭证" width="100" align="center">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="凭证" width="100" align="center">
           <template #default="{ row }">
             <span
               class="credential"
@@ -252,7 +259,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet" label="代理" width="110">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="代理" width="110">
           <template #default="{ row }">{{ row.use_proxy ? proxyName(row.proxy_id) : '直连' }}</template>
         </el-table-column>
 
@@ -434,7 +441,9 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import RowActions from '@/components/common/RowActions.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 
 const DISABLED_BY_LABELS: Record<string, string> = {
   manual: '手动禁用',
@@ -461,7 +470,8 @@ const search = ref('')
 type StatusFilter = 'all' | 'enabled' | 'disabled' | 'error' | 'auth'
 const statusFilter = ref<StatusFilter>('all')
 /** 断点：桌面 / 平板（隐藏代理列）/ 窄屏（操作收下拉） */
-const { isMobile: isNarrow, isTablet } = useBreakpoint()
+const { isMobile: isNarrow, isTablet, isDense } = useBreakpoint()
+const { viewMode: listView, isCard: showCards } = useListView('upstreams')
 const formDialogRef = ref<InstanceType<typeof UpstreamFormDialog>>()
 
 async function loadUpstreams() {
@@ -997,14 +1007,14 @@ function closeRevealSecret() {
   margin-bottom: 0;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .table-head {
     align-items: stretch;
   }
-  /* 搜索独占一行；状态与刷新并排，刷新收成图标按钮，不再整行铺满 */
+  /* 搜索独占一行；状态、展示方式与刷新同排，刷新收成图标按钮 */
   .table-tools {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     width: 100%;
   }
   .table-tools .search-input {
@@ -1027,5 +1037,13 @@ function closeRevealSecret() {
 }
 .quota-empty {
   color: var(--el-text-color-placeholder);
+}
+
+@media (min-width: 1100px) {
+  .up-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    align-items: start;
+  }
 }
 </style>

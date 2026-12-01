@@ -86,9 +86,10 @@ const groups = computed(() => {
 
 .set-group-list {
   overflow: hidden;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
+  border: 0;
+  border-radius: 24px;
   background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
 }
 
 .set-row {
@@ -125,7 +126,6 @@ const groups = computed(() => {
 
 .set-row.is-active {
   background: var(--nx-accent-soft);
-  box-shadow: inset 3px 0 0 var(--nx-accent);
 }
 
 .set-icon {
@@ -239,10 +239,11 @@ const groups = computed(() => {
   position: sticky;
   top: 16px;
   gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
+  padding: 10px;
+  border: 0;
+  border-radius: 24px;
   background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
 }
 
 .is-wide .set-group + .set-group {

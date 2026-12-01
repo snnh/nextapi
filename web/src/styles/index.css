@@ -72,12 +72,13 @@ html {
   outline-offset: 2px;
 }
 
-/* 通用页面容器：桌面 24 / 平板 20 / 手机 12，最大 1440 */
+/* 通用页面容器：按窗口宽度分档，正文最大 1440
+   大屏 32 / 中屏 24 / 手机 16，对应 HarmonyOS 的 lg / md / sm 页边距 */
 .page {
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: var(--nx-space-6);
+  padding: 32px;
 }
 
 /* 页面说明行：标题由顶栏负责，内容区只放说明与页级摘要/操作 */
@@ -207,7 +208,7 @@ html {
 .w-300 {
   width: 300px;
 }
-@media (max-width: 800px) {
+@media (max-width: 599px) {
   /* 手机上固定宽度控件让位给整行 */
   .w-140,
   .w-160,
@@ -365,12 +366,32 @@ html {
 }
 
 /* 弹窗响应式兜底：任何遗漏固定 px 宽度的弹窗在小屏不溢出；
-   长表单弹窗限制体高并内部滚动（配合 body 类 long-form） */
-@media (max-width: 800px) {
+   中屏限制在视口内，长表单在弹窗体内滚动（配合 body 类 long-form） */
+@media (max-width: 839px) {
   .el-dialog {
     --el-dialog-width: 94vw;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    margin: 12px auto !important;
   }
-  /* 手机：表单标签顶置，控件占满整行（130px 左标签在 350px 屏上挤压控件） */
+  .el-dialog__header,
+  .el-dialog__footer {
+    flex: none;
+  }
+  .el-dialog__body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .el-dialog.long-form .el-dialog__body {
+    max-height: none;
+  }
+}
+
+/* 手机：表单标签顶置，控件占满整行（130px 左标签在窄屏上挤压控件） */
+@media (max-width: 599px) {
   .el-dialog .el-form-item {
     flex-direction: column;
     align-items: stretch;
@@ -395,22 +416,33 @@ html {
   color: var(--nx-text);
 }
 
-@media (max-width: 1400px) {
+/* 中屏（平板 / 折叠屏展开）：页边距 24，筛选网格保持两列自适应 */
+@media (max-width: 1439px) {
   .page {
-    padding: var(--nx-space-5);
+    padding: 24px;
   }
 }
 
-@media (max-width: 800px) {
+@media (min-width: 600px) and (max-width: 839px) {
+  .filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .f-item-wide {
+    grid-column: span 2;
+  }
+}
+
+/* 手机（sm）：16 页边距，筛选、工具栏、页面头全部单列 */
+@media (max-width: 599px) {
   .page {
-    padding: var(--nx-space-3);
+    padding: 16px;
   }
   .page-head {
     flex-direction: column;
     gap: 8px;
   }
   .page-card {
-    padding: var(--nx-space-3);
+    padding: 16px;
     border-radius: var(--nx-radius-md);
   }
   .filter-grid {
@@ -484,7 +516,7 @@ html {
   flex-wrap: wrap;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 599px) {
   .section-head {
     flex-direction: column;
     gap: var(--nx-space-2);
@@ -645,7 +677,7 @@ html {
   white-space: nowrap;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 599px) {
   .filter-range,
   .filter-preset,
   .filter-select,

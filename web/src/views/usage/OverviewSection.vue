@@ -197,7 +197,7 @@
           </div>
         </template>
         <el-table v-if="rankRows.length" :data="rankRows" max-height="420" size="small">
-          <el-table-column label="模型" :min-width="isMobile ? 120 : isCompact ? 140 : splitLayout ? 130 : 180">
+          <el-table-column label="模型" :min-width="isMobile ? 110 : isCompact ? 140 : splitLayout ? 130 : 180">
             <template #default="{ row }">
               <el-link
                 type="primary"
@@ -346,7 +346,7 @@ interface RankColDef {
 
 /** 列定义（顺序即表头顺序）；模型列固定在首位，不在此表内 */
 const RANK_COLUMNS: RankColDef[] = [
-  { key: 'requests', label: '请求数', width: 84, widthMobile: 68, fmt: (r) => fmtInt(r.requests) },
+  { key: 'requests', label: '请求数', width: 84, widthMobile: 64, fmt: (r) => fmtInt(r.requests) },
   { key: 'errors', label: '错误', width: 72, widthMobile: 56, fmt: (r) => fmtInt(r.errors) },
   {
     key: 'total_tokens',
@@ -395,7 +395,7 @@ const RANK_COLUMNS: RankColDef[] = [
     widthMobile: 84,
     fmt: (r) => fmtDur(r.avg_latency_ms),
   },
-  { key: 'cost', label: '成本', width: 112, widthMobile: 84, fmt: (r) => fmtMoney(r.cost_display) },
+  { key: 'cost', label: '成本', width: 112, widthMobile: 76, fmt: (r) => fmtMoney(r.cost_display) },
 ]
 
 const RANK_COLS_KEY = 'nextapi.usage.rankCols'
@@ -415,7 +415,7 @@ let rankColsAuto = !hasStoredRankCols()
 /** 默认列：窄屏只留三列（避免横向滚动），宽屏接近原有的完整信息密度 */
 function defaultRankCols(): RankColKey[] {
   if (isMobile.value) return ['requests', 'cost']
-  if (isCompact.value) return ['requests', 'total_tokens', 'cost']
+  if (isCompact.value || isTablet.value) return ['requests', 'total_tokens', 'cost']
   return [
     'requests',
     'errors',
@@ -467,7 +467,7 @@ function resetRankColumns() {
 }
 
 // 未自定义时列集合跟随断点（首个 mounted 才拿到真实断点）
-watch([isMobile, isCompact], () => {
+watch([isMobile, isCompact, isTablet], () => {
   if (rankColsAuto) rankColKeys.value = defaultRankCols()
 })
 
@@ -1136,7 +1136,7 @@ defineExpose({ refresh: loadData })
 .stale-alert {
   margin-bottom: var(--nx-space-3);
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   /* 段头操作：图标按钮去掉边框，避免两个方块悬在标题右侧 */
   .overview-head-actions {
     gap: 4px;
@@ -1262,7 +1262,7 @@ defineExpose({ refresh: loadData })
   flex-wrap: wrap;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .metric-switch :deep(.el-radio-button__inner) {
     padding: 5px 8px;
   }
@@ -1326,19 +1326,14 @@ defineExpose({ refresh: loadData })
   border-top: 1px solid var(--nx-border-subtle);
 }
 
-/* 指标切换：窄屏横向滚动，不换行挤压图高 */
+/* 指标切换：窄屏允许换行，避免最后一个指标被裁掉 */
 .metric-switch {
   max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.metric-switch::-webkit-scrollbar {
-  display: none;
 }
 
 
 /* 窄屏覆盖必须放在基础规则之后，才能盖住固定宽度与单行省略 */
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .rank-header {
     align-items: flex-start;
   }
@@ -1355,7 +1350,8 @@ defineExpose({ refresh: loadData })
     width: 84px;
   }
   .metric-switch :deep(.el-radio-group) {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    width: 100%;
   }
   .model-link,
   .model-link :deep(.el-link__inner) {

@@ -302,7 +302,7 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 4px;
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   /* 窄屏只留状态点：去掉胶囊底，做成 32px 图标按钮，避免看起来像开关 */
   .status-badge {
     width: var(--el-component-size);

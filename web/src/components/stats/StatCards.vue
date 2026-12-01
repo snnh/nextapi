@@ -359,7 +359,7 @@ const cards = computed<CardItem[]>(() => {
   }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 599px) {
   .stat-grid {
     gap: 12px;
   }
@@ -370,6 +370,13 @@ const cards = computed<CardItem[]>(() => {
     align-items: flex-start;
     flex-direction: column;
     gap: 6px;
+  }
+}
+
+/* 320px：两张卡并排时金额会省略，缩小一档字号保留完整数值 */
+@media (max-width: 380px) {
+  .stat-value {
+    font-size: 19px;
   }
 }
 </style>

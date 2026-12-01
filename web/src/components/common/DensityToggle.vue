@@ -42,11 +42,11 @@ function onCommand(value: string | number | object) {
 
 <style scoped>
 .density-toggle {
-  width: 32px;
-  height: 32px;
+  width: var(--el-component-size);
+  height: var(--el-component-size);
   padding: 0;
   color: var(--nx-text-2);
-  border-radius: var(--nx-radius);
+  border-radius: 50%;
 }
 .density-toggle:hover {
   color: var(--nx-text);
@@ -75,7 +75,7 @@ function onCommand(value: string | number | object) {
   flex: none;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .density-toggle {
     width: 40px;
     height: 40px;

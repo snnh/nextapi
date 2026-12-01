@@ -14,6 +14,7 @@
         <el-radio-button value="models">模型视图</el-radio-button>
         <el-radio-button value="routes">路由视图</el-radio-button>
       </el-radio-group>
+      <ListViewToggle v-model="listView" />
 
       <template v-if="viewMode === 'models'">
         <el-input
@@ -78,7 +79,7 @@
     <!-- ===== 模型视图：按对外模型名聚合 ===== -->
     <el-card v-if="!listError && viewMode === 'models'" shadow="never" class="section-card">
       <!-- 手机：模型卡片，聚合上游、价格与健康度 -->
-      <div v-if="isNarrow" v-loading="pageLoading" class="route-cards">
+      <div v-if="showCards" v-loading="pageLoading" class="route-cards">
         <EmptyState v-if="!filteredOverviewRows.length" title="暂无模型路由" :description="modelsEmptyText">
           <template #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
@@ -121,7 +122,7 @@
           </EmptyState>
         </template>
 
-        <el-table-column label="对外模型名" :min-width="isNarrow ? 130 : isCompact ? 180 : isTablet ? 200 : 230" :show-overflow-tooltip="!isNarrow">
+        <el-table-column label="对外模型名" :min-width="isNarrow ? 110 : isCompact ? 180 : isTablet ? 200 : isDense ? 215 : 230" :show-overflow-tooltip="!isNarrow">
           <template #default="{ row }">
             <div class="cell-inline">
               <CopyText :text="row.model" :truncate="28" />
@@ -135,7 +136,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet" label="上游" min-width="210">
+        <el-table-column v-if="!isNarrow && !isTablet" label="上游" :min-width="isDense ? 195 : 210">
           <template #default="{ row }">
             <div class="tag-group">
               <el-tag
@@ -159,7 +160,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet" label="优先级" width="90" align="center">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="优先级" width="90" align="center">
           <template #default="{ row }">
             <span v-if="row.minPriority != null">{{ row.minPriority }}</span>
             <span v-else class="muted">—</span>
@@ -184,14 +185,14 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet" label="别名" width="80" align="center">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="别名" width="80" align="center">
           <template #default="{ row }">
             <span v-if="row.aliases.length">{{ row.aliases.length }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" :width="isNarrow ? 84 : isTablet ? 110 : 120" align="center">
+        <el-table-column label="状态" :width="isNarrow ? 76 : isTablet ? 110 : 120" align="center">
           <template #default="{ row }">
             <el-tooltip :content="row.healthText" placement="top">
               <el-tag :type="healthTagType(row.health)" size="small" effect="plain">
@@ -203,7 +204,7 @@
 
         <el-table-column
           label="操作"
-          :width="isNarrow ? 64 : 90"
+          :width="isNarrow ? 56 : 90"
           :fixed="isNarrow ? false : 'right'"
           align="center"
         >
@@ -217,7 +218,7 @@
     <!-- ===== 路由视图：现有编辑表格 ===== -->
     <el-card v-else-if="!listError" shadow="never" class="section-card">
       <!-- 手机：路由草稿卡片，保留启用、编辑与删除 -->
-      <div v-if="isNarrow" v-loading="pageLoading" class="route-cards">
+      <div v-if="showCards" v-loading="pageLoading" class="route-cards">
         <EmptyState v-if="!drafts.length" title="暂无模型路由" description="点击「新增规则」创建第一条路由">
           <template #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新增规则</el-button>
@@ -255,7 +256,7 @@
 
         <el-table-column
           label="模型模式"
-          :min-width="isNarrow ? 150 : isTablet ? 220 : 230"
+          :min-width="isNarrow ? 130 : isTablet ? 220 : 230"
           :show-overflow-tooltip="!isNarrow"
         >
           <template #default="{ row }">
@@ -299,7 +300,7 @@
           <template #default="{ row }">{{ fmtTime(row.updatedAt) }}</template>
         </el-table-column>
 
-        <el-table-column label="启用" :width="isNarrow ? 70 : 80" align="center">
+        <el-table-column label="启用" :width="isNarrow ? 64 : 80" align="center">
           <template #default="{ row }">
             <el-switch
               v-model="row.enabled"
@@ -312,7 +313,7 @@
         <!-- 操作列：窄屏不再 fixed 并把两个按钮收进下拉菜单 -->
         <el-table-column
           label="操作"
-          :width="isNarrow ? 88 : 120"
+          :width="isNarrow ? 80 : 120"
           :fixed="isNarrow ? false : 'right'"
         >
           <template #default="{ $index, row }">
@@ -452,8 +453,10 @@ import CopyText from '@/components/common/CopyText.vue'
 import ModelDetailDrawer from '@/components/models/ModelDetailDrawer.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 import { useModelBadges } from '@/composables/useModelBadges'
 import { confirmDanger } from '@/utils/confirm'
 import { fmtTime } from '@/utils/format'
@@ -492,7 +495,8 @@ const serverCommit = ref<RouteOut[]>([])
 const drafts = ref<RouteRow[]>([])
 
 /** 窄屏/平板：隐藏次要列；≤900 再隐藏价格列，保证 801–1280 不横向滚动 */
-const { isMobile: isNarrow, isCompact, isTablet } = useBreakpoint()
+const { isMobile: isNarrow, isCompact, isTablet, isDense } = useBreakpoint()
+const { viewMode: listView, isCard: showCards } = useListView('routes')
 
 /** 窄屏操作列下拉菜单分发（桌面端仍是行内按钮） */
 function onRowAction(command: string, index: number, _row: RouteRow) {
@@ -1093,9 +1097,11 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   border-top: 1px solid var(--nx-border-subtle);
 }
 
-@media (max-width: 800px) {
-  /* 手机：视图切换与搜索各占整行，操作按钮均分，不再挤成一行 */
-  .routes-toolbar > .el-radio-group,
+@media (max-width: 839px) {
+  /* 手机：模型/路由视图与卡片/列表切换同排，搜索独占一行，操作按钮均分 */
+  .routes-toolbar > .el-radio-group {
+    flex: 0 1 auto;
+  }
   .routes-toolbar > .el-input {
     flex: 1 0 100%;
   }
@@ -1106,6 +1112,14 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   .routes-toolbar > .hint,
   .routes-toolbar > .diff-summary {
     flex: 1 0 100%;
+  }
+}
+
+@media (min-width: 1100px) {
+  .route-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(410px, 1fr));
+    align-items: start;
   }
 }
 </style>

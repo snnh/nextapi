@@ -9,30 +9,30 @@
   color-scheme: light;
 
   /* ---------- 画布 / 表面 ---------- */
-  --nx-canvas: #f5f7f5;
+  --nx-canvas: #f7f8fa;
   --nx-brand: #46b96e;
   --nx-on-brand: #102c1b;
   --nx-surface: #ffffff;
-  --nx-inset: #f0f4f1;
+  --nx-inset: #f2f4f7;
   --nx-floating: #ffffff;
-  --nx-subtle: #f7f9f7;
-  --nx-hover: #edf4ef;
+  --nx-subtle: #f7f8fa;
+  --nx-hover: #eef1f5;
 
   /* ---------- 骨架屏 ---------- */
-  --nx-skeleton-base: #e7ece8;
-  --nx-skeleton-highlight: #f4f8f5;
+  --nx-skeleton-base: #e8ebef;
+  --nx-skeleton-highlight: #f3f5f8;
 
   /* ---------- 边框 ---------- */
-  --nx-border: #e1e7e2;
-  --nx-border-subtle: #ecf0ed;
-  --nx-border-strong: #c9d3cc;
+  --nx-border: #e3e6eb;
+  --nx-border-subtle: #eef0f3;
+  --nx-border-strong: #c9ced6;
 
   /* ---------- 文本 ---------- */
-  --nx-text: #1b231e;
-  --nx-text-2: #526158;
-  --nx-text-3: #637168;
-  --nx-text-placeholder: #66746a;
-  --nx-text-disabled: #a4aea7;
+  --nx-text: #1a1a1a;
+  --nx-text-2: #5f6368;
+  --nx-text-3: #667085;
+  --nx-text-placeholder: #98a2b3;
+  --nx-text-disabled: #c4c7cc;
 
   /* ---------- 品牌绿 / 功能绿 ---------- */
   --nx-accent-50: #f0faf3;
@@ -90,14 +90,14 @@
   --nx-info-solid-hover: #4b575e;
 
   /* ---------- 侧栏 ---------- */
-  --nx-sidebar-bg: #f0f4f1;
-  --nx-sidebar-border: #e1e7e2;
-  --nx-sidebar-text: #526158;
-  --nx-sidebar-strong: #1b231e;
-  --nx-sidebar-muted: #637168;
-  --nx-sidebar-hover: #e7f0e9;
-  --nx-sidebar-active-bg: #e1eee5;
-  --nx-sidebar-active-text: #1f5d38;
+  --nx-sidebar-bg: #f2f4f7;
+  --nx-sidebar-border: #e3e6eb;
+  --nx-sidebar-text: #5f6368;
+  --nx-sidebar-strong: #1a1a1a;
+  --nx-sidebar-muted: #667085;
+  --nx-sidebar-hover: #e9edf2;
+  --nx-sidebar-active-bg: #e5f4ea;
+  --nx-sidebar-active-text: #1f7040;
   --nx-sidebar-accent: #24834a;
 
   /* ---------- 图表 ---------- */
@@ -109,11 +109,11 @@
   --nx-chart-6: #8a7a4a;
   --nx-chart-7: #3e7e83;
   --nx-chart-8: #5c6b73;
-  --nx-chart-axis: #637168;
-  --nx-chart-split: #e1e7e2;
+  --nx-chart-axis: #8a8f98;
+  --nx-chart-split: #e3e6eb;
   --nx-chart-tooltip-bg: #ffffff;
-  --nx-chart-tooltip-border: #e1e7e2;
-  --nx-chart-tooltip-text: #1b231e;
+  --nx-chart-tooltip-border: #e3e6eb;
+  --nx-chart-tooltip-text: #1a1a1a;
   --nx-chart-loading-mask: rgba(255, 255, 255, 0.78);
 
   /* ---------- 代码块 ---------- */
@@ -123,9 +123,10 @@
   /* ---------- 浮层与遮罩 ---------- */
   --nx-mask: rgba(15, 36, 22, 0.45);
   --nx-loading-mask: rgba(255, 255, 255, 0.78);
-  --nx-shadow-pop: 0 8px 24px rgba(15, 36, 41, 0.12), 0 2px 6px rgba(15, 36, 41, 0.06);
-  --nx-shadow-dialog: 0 16px 48px rgba(15, 36, 41, 0.18);
-  --nx-shadow-bar: 0 -4px 12px rgba(15, 36, 41, 0.06);
+  --nx-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 16px rgba(16, 24, 40, 0.04);
+  --nx-shadow-pop: 0 8px 28px rgba(16, 24, 40, 0.10), 0 2px 8px rgba(16, 24, 40, 0.06);
+  --nx-shadow-dialog: 0 20px 56px rgba(16, 24, 40, 0.18);
+  --nx-shadow-bar: 0 -4px 16px rgba(16, 24, 40, 0.06);
 
   /* ---------- 层级 / 布局尺寸 ---------- */
   --nx-z-nav-mask: 900;
@@ -134,8 +135,8 @@
   --nx-header-h: 56px;
 
   /* ---------- 滚动条 ---------- */
-  --nx-scrollbar-thumb: #c9d3cc;
-  --nx-scrollbar-thumb-hover: #a4aea7;
+  --nx-scrollbar-thumb: #c9ced6;
+  --nx-scrollbar-thumb-hover: #a7adb5;
 
   /* ---------- 字体 ---------- */
   --nx-font-caption: 12px;
@@ -152,19 +153,24 @@
   --nx-space-4: 16px;
   --nx-space-5: 20px;
   --nx-space-6: 24px;
+  --nx-space-7: 32px;
+  --nx-space-8: 40px;
+  --nx-space-9: 48px;
+  --nx-space-10: 64px;
 
   /* ---------- 形状 ---------- */
-  --nx-radius-sm: 4px;
-  --nx-radius-md: 8px;
-  --nx-radius: 6px;
-  --nx-radius-lg: 10px;
+  --nx-radius-sm: 6px;
+  --nx-radius-md: 10px;
+  --nx-radius: 12px;
+  --nx-radius-lg: 16px;
+  --nx-radius-xl: 24px;
   --nx-radius-round: 999px;
 
   /* ---------- 动效 ---------- */
-  --nx-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --nx-dur-fast: 120ms;
-  --nx-dur-base: 160ms;
-  --nx-dur-slow: 220ms;
+  --nx-ease: cubic-bezier(0.2, 0, 0, 1);
+  --nx-dur-fast: 150ms;
+  --nx-dur-base: 200ms;
+  --nx-dur-slow: 300ms;
 }
 
 /* ---------- Element Plus 映射 ----------
@@ -260,10 +266,11 @@ html.dark {
   --el-border-radius-small: var(--nx-radius-sm);
   --el-border-radius-round: var(--nx-radius-round);
   --el-card-border-radius: var(--nx-radius-lg);
+  --el-input-border-radius: var(--nx-radius);
 
-  --el-component-size: 32px;
-  --el-component-size-small: 24px;
-  --el-component-size-large: 40px;
+  --el-component-size: 40px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 48px;
 
   --el-font-size-extra-small: var(--nx-font-caption);
   --el-font-size-small: var(--nx-font-small);
@@ -283,28 +290,28 @@ html.dark {
 html.dark {
   color-scheme: dark;
 
-  --nx-canvas: #0f1511;
+  --nx-canvas: #111214;
   --nx-brand: #7bd894;
   --nx-on-brand: #102c1b;
-  --nx-surface: #151e18;
-  --nx-inset: #1b2620;
-  --nx-floating: #1e2922;
-  --nx-subtle: #18221c;
-  --nx-hover: #223329;
+  --nx-surface: #1a1b1e;
+  --nx-inset: #202124;
+  --nx-floating: #232428;
+  --nx-subtle: #1e1f22;
+  --nx-hover: #282a2e;
 
   /* ---------- 骨架屏 ---------- */
-  --nx-skeleton-base: #212c25;
-  --nx-skeleton-highlight: #2e3b32;
+  --nx-skeleton-base: #27282c;
+  --nx-skeleton-highlight: #313338;
 
-  --nx-border: #2b382f;
-  --nx-border-subtle: #222e26;
-  --nx-border-strong: #3b4b40;
+  --nx-border: #2e3035;
+  --nx-border-subtle: #26282c;
+  --nx-border-strong: #3e4147;
 
-  --nx-text: #e4ece6;
-  --nx-text-2: #a6b5aa;
-  --nx-text-3: #829287;
-  --nx-text-placeholder: #7f9085;
-  --nx-text-disabled: #5b695f;
+  --nx-text: #f2f3f5;
+  --nx-text-2: #c4c7cc;
+  --nx-text-3: #9aa0a6;
+  --nx-text-placeholder: #8e939a;
+  --nx-text-disabled: #66696f;
 
   --nx-accent-50: rgba(123, 216, 148, 0.06);
   --nx-accent-100: rgba(123, 216, 148, 0.10);
@@ -359,14 +366,14 @@ html.dark {
   --nx-info-solid: #4b575e;
   --nx-info-solid-hover: #5c6b73;
 
-  --nx-sidebar-bg: #0c120e;
-  --nx-sidebar-border: #233229;
-  --nx-sidebar-text: #a6b5aa;
-  --nx-sidebar-strong: #e4ece6;
-  --nx-sidebar-muted: #829287;
-  --nx-sidebar-hover: #16241b;
-  --nx-sidebar-active-bg: #1b3024;
-  --nx-sidebar-active-text: #b9e5c7;
+  --nx-sidebar-bg: #16171a;
+  --nx-sidebar-border: #282a2e;
+  --nx-sidebar-text: #c4c7cc;
+  --nx-sidebar-strong: #f2f3f5;
+  --nx-sidebar-muted: #9aa0a6;
+  --nx-sidebar-hover: #222327;
+  --nx-sidebar-active-bg: rgba(123, 216, 148, 0.14);
+  --nx-sidebar-active-text: #93d4a8;
   --nx-sidebar-accent: #7bd894;
 
   --nx-chart-1: #7bd894;
@@ -377,11 +384,11 @@ html.dark {
   --nx-chart-6: #c4b07a;
   --nx-chart-7: #79b7ba;
   --nx-chart-8: #a6b4b8;
-  --nx-chart-axis: #a6b5aa;
-  --nx-chart-split: #2b382f;
-  --nx-chart-tooltip-bg: #1e2922;
-  --nx-chart-tooltip-border: #2b382f;
-  --nx-chart-tooltip-text: #e4ece6;
+  --nx-chart-axis: #9aa0a6;
+  --nx-chart-split: #2e3035;
+  --nx-chart-tooltip-bg: #232428;
+  --nx-chart-tooltip-border: #2e3035;
+  --nx-chart-tooltip-text: #f2f3f5;
   --nx-chart-loading-mask: rgba(15, 21, 17, 0.75);
 
   --nx-code-bg: #121914;
@@ -389,12 +396,13 @@ html.dark {
 
   --nx-mask: rgba(0, 0, 0, 0.65);
   --nx-loading-mask: rgba(15, 21, 17, 0.75);
-  --nx-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
-  --nx-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
-  --nx-shadow-bar: 0 -4px 12px rgba(0, 0, 0, 0.35);
+  --nx-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 16px rgba(0, 0, 0, 0.24);
+  --nx-shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.30);
+  --nx-shadow-dialog: 0 20px 56px rgba(0, 0, 0, 0.60);
+  --nx-shadow-bar: 0 -4px 16px rgba(0, 0, 0, 0.35);
 
-  --nx-scrollbar-thumb: #3b4b40;
-  --nx-scrollbar-thumb-hover: #4d6154;
+  --nx-scrollbar-thumb: #3e4147;
+  --nx-scrollbar-thumb-hover: #565a61;
 
   /* Element Plus 深色下的主色：链接/选中用亮色，实底按钮用深色 */
   --el-color-primary: var(--nx-accent);
@@ -448,6 +456,39 @@ html.dark .el-card {
 /* ==========================================================================
    Element Plus component adjustments
    ========================================================================== */
+
+/* HarmonyOS 风格：可点击按钮使用胶囊形，文字按钮保持轻量 */
+.el-button {
+  height: var(--el-component-size);
+  border-radius: var(--nx-radius-round);
+  font-weight: 500;
+}
+.el-button--small {
+  height: var(--el-component-size-small);
+}
+.el-button--large {
+  height: var(--el-component-size-large);
+}
+.el-button.is-link,
+.el-button.is-text {
+  height: auto;
+}
+.el-button.is-circle {
+  width: var(--el-component-size);
+}
+.el-button--small.is-circle {
+  width: var(--el-component-size-small);
+}
+.el-button--large.is-circle {
+  width: var(--el-component-size-large);
+}
+.el-button.is-link,
+.el-button.is-text {
+  border-radius: var(--nx-radius-md);
+}
+.el-button.is-circle {
+  border-radius: 50%;
+}
 
 /* 主按钮：实底始终使用深一档的 accent-solid，保证白字对比度 */
 .el-button--primary {
@@ -550,11 +591,13 @@ html.dark .el-card {
 
 /* 卡片：细边框，无默认阴影；hover 只强化边框 */
 .el-card {
-  --el-card-border-color: var(--nx-border);
+  --el-card-border-color: var(--nx-border-subtle);
+  --el-card-border-radius: var(--nx-radius-lg);
   --el-card-padding: var(--nx-space-5);
   --el-card-bg-color: var(--nx-surface);
+  border-radius: var(--nx-radius-lg);
   color: var(--nx-text);
-  box-shadow: none;
+  box-shadow: var(--nx-shadow-card);
 }
 /* 表格 */
 .el-table {
@@ -580,13 +623,14 @@ html.dark .el-card {
 .el-input__wrapper,
 .el-select__wrapper,
 .el-textarea__inner {
-  background-color: var(--nx-surface);
-  box-shadow: 0 0 0 1px var(--nx-border) inset;
+  border-radius: var(--nx-radius);
+  background-color: var(--nx-inset);
+  box-shadow: 0 0 0 1px transparent inset;
 }
 .el-input__wrapper:hover,
 .el-select__wrapper:hover,
 .el-textarea__inner:hover {
-  box-shadow: 0 0 0 1px var(--nx-border-strong) inset;
+  box-shadow: 0 0 0 1px var(--nx-border) inset;
 }
 .el-input__wrapper.is-focus,
 .el-select__wrapper.is-focused,
@@ -610,8 +654,8 @@ html.dark .el-card {
 .el-drawer,
 .el-message-box {
   background-color: var(--nx-surface);
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: var(--nx-radius-xl);
   box-shadow: var(--nx-shadow-dialog);
 }
 .el-dialog__title,
@@ -654,6 +698,7 @@ html.dark .el-card {
 /* 标签 / 提示 */
 .el-tag {
   border-radius: var(--nx-radius-sm);
+  font-weight: 500;
 }
 .el-alert {
   border-radius: var(--nx-radius);
@@ -851,8 +896,8 @@ html[data-density='relaxed'] .el-table th.el-table__cell {
   padding: 12px 0;
 }
 
-/* 移动端：默认控件提升到 40px；small/large 保持语义 */
-@media (max-width: 800px) {
+/* 手机 / 折叠屏：默认控件提升到 40px；small/large 保持语义 */
+@media (max-width: 839px) {
   .page,
   .el-dialog,
   .el-drawer {

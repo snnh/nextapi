@@ -1209,7 +1209,7 @@ html[data-density='relaxed'] .setting-row {
     display: none;
   }
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .settings-toolbar .search-input,
   .settings-toolbar .source-filter {
     width: 100%;

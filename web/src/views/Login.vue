@@ -160,11 +160,14 @@ async function handleLogin() {
   position: relative;
   max-width: none;
   min-height: 100vh;
-  padding: 0;
+  min-height: 100dvh;
+  padding: 24px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(ellipse at 50% 0%, var(--nx-accent-soft), var(--nx-canvas) 62%);
+  background:
+    radial-gradient(ellipse at 50% -10%, var(--nx-accent-soft), transparent 58%),
+    var(--nx-canvas);
 }
 
 .login-theme {
@@ -174,17 +177,20 @@ async function handleLogin() {
 }
 
 .login-card {
-  width: 380px;
-  max-width: 92vw;
-  border-radius: var(--nx-radius-lg);
-  border: 1px solid var(--nx-border);
+  width: 400px;
+  max-width: 100%;
+  border-radius: 24px;
+  border: 1px solid var(--nx-border-subtle);
   background: var(--nx-surface);
-  box-shadow: none;
+  box-shadow: var(--nx-shadow-card);
+}
+.login-card :deep(.el-card__body) {
+  padding: 30px 28px 24px;
 }
 
 .login-head {
   text-align: center;
-  margin-bottom: 24px;
+  margin-bottom: 26px;
 }
 
 .logo {
@@ -193,9 +199,10 @@ async function handleLogin() {
 }
 
 .title {
-  margin: 10px 0 4px;
-  font-size: var(--nx-font-lg);
+  margin: 14px 0 4px;
+  font-size: 21px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--nx-text);
 }
 
@@ -205,24 +212,48 @@ async function handleLogin() {
 }
 
 .login-error {
-  margin: 0 0 14px;
-  padding: 8px 12px;
+  margin: 0 0 16px;
+  padding: 9px 12px;
   border: 1px solid var(--nx-danger-border);
-  border-radius: var(--nx-radius);
+  border-radius: 12px;
   background: var(--nx-danger-soft);
   color: var(--nx-danger);
   font-size: var(--nx-font-small);
   line-height: 1.6;
 }
 
-.login-btn {
-  width: 100%;
+.login-card :deep(.el-form-item) {
+  margin-bottom: 18px;
+}
+.login-card :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-caption);
 }
 
-@media (max-width: 800px) {
+.login-btn {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 2px;
+}
+
+@media (max-width: 599px) {
+  .login-page {
+    padding: 16px;
+    align-items: center;
+  }
   .login-theme {
-    top: 8px;
-    right: 8px;
+    top: 10px;
+    right: 10px;
+  }
+  .login-card {
+    border-radius: 20px;
+  }
+  .login-card :deep(.el-card__body) {
+    padding: 24px 18px 18px;
+  }
+  .login-head {
+    margin-bottom: 20px;
   }
 }
 </style>

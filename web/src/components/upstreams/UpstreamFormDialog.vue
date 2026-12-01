@@ -2052,24 +2052,69 @@ defineExpose({ open })
   gap: 8px;
   flex-wrap: wrap;
 }
+/* 分区导航：吸顶胶囊条；手机横向滑动，不折成两行 */
 .form-nav {
   position: sticky;
   top: 0;
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 2px;
-  flex-wrap: wrap;
-  padding: 4px 0 8px;
-  margin: -4px 0 4px;
-  background: var(--nx-surface);
-  border-bottom: 1px solid var(--nx-border-subtle);
+  gap: 6px;
+  flex-wrap: nowrap;
+  padding: 6px;
+  margin: -4px 0 8px;
+  overflow-x: auto;
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-subtle);
+  scrollbar-width: none;
+}
+.form-nav::-webkit-scrollbar {
+  display: none;
 }
 .form-nav :deep(.el-button) {
+  flex: none;
   margin-left: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nx-text-2);
 }
+.form-nav :deep(.el-button:hover) {
+  border-color: var(--nx-border-subtle);
+  background: var(--nx-surface);
+  color: var(--nx-text);
+}
+
+/* 分区标题：去掉整行横线，改为带品牌色圆点的标题，降低长表单的分隔感 */
 .form-anchor {
-  scroll-margin-top: 52px;
+  height: 18px;
+  margin: 28px 0 8px;
+  border-top: 0;
+  scroll-margin-top: 56px;
+}
+.form-anchor :deep(.el-divider__text) {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  background: transparent;
+  color: var(--nx-text);
+  font-size: var(--nx-font-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.form-anchor :deep(.el-divider__text::before) {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--nx-accent);
+}
+.form-anchor :deep(.el-button) {
+  margin-left: 8px;
+}
+.test-alert {
+  border-radius: var(--nx-radius-md);
 }
 .anchor-toggle {
   margin-left: 8px;

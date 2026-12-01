@@ -179,7 +179,8 @@
         <span class="hint">{{ resultCountLabel }}</span>
         <span v-if="lastLoadedAt" class="hint">更新于 {{ fmtTime(lastLoadedAt) }}</span>
         <div class="spacer" />
-        <el-popover v-if="!isMobile && !isCompact" placement="bottom-end" :width="200" trigger="click">
+        <ListViewToggle v-model="listView" />
+        <el-popover v-if="showList && !isMobile && !isCompact" placement="bottom-end" :width="200" trigger="click">
           <template #reference>
             <el-button :icon="Setting" text size="small" title="选择显示列" aria-label="选择显示列" />
           </template>
@@ -218,7 +219,7 @@
       </template>
       <template v-else>
       <el-table
-        v-if="!isMobile && !isCompact"
+        v-if="showList"
         :data="cursorMode ? cursorRows : rows"
         v-loading="loading"
         class="log-table"
@@ -238,7 +239,7 @@
           </div>
           <EmptyState v-else title="没有匹配的日志" description="换个时间范围或筛选条件再试" />
         </template>
-        <el-table-column label="时间" width="125">
+        <el-table-column v-if="!isMobile" label="时间" width="125">
           <template #default="{ row }">
             <div class="time-cell">
               <span class="time-main" :title="fmtTime(row.ts)">{{ fmtLogTime(row.ts) }}</span>
@@ -248,7 +249,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="模型" min-width="160">
+        <el-table-column label="模型" :min-width="isMobile ? 150 : 160">
           <template #default="{ row }">
             <div class="model-cell">
               <span class="model-main" :title="row.model || '-'">{{ row.model || '-' }}</span>
@@ -259,13 +260,20 @@
               >
                 上游 {{ row.upstream_model }}
               </span>
+              <template v-if="isMobile">
+                <span class="hint">{{ fmtLogTime(row.ts) }} · {{ row.upstream_name || '未知上游' }}</span>
+                <span class="hint">
+                  <template v-if="row.cost_cny != null || row.cost_usd != null">¥ {{ fmtMoney(row.cost_cny) }}</template>
+                  <template v-else>未计价</template>
+                </span>
+              </template>
             </div>
           </template>
         </el-table-column>
         <el-table-column v-if="hasLogCol('key') && !isTablet" label="Key" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ keyText(row) }}</template>
         </el-table-column>
-        <el-table-column v-if="hasLogCol('upstream')" label="上游 / 协议" min-width="110">
+        <el-table-column v-if="hasLogCol('upstream') && !isMobile" label="上游 / 协议" min-width="110">
           <template #default="{ row }">
             <div class="model-cell">
               <span class="model-main">{{ row.upstream_name || '-' }}</span>
@@ -285,7 +293,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="118" align="center">
+        <el-table-column label="状态" :width="isMobile ? 92 : 118" align="center">
           <template #default="{ row }">
             <div class="status-cell">
               <el-tooltip :disabled="!row.error" :content="row.error || ''" placement="top">
@@ -323,7 +331,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="hasLogCol('cost')" prop="cost_cny" label="成本" width="110" align="right" sortable>
+        <el-table-column v-if="hasLogCol('cost') && !isMobile" prop="cost_cny" label="成本" width="110" align="right" sortable>
           <template #default="{ row }">
             <div v-if="row.cost_cny != null || row.cost_usd != null" class="cost-cell">
               <div>¥ {{ fmtMoney(row.cost_cny) }}</div>
@@ -332,14 +340,14 @@
             <span v-else class="hint">未计价</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="60" fixed="right">
+        <el-table-column label="操作" :width="isMobile ? 56 : 60" :fixed="isMobile ? false : 'right'">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click.stop="openDetail(row)">详情</el-button>
           </template>
         </el-table-column>
       </el-table>
 
-      <!-- 窄屏/移动端：日志卡片列表，避免多列表格横向滚动 -->
+      <!-- 卡片视图：窄屏默认；宽屏也可切换为卡片，错误与 Token 信息更集中 -->
       <div v-else v-loading="loading && displayRows.length > 0" class="log-cards">
         <div v-if="firstLoad" class="log-skeleton" aria-busy="true" aria-label="日志加载中">
           <div v-for="i in 4" :key="i" class="log-skeleton-card">
@@ -416,109 +424,119 @@
     <el-drawer v-model="detailVisible" title="请求详情" :size="drawerSize">
       <div v-loading="detailLoading">
         <template v-if="detail">
-          <!-- 1. 请求结果 -->
-          <div class="detail-head">
-            <el-tag effect="plain" :type="statusType(detail.status)" size="small">{{ detail.status }}</el-tag>
-            <span class="mono rid">{{ detail.request_id }}</span>
-            <el-button size="small" link type="primary" @click="copyRequestId(detail.request_id)">
-              复制
-            </el-button>
+          <div class="detail-stack">
+            <!-- 1. 请求结果 -->
+            <div class="detail-head">
+              <el-tag effect="plain" :type="statusType(detail.status)" size="small">{{ detail.status }}</el-tag>
+              <span class="mono rid">{{ detail.request_id }}</span>
+              <el-button size="small" link type="primary" @click="copyRequestId(detail.request_id)">
+                复制
+              </el-button>
+            </div>
+
+            <section class="detail-card">
+              <div class="detail-card-head"><h3>请求结果</h3></div>
+              <el-descriptions :column="descColumn" class="detail-desc">
+                <el-descriptions-item label="时间">{{ fmtTime(detail.ts) }}</el-descriptions-item>
+                <el-descriptions-item label="状态">
+                  <el-tag :type="statusType(detail.status)" size="small" effect="plain">{{ detail.status }}</el-tag>
+                  <el-tag v-if="detail.degraded" size="small" type="warning" effect="plain" class="tag-gap">
+                    降级
+                  </el-tag>
+                </el-descriptions-item>
+                <el-descriptions-item label="延迟">{{ fmtDur(detail.latency_ms) }}</el-descriptions-item>
+                <el-descriptions-item label="TTFB">{{ fmtDur(detail.ttfb_ms) }}</el-descriptions-item>
+                <el-descriptions-item label="重试次数">{{ detail.retry_count }}</el-descriptions-item>
+                <el-descriptions-item label="流式">{{ detail.stream ? '是' : '否' }}</el-descriptions-item>
+              </el-descriptions>
+            </section>
+
+            <!-- 2. 路由信息 -->
+            <section class="detail-card">
+              <div class="detail-card-head"><h3>路由信息</h3></div>
+              <el-descriptions :column="descColumn" class="detail-desc">
+                <el-descriptions-item label="入口模型">
+                  {{ detail.requested_model || detail.model }}
+                  <span v-if="detail.requested_model && detail.requested_model !== detail.model" class="hint">
+                    （别名）
+                  </span>
+                </el-descriptions-item>
+                <el-descriptions-item label="实际模型">
+                  {{ detail.model }}
+                  <span v-if="detail.upstream_model" class="hint">（上游实际名 {{ detail.upstream_model }}）</span>
+                </el-descriptions-item>
+                <el-descriptions-item label="上游">{{ detail.upstream_name || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="Key">{{ keyText(detail) }}</el-descriptions-item>
+                <el-descriptions-item label="协议链">
+                  {{ protoLabel(detail.protocol_in) }} → {{ protoLabel(detail.protocol_out) }}
+                </el-descriptions-item>
+                <el-descriptions-item label="转换方式">{{ detail.convert_mode || '-' }}</el-descriptions-item>
+              </el-descriptions>
+            </section>
+
+            <!-- 3. 用量与成本 -->
+            <section class="detail-card">
+              <div class="detail-card-head"><h3>用量与成本</h3></div>
+              <el-descriptions :column="descColumn" class="detail-desc">
+                <el-descriptions-item label="输入 Token">
+                  {{ fmtTokens(detail.prompt_tokens) }}
+                  <el-tooltip content="未缓存的输入；缓存命中量见「缓存读取」" placement="top">
+                    <el-icon class="help-icon"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </el-descriptions-item>
+                <el-descriptions-item label="输出 Token">{{ fmtTokens(detail.completion_tokens) }}</el-descriptions-item>
+                <el-descriptions-item label="缓存写入">{{ fmtTokens(detail.cache_write_tokens) }}</el-descriptions-item>
+                <el-descriptions-item label="缓存读取">{{ fmtTokens(detail.cache_read_tokens) }}</el-descriptions-item>
+                <el-descriptions-item v-if="detail.images" label="图片数">{{ fmtInt(detail.images) }}</el-descriptions-item>
+                <el-descriptions-item v-if="detail.image_size" label="图片尺寸">{{ detail.image_size }}</el-descriptions-item>
+                <el-descriptions-item v-if="detail.video_seconds" label="视频时长">
+                  {{ detail.video_seconds }}s
+                </el-descriptions-item>
+                <el-descriptions-item v-if="detail.video_resolution" label="视频分辨率">
+                  {{ detail.video_resolution }}
+                </el-descriptions-item>
+                <el-descriptions-item v-if="detail.video_task_type" label="视频任务">
+                  {{ detail.video_task_type }}
+                </el-descriptions-item>
+                <el-descriptions-item label="计价来源">
+                  {{ detail.pricing_source || '未计价' }}
+                </el-descriptions-item>
+                <el-descriptions-item label="成本">
+                  <span v-if="detail.cost_cny != null || detail.cost_usd != null">
+                    ¥ {{ fmtMoney(detail.cost_cny) }} / $ {{ fmtMoney(detail.cost_usd) }}
+                  </span>
+                  <span v-else class="hint">未配置价格</span>
+                </el-descriptions-item>
+              </el-descriptions>
+            </section>
+
+            <!-- 4. 原始记录 -->
+            <section class="detail-card">
+              <div class="detail-card-head"><h3>原始记录</h3></div>
+
+              <div v-if="detail?.error" class="error-block">Error: {{ detail.error }}</div>
+
+              <el-collapse v-model="detailOpen" class="json-cards">
+                <el-collapse-item title="usage_raw" name="usage_raw">
+                  <pre class="mono">{{ jsonText(detail?.usage_raw) || '-' }}</pre>
+                </el-collapse-item>
+                <el-collapse-item title="price_used" name="price_used">
+                  <pre class="mono">{{ jsonText(detail?.price_used) || '-' }}</pre>
+                </el-collapse-item>
+                <el-collapse-item title="fx_snapshot" name="fx_snapshot">
+                  <pre class="mono">{{ jsonText(detail?.fx_snapshot) || '-' }}</pre>
+                </el-collapse-item>
+                <el-collapse-item title="request_headers（白名单）" name="request_headers">
+                  <pre v-if="!isEmptyJson(detail?.request_headers)" class="mono">{{ jsonText(detail?.request_headers) }}</pre>
+                  <span v-else class="hint">无记录（只采集 UA 等白名单头）</span>
+                </el-collapse-item>
+                <el-collapse-item title="debug_payload" name="debug_payload">
+                  <pre v-if="!isEmptyJson(detail?.debug_payload)" class="mono">{{ jsonText(detail?.debug_payload) }}</pre>
+                  <span v-else class="hint">该密钥未开调试，或记录已过期</span>
+                </el-collapse-item>
+              </el-collapse>
+            </section>
           </div>
-
-          <div class="group-title">请求结果</div>
-          <el-descriptions :column="descColumn" border>
-            <el-descriptions-item label="时间">{{ fmtTime(detail.ts) }}</el-descriptions-item>
-            <el-descriptions-item label="状态">
-              <el-tag :type="statusType(detail.status)" size="small" effect="plain">{{ detail.status }}</el-tag>
-              <el-tag v-if="detail.degraded" size="small" type="warning" effect="plain" class="tag-gap">
-                降级
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="延迟">{{ fmtDur(detail.latency_ms) }}</el-descriptions-item>
-            <el-descriptions-item label="TTFB">{{ fmtDur(detail.ttfb_ms) }}</el-descriptions-item>
-            <el-descriptions-item label="重试次数">{{ detail.retry_count }}</el-descriptions-item>
-            <el-descriptions-item label="流式">{{ detail.stream ? '是' : '否' }}</el-descriptions-item>
-          </el-descriptions>
-
-          <!-- 2. 路由信息 -->
-          <div class="group-title">路由信息</div>
-          <el-descriptions :column="descColumn" border>
-            <el-descriptions-item label="入口模型">
-              {{ detail.requested_model || detail.model }}
-              <span v-if="detail.requested_model && detail.requested_model !== detail.model" class="hint">
-                （别名）
-              </span>
-            </el-descriptions-item>
-            <el-descriptions-item label="实际模型">
-              {{ detail.model }}
-              <span v-if="detail.upstream_model" class="hint">（上游实际名 {{ detail.upstream_model }}）</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="上游">{{ detail.upstream_name || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="Key">{{ keyText(detail) }}</el-descriptions-item>
-            <el-descriptions-item label="协议链">
-              {{ protoLabel(detail.protocol_in) }} → {{ protoLabel(detail.protocol_out) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="转换方式">{{ detail.convert_mode || '-' }}</el-descriptions-item>
-          </el-descriptions>
-
-          <!-- 3. 用量与成本 -->
-          <div class="group-title">用量与成本</div>
-          <el-descriptions :column="descColumn" border>
-            <el-descriptions-item label="输入 Token">
-              {{ fmtTokens(detail.prompt_tokens) }}
-              <el-tooltip content="未缓存的输入；缓存命中量见「缓存读取」" placement="top">
-                <el-icon class="help-icon"><QuestionFilled /></el-icon>
-              </el-tooltip>
-            </el-descriptions-item>
-            <el-descriptions-item label="输出 Token">{{ fmtTokens(detail.completion_tokens) }}</el-descriptions-item>
-            <el-descriptions-item label="缓存写入">{{ fmtTokens(detail.cache_write_tokens) }}</el-descriptions-item>
-            <el-descriptions-item label="缓存读取">{{ fmtTokens(detail.cache_read_tokens) }}</el-descriptions-item>
-            <el-descriptions-item v-if="detail.images" label="图片数">{{ fmtInt(detail.images) }}</el-descriptions-item>
-            <el-descriptions-item v-if="detail.image_size" label="图片尺寸">{{ detail.image_size }}</el-descriptions-item>
-            <el-descriptions-item v-if="detail.video_seconds" label="视频时长">
-              {{ detail.video_seconds }}s
-            </el-descriptions-item>
-            <el-descriptions-item v-if="detail.video_resolution" label="视频分辨率">
-              {{ detail.video_resolution }}
-            </el-descriptions-item>
-            <el-descriptions-item v-if="detail.video_task_type" label="视频任务">
-              {{ detail.video_task_type }}
-            </el-descriptions-item>
-            <el-descriptions-item label="计价来源">
-              {{ detail.pricing_source || '未计价' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="成本">
-              <span v-if="detail.cost_cny != null || detail.cost_usd != null">
-                ¥ {{ fmtMoney(detail.cost_cny) }} / $ {{ fmtMoney(detail.cost_usd) }}
-              </span>
-              <span v-else class="hint">未配置价格</span>
-            </el-descriptions-item>
-          </el-descriptions>
-
-          <!-- 4. 原始记录 -->
-          <div class="group-title">原始记录</div>
-
-          <div v-if="detail?.error" class="error-block">Error: {{ detail.error }}</div>
-
-          <el-collapse v-model="detailOpen" class="json-cards">
-            <el-collapse-item title="usage_raw" name="usage_raw">
-              <pre class="mono">{{ jsonText(detail?.usage_raw) || '-' }}</pre>
-            </el-collapse-item>
-            <el-collapse-item title="price_used" name="price_used">
-              <pre class="mono">{{ jsonText(detail?.price_used) || '-' }}</pre>
-            </el-collapse-item>
-            <el-collapse-item title="fx_snapshot" name="fx_snapshot">
-              <pre class="mono">{{ jsonText(detail?.fx_snapshot) || '-' }}</pre>
-            </el-collapse-item>
-            <el-collapse-item title="request_headers（白名单）" name="request_headers">
-              <pre v-if="!isEmptyJson(detail?.request_headers)" class="mono">{{ jsonText(detail?.request_headers) }}</pre>
-              <span v-else class="hint">无记录（只采集 UA 等白名单头）</span>
-            </el-collapse-item>
-            <el-collapse-item title="debug_payload" name="debug_payload">
-              <pre v-if="!isEmptyJson(detail?.debug_payload)" class="mono">{{ jsonText(detail?.debug_payload) }}</pre>
-              <span v-else class="hint">该密钥未开调试，或记录已过期</span>
-            </el-collapse-item>
-          </el-collapse>
         </template>
         <ErrorState v-else-if="detailError" title="详情加载失败" :message="detailError" @retry="retryDetail" />
         <EmptyState v-else-if="!detailLoading" title="无详情" />
@@ -612,9 +630,11 @@ import { confirmDanger } from '@/utils/confirm'
 import { copyText } from '@/utils/clipboard'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 import { STATUS_GROUP_OPTIONS, useUsageFilters, type TriState } from '@/composables/useUsageFilters'
 import { useUsageOptions } from '@/composables/useUsageOptions'
 
@@ -689,6 +709,7 @@ const firstLoad = computed(() => loading.value && displayRows.value.length === 0
 const listError = ref('')
 /** 响应式：手机端用卡片列表，平板（≤1280）隐藏低优先列 */
 const { isMobile, isCompact, isTablet } = useBreakpoint()
+const { viewMode: listView, isList: showList } = useListView('logs')
 
 // —— 桌面表格列显隐（时间/模型/状态/操作固定） ——
 type LogColKey = 'key' | 'upstream' | 'latency' | 'tokens' | 'cost'
@@ -1211,7 +1232,7 @@ defineExpose({ refresh })
 .quick-more .hint {
   margin: 0;
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   /* 手机上收成一行：筛选入口 + 条件摘要 + 刷新，吸顶也不占屏 */
   .log-quick-filters {
     position: sticky;
@@ -1383,23 +1404,90 @@ defineExpose({ refresh })
 
 
 .json-cards {
-  margin-top: 16px;
+  margin-top: 4px;
+  border-top: 0;
+  border-bottom: 0;
+}
+.json-cards :deep(.el-collapse-item__header) {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--nx-border-subtle);
+  background: transparent;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+}
+.json-cards :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+  background: transparent;
+}
+.json-cards :deep(.el-collapse-item__content) {
+  padding-bottom: 10px;
 }
 
-/* 详情抽屉：request_id 顶栏 + 分组标题 */
+/* 详情抽屉：顶部 request_id 卡 + 分区卡片 */
+.detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .detail-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-bottom: 10px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--nx-border-subtle);
+  padding: 10px 14px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: 16px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
   flex-wrap: wrap;
 }
 .detail-head .rid {
+  flex: 1;
+  min-width: 0;
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-regular);
+  color: var(--nx-text-2);
   word-break: break-all;
+}
+.detail-card {
+  padding: 14px 16px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: 18px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+}
+.detail-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.detail-card-head h3 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: var(--nx-font-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* 分区内描述列表：去掉盒状单元格，改成标签 + 细分隔行 */
+.detail-desc :deep(.el-descriptions__body) {
+  background: transparent;
+}
+.detail-desc :deep(.el-descriptions__cell) {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--nx-border-subtle);
+  vertical-align: top;
+}
+.detail-desc :deep(.el-descriptions__label) {
+  width: 112px;
+  color: var(--nx-text-3);
+  font-weight: 500;
+}
+.detail-desc :deep(.el-descriptions__content) {
+  color: var(--nx-text);
+}
+.detail-desc :deep(.el-descriptions__row:last-child .el-descriptions__cell) {
+  border-bottom: 0;
 }
 .status-cell {
   display: inline-flex;
@@ -1408,12 +1496,6 @@ defineExpose({ refresh })
 }
 .status-cell .has-error {
   cursor: help;
-}
-.group-title {
-  margin: 16px 0 8px;
-  font-size: var(--nx-font-small);
-  font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 .help-icon {
   flex-shrink: 0;

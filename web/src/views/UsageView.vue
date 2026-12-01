@@ -29,12 +29,13 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import OverviewSection from '@/views/usage/OverviewSection.vue'
 import LogsSection from '@/views/usage/LogsSection.vue'
 import UsageFilterBar from '@/views/usage/UsageFilterBar.vue'
 import { useLazySection } from '@/composables/useLazySection'
+import { usePageHeader } from '@/composables/usePageHeader'
 import { useRoute } from 'vue-router'
 
 const overviewRef = ref<InstanceType<typeof OverviewSection> | null>(null)
@@ -44,6 +45,11 @@ const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnch
 const route = useRoute()
 
 const refreshing = ref(false)
+
+const USAGE_HELP = '按时间范围查看请求量、Token、成本与延迟；页面底部可直接排查具体请求。'
+const { setHeader, clearHeader } = usePageHeader()
+setHeader({ help: USAGE_HELP })
+onUnmounted(clearHeader)
 
 onMounted(async () => {
   // 深链/状态徽标直达日志段：跳过懒加载等待，挂载后滚到目标。
@@ -76,7 +82,7 @@ async function refreshAll() {
 
 <style scoped>
 /* 移动端：页头与段头只保留必要信息，把首屏还给筛选与数据 */
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   /* 顶栏已给出页面名；页头在手机上只剩「刷新全部」，与筛选卡刷新重复 */
   .usage-page :deep(.page-head) {
     display: none;
@@ -117,7 +123,7 @@ async function refreshAll() {
   border-top: 1px solid var(--nx-border-subtle);
 }
 
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .usage-section + .usage-section {
     margin-top: var(--nx-space-4);
     padding-top: var(--nx-space-4);

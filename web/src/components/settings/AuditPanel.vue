@@ -13,12 +13,13 @@
       <el-button type="primary" :icon="Search" @click="search">查询</el-button>
       <el-button :icon="Refresh" @click="reset">重置</el-button>
       <div class="spacer" />
+      <ListViewToggle v-model="listView" />
       <span class="hint">管理端操作审计（登录 / 增删改 / 清理等）。</span>
     </div>
 
     <el-card shadow="never" class="section-card">
-      <!-- 手机：卡片列表，时间、管理员与对象信息不再靠列隐藏 -->
-      <div v-if="isMobile" v-loading="loading" class="audit-cards">
+      <!-- 卡片视图：窄屏默认；宽屏可切换，时间、管理员与对象信息更集中 -->
+      <div v-if="showCards" v-loading="loading" class="audit-cards">
         <EmptyState v-if="!rows.length" title="暂无审计日志" description="调整筛选条件或稍后再试" />
         <article v-for="row in rows" :key="row.id" class="audit-card">
           <div class="audit-card-head">
@@ -44,7 +45,7 @@
         <template #empty>
           <EmptyState title="暂无审计日志" description="调整筛选条件或稍后再试" />
         </template>
-        <el-table-column v-if="!isMobile" label="时间" width="170">
+        <el-table-column v-if="!isMobile" label="时间" width="160">
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
         <el-table-column v-if="!isMobile && !isTablet && !isDense" label="管理员" min-width="120">
@@ -65,7 +66,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isMobile && !isCompact" prop="object_type" label="对象类型" min-width="120">
+        <el-table-column v-if="!isMobile && !isCompact && !isTablet" prop="object_type" label="对象类型" min-width="120">
           <template #default="{ row }">
             <span v-if="row.object_type">{{ row.object_type }}</span>
             <span v-else class="muted">—</span>
@@ -83,7 +84,7 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="摘要" width="120" align="center">
+        <el-table-column label="摘要" width="110" align="center">
           <template #default="{ row }">
             <el-button v-if="hasSummary(row)" size="small" link type="primary" @click="showSummary(row)">查看</el-button>
             <span v-else class="muted">—</span>
@@ -122,11 +123,14 @@ import { fmtTime } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
 import CopyText from '@/components/common/CopyText.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 import type { AuditRow } from '@/api/types'
 
 const { isMobile, isCompact, isTablet, isDense } = useBreakpoint()
+const { viewMode: listView, isCard: showCards } = useListView('audit')
 const rows = ref<AuditRow[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -269,6 +273,14 @@ onMounted(load)
   }
   .audit-panel .toolbar > .hint {
     flex: 1 0 100%;
+  }
+}
+
+@media (min-width: 1100px) {
+  .audit-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    align-items: start;
   }
 }
 </style>

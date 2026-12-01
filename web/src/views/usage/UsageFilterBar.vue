@@ -174,7 +174,7 @@ onMounted(() => {
   font-size: var(--nx-font-caption);
   line-height: 1.5;
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .filter-hint {
     display: none;
   }

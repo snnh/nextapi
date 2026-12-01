@@ -8,7 +8,7 @@
     top="4vh"
     :before-close="dirtyGuard.confirmClose"
   >
-    <el-form label-width="110px" @submit.prevent>
+    <el-form label-position="top" @submit.prevent>
       <div class="head-grid">
         <el-form-item label="上游" required>
           <el-select class="w-full" v-model="upstreamId" filterable placeholder="请选择上游" @change="onPairChange">
@@ -330,26 +330,35 @@ defineExpose({ open })
   grid-template-columns: 1fr 1fr;
   column-gap: 18px;
 }
+.head-grid :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-caption);
+  line-height: 1.4;
+}
 .suggest-bar {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 0 0 12px 110px;
+  margin: 0 0 12px;
 }
 .unit-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+  margin-top: 2px;
 }
 .unit-card {
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius);
-  padding: 12px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: 16px;
+  padding: 14px;
   background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
 }
 .unit-card.off {
   background: var(--nx-inset);
+  box-shadow: none;
 }
 .unit-head {
   display: flex;
@@ -400,7 +409,7 @@ defineExpose({ open })
     transform: rotate(360deg);
   }
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .head-grid,
   .unit-grid {
     grid-template-columns: 1fr;

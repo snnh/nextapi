@@ -8,7 +8,7 @@
         @select="onNavSelect"
       />
 
-      <div v-if="!isCompact || !navListOpen" class="models-content">
+      <div v-if="isWide || !navListOpen" class="models-content">
         <!-- 已访问过的子页才挂载（v-show 保留筛选与滚动状态） -->
         <div v-if="visited.has('upstreams')" v-show="activeTab === 'upstreams'">
           <UpstreamsPanel />
@@ -28,14 +28,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Coin, Connection, Operation, Switch } from '@element-plus/icons-vue'
 import SectionNav, { type SectionNavItem } from '@/components/common/SectionNav.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useModelBadges } from '@/composables/useModelBadges'
+import { usePageHeader } from '@/composables/usePageHeader'
 import { pricingApi } from '@/api'
 import UpstreamsPanel from '@/views/models/UpstreamsPanel.vue'
+import { PRICING_DESC } from '@/views/models/pricingCopy'
 import RoutesPanel from '@/views/models/RoutesPanel.vue'
 import AliasesPanel from '@/views/models/AliasesPanel.vue'
 import PricingPanel from '@/views/models/PricingPanel.vue'
@@ -73,7 +75,8 @@ const activeTab = ref<TabKey>('upstreams')
 const visited = reactive(new Set<TabKey>(['upstreams']))
 /** 窄屏：是否停在子页列表（false 时显示当前子页） */
 const navListOpen = ref(true)
-const { isCompact } = useBreakpoint()
+const { isWide, isMobile } = useBreakpoint()
+const { setHeader, clearHeader } = usePageHeader()
 
 function tabFromQuery(): TabKey {
   const raw = route.query.tab
@@ -109,6 +112,40 @@ function onNavSelect(key: string) {
   nextTick(scrollContentTop)
 }
 
+const activeLabel = computed(() => navItems.value.find((item) => item.key === activeTab.value)?.label ?? '')
+
+/** 顶栏说明：与各子页原有的页头说明保持一致 */
+const TAB_HELP: Record<TabKey, string> = {
+  upstreams: '管理实际提供模型的上游。接入后到「模型路由」把上游绑定给对外模型。',
+  routes: '按对外模型名查看可调用情况（上游、价格、别名、健康度），或切到路由视图编辑转发规则。',
+  aliases: '客户端可用别名请求模型，网关按实际模型路由、计费。白名单按实际模型判定；日志保留入口别名与实际模型。',
+  pricing: PRICING_DESC,
+}
+
+/** 窄屏详情态：顶栏显示返回，点击回到子页列表 */
+function backToNavList() {
+  navListOpen.value = true
+  nextTick(scrollContentTop)
+}
+
+watch(
+  [isMobile, navListOpen, activeLabel],
+  () => {
+    if (isMobile.value && !navListOpen.value) {
+      setHeader({
+        title: activeLabel.value,
+        help: TAB_HELP[activeTab.value],
+        back: { label: '返回模型接入', action: backToNavList },
+      })
+    } else {
+      clearHeader()
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(clearHeader)
+
 // 页签同步到 URL（刷新 / 深链 / 分享保持）
 watch(activeTab, (v) => {
   if (route.query.tab === v) return
@@ -140,7 +177,7 @@ onMounted(() => {
     router.replace({ query: q })
   }
   // 窄屏从深链（合法 tab）进入时，直接展示内容而不是分类列表
-  if (isCompact.value && raw === initial) navListOpen.value = false
+  if (!isWide.value && raw === initial) navListOpen.value = false
 })
 </script>
 
@@ -156,9 +193,40 @@ onMounted(() => {
   min-width: 0;
 }
 
-@media (max-width: 1000px) {
+/* 子页统一表面：大圆角、无边框、轻阴影；表格与搜索沿用同一套层级 */
+.models-page :deep(.section-card) {
+  border: 0;
+  border-radius: 24px;
+  box-shadow: var(--nx-shadow-card);
+}
+.models-page :deep(.section-card > .el-card__header) {
+  border-bottom-color: var(--nx-border-subtle);
+}
+.models-page :deep(.search-input .el-input__wrapper) {
+  border-radius: var(--nx-radius-round);
+}
+.models-page :deep(.up-card),
+.models-page :deep(.route-card) {
+  border: 0;
+  border-radius: 18px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+}
+
+@media (max-width: 1099px) {
   .models-layout {
     grid-template-columns: 1fr;
+  }
+}
+
+/* 手机详情态：返回按钮已移到顶栏，正文不再保留整条返回卡 */
+@media (max-width: 839px) {
+  .models-page :deep(.detail-back) {
+    display: none;
+  }
+  /* 页名与说明在顶栏，子页正文不再重复两行说明 */
+  .models-page :deep(.page-desc) {
+    display: none;
   }
 }
 </style>

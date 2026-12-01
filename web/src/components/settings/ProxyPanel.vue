@@ -31,12 +31,13 @@
         class="search-input"
       />
       <div class="spacer" />
+      <ListViewToggle v-model="listView" />
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
     </div>
 
     <el-card shadow="never" class="section-card">
-      <!-- 手机：卡片列表，代理地址、认证与直连名单不再挤在表格列里 -->
-      <div v-if="isNarrow" v-loading="loading" class="proxy-cards">
+      <!-- 卡片视图：窄屏默认；宽屏可切换，代理地址、认证与直连名单更集中 -->
+      <div v-if="showCards" v-loading="loading" class="proxy-cards">
         <EmptyState v-if="!filtered.length" :title="keyword.trim() ? '无匹配的代理' : '暂无代理'">
           <template v-if="!keyword.trim()" #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新建代理</el-button>
@@ -84,7 +85,7 @@
         <template #empty>
           <EmptyState :title="keyword.trim() ? '无匹配的代理' : '暂无代理'" />
         </template>
-        <el-table-column prop="name" label="名称" :min-width="isNarrow ? 120 : 160" :show-overflow-tooltip="!isNarrow">
+        <el-table-column prop="name" label="名称" :min-width="isNarrow ? 100 : 160" :show-overflow-tooltip="!isNarrow">
           <template #default="{ row }">
             {{ row.name }}
             <div v-if="isNarrow" class="sub-line muted">
@@ -97,7 +98,7 @@
             <el-tag :type="kindType(row.kind)" size="small" effect="plain">{{ row.kind }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isNarrow" label="地址" min-width="170">
+        <el-table-column v-if="!isNarrow" label="地址" min-width="150">
           <template #default="{ row }">
             <span class="mono">{{ row.host }}:{{ row.port }}</span>
           </template>
@@ -114,7 +115,7 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="直连名单" min-width="180">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="直连名单" min-width="170">
           <template #default="{ row }">
             <template v-if="row.no_proxy.length">
               <span class="tag-group">
@@ -130,7 +131,7 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="启用" :width="isNarrow ? 66 : 80" align="center">
+        <el-table-column label="启用" :width="isNarrow ? 56 : 80" align="center">
           <template #default="{ row }">
             <el-switch
               :model-value="row.enabled"
@@ -142,7 +143,7 @@
         <!-- 操作列：窄屏不再 fixed（200px 固定列会挤掉名称），按钮收进下拉菜单 -->
         <el-table-column
           label="操作"
-          :width="isNarrow || isTablet ? 88 : 198"
+          :width="isNarrow ? 76 : isTablet ? 88 : 190"
           :fixed="isNarrow || isTablet ? false : 'right'"
         >
           <template #default="{ row }">
@@ -172,7 +173,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="isDense && !isNarrow" class="hint table-note">
+      <div v-if="!showCards && isDense && !isNarrow" class="hint table-note">
         当前宽度已收起用户名、密码与直连名单；编辑代理时可查看完整配置。
       </div>
     </el-card>
@@ -246,10 +247,12 @@
 
 <script setup lang="ts">
 import EmptyState from '@/components/common/EmptyState.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, ArrowDown, InfoFilled, Refresh, Search } from '@element-plus/icons-vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 import { proxyApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { PROXY_KINDS } from '@/utils/consts'
@@ -266,6 +269,7 @@ const toggling = reactive(new Set<string>())
 
 /** 窄屏卡片；平板/密集宽度隐藏次要列，操作列收成下拉菜单 */
 const { isMobile: isNarrow, isTablet, isDense } = useBreakpoint()
+const { viewMode: listView, isCard: showCards } = useListView('proxies')
 
 /** 窄屏操作列下拉菜单分发（桌面端仍是行内按钮） */
 function onRowAction(command: string, row: ProxyOut) {
@@ -695,7 +699,7 @@ onMounted(load)
   flex: 1;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   /* 手机：搜索独占一行，新建与刷新并排，避免三个控件各占一行 */
   .proxy-panel .toolbar .search-input {
     order: -1;
@@ -703,6 +707,14 @@ onMounted(load)
   }
   .proxy-panel .toolbar > .el-button {
     flex: 1 1 0;
+  }
+}
+
+@media (min-width: 1100px) {
+  .proxy-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    align-items: start;
   }
 }
 </style>

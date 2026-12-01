@@ -1,159 +1,200 @@
 <template>
-  <div class="page" v-loading="pageLoading">
-    <div class="page-head">
-      <p class="page-desc">
-        密钥格式为 <span class="mono">sk-nx-…</span>。完整值只在创建或轮换时显示一次，之后无法再查看。
-      </p>
+  <div class="page keys-page" v-loading="pageLoading">
+    <div class="page-head keys-head">
+      <div class="keys-head-copy">
+        <p class="page-desc">
+          密钥格式为 <span class="mono">sk-nx-…</span>，完整值只在创建或轮换时显示一次。
+        </p>
+        <span class="keys-security">
+          <el-icon><Lock /></el-icon>
+          关闭后无法再次查看，请立即保存
+        </span>
+      </div>
       <div class="page-head-actions">
         <el-button type="primary" :icon="Plus" title="新建密钥" aria-label="新建密钥" @click="openCreate">
-          <span v-if="!isNarrow">新建密钥</span>
+          新建密钥
         </el-button>
         <el-button :icon="Refresh" :loading="pageLoading" title="刷新" aria-label="刷新" @click="loadKeys">
-          <span v-if="!isNarrow">刷新</span>
+          刷新
         </el-button>
       </div>
     </div>
 
-    <div class="toolbar">
-      <el-input
-        v-model="searchText"
-        class="search-input"
-        clearable
-        :prefix-icon="Search"
-        placeholder="按名称 / 前缀搜索"
-      />
-      <div class="view-chips" role="group" aria-label="状态筛选">
-        <button
-          v-for="f in statusFilters"
-          :key="f.value"
-          type="button"
-          class="view-chip"
-          :class="{ 'is-active': statusFilter === f.value }"
-          :disabled="f.value !== 'all' && f.count === 0"
-          :aria-pressed="statusFilter === f.value"
-          @click="statusFilter = f.value"
-        >
-          {{ f.label }}<span v-if="f.value !== 'all'" class="chip-count">{{ f.count }}</span>
-        </button>
-      </div>
+    <div class="keys-section-head">
+      <span>密钥概览</span>
+      <span class="keys-section-note">点击卡片筛选</span>
     </div>
 
-    <el-card shadow="never" class="section-card">
-      <ErrorState v-if="listError" :message="`密钥列表加载失败：${listError}`" @retry="loadKeys" />
-      <template v-else>
-        <!-- 首屏：骨架行，避免整页遮罩 -->
-        <div v-if="firstLoad" class="key-skeleton" aria-busy="true" aria-label="密钥加载中">
-          <div v-for="i in 5" :key="i" class="key-skeleton-row">
-            <SkeletonBlock width="150px" height="14" />
-            <SkeletonBlock width="180px" height="13" />
-            <SkeletonBlock :width="i % 2 ? '38%' : '52%'" height="13" />
-          </div>
-        </div>
-        <el-table
-          v-else-if="!isNarrow"
-          :data="pagedKeys"
-          :row-key="(row: ApiKeyRow) => row.id"
-          size="small"
-        >
-          <template #empty>
-            <EmptyState
-              v-if="hasFilter"
-              title="没有匹配的密钥"
-              description="清空搜索或切换状态再试。"
-              :icon="Search"
-            >
-              <template #actions>
-                <el-button @click="clearFilters">清空筛选</el-button>
-              </template>
-            </EmptyState>
-            <EmptyState
-              v-else
-              title="还没有创建密钥"
-              description="创建后即可调用网关；完整密钥只显示一次。"
-              :icon="Key"
-            >
-              <template #actions>
-                <el-button type="primary" :icon="Plus" @click="openCreate">新建密钥</el-button>
-              </template>
-            </EmptyState>
-          </template>
+    <section class="key-overview" aria-label="密钥概览与状态筛选">
+      <button
+        v-for="f in statusFilters"
+        :key="f.value"
+        type="button"
+        class="key-overview-tile"
+        :class="[`tone-${f.tone}`, { 'is-active': statusFilter === f.value }]"
+        :disabled="f.value !== 'all' && f.count === 0 && statusFilter !== f.value"
+        :aria-pressed="statusFilter === f.value"
+        @click="statusFilter = f.value"
+      >
+        <span class="key-overview-icon"><el-icon><component :is="f.icon" /></el-icon></span>
+        <span class="key-overview-label">{{ f.label }}</span>
+        <strong class="key-overview-value">{{ f.count }}</strong>
+        <span class="key-overview-hint">{{ f.hint }}</span>
+      </button>
+    </section>
 
-          <!-- 密钥：前缀是唯一标识（主行），名称与配置折到副行 -->
-          <el-table-column label="密钥" :min-width="isTablet ? 200 : 260">
-            <template #default="{ row }">
-              <div class="key-head">
+    <div class="keys-section-head">
+      <span>密钥列表</span>
+      <span class="keys-section-note">{{ filteredKeys.length }} / {{ keys.length }} 个</span>
+    </div>
+
+    <div class="keys-toolbar">
+      <el-input
+        v-model="searchText"
+        class="keys-search"
+        clearable
+        :prefix-icon="Search"
+        placeholder="按名称或密钥前缀搜索"
+      />
+      <span class="spacer" />
+      <el-button v-if="hasFilter" link type="primary" @click="clearFilters">清除筛选</el-button>
+      <ListViewToggle v-model="listView" />
+    </div>
+
+    <section v-if="listError" class="keys-surface keys-error">
+      <ErrorState :message="`密钥列表加载失败：${listError}`" @retry="loadKeys" />
+    </section>
+
+    <template v-else>
+      <div v-if="firstLoad && showCards" class="key-grid" aria-busy="true" aria-label="密钥加载中">
+        <article v-for="i in 6" :key="i" class="key-card is-skeleton">
+          <div class="key-card__top">
+            <SkeletonBlock width="40px" height="40px" radius="14px" />
+            <div class="key-skeleton-lines">
+              <SkeletonBlock width="58%" height="16" />
+              <SkeletonBlock width="42%" height="12" />
+            </div>
+          </div>
+          <SkeletonBlock width="72%" height="12" />
+          <div class="key-skeleton-metrics">
+            <SkeletonBlock v-for="n in 4" :key="n" height="34" radius="10px" />
+          </div>
+          <div class="key-skeleton-foot">
+            <SkeletonBlock width="80px" height="24" radius="8px" />
+            <SkeletonBlock width="120px" height="24" radius="8px" />
+          </div>
+        </article>
+      </div>
+
+      <section v-else-if="firstLoad" class="keys-surface keys-list-skeleton" aria-busy="true" aria-label="密钥加载中">
+        <div v-for="i in 6" :key="i" class="key-list-skeleton-row">
+          <div class="key-skeleton-lines">
+            <SkeletonBlock width="38%" height="15" />
+            <SkeletonBlock width="24%" height="12" />
+          </div>
+          <SkeletonBlock width="18%" height="12" />
+          <SkeletonBlock width="12%" height="12" />
+          <SkeletonBlock width="64px" height="24" radius="8px" />
+        </div>
+      </section>
+
+      <section v-else-if="!pagedKeys.length" class="keys-surface keys-empty">
+        <EmptyState
+          v-if="hasFilter"
+          title="没有匹配的密钥"
+          description="清空搜索或切换状态再试。"
+          :icon="Search"
+        >
+          <template #actions>
+            <el-button @click="clearFilters">清空筛选</el-button>
+          </template>
+        </EmptyState>
+        <EmptyState
+          v-else
+          title="还没有创建密钥"
+          description="创建后即可调用网关；完整密钥只显示一次。"
+          :icon="Key"
+        >
+          <template #actions>
+            <el-button type="primary" :icon="Plus" @click="openCreate">新建密钥</el-button>
+          </template>
+        </EmptyState>
+      </section>
+
+      <template v-else>
+        <div v-if="showCards" class="key-grid">
+          <article
+            v-for="row in pagedKeys"
+            :key="row.id"
+            class="key-card"
+            :class="`is-${keyStatus(row)}`"
+          >
+            <div class="key-card__top">
+              <span class="key-avatar"><el-icon><Key /></el-icon></span>
+              <div class="key-card__identity">
+                <div class="key-card__name-row">
+                  <h3 class="key-card__name" :title="rowName(row)">{{ rowName(row) }}</h3>
+                  <StatusTag :label="statusLabel(row)" :tone="statusTone(row)" />
+                  <StatusTag v-if="rotatingId === row.id" label="轮换中" tone="info" />
+                </div>
                 <button
                   type="button"
                   class="key-prefix mono"
-                  title="点击复制前缀"
+                  :title="`复制前缀 ${row.prefix}`"
                   @click="onRowAction('copy', row)"
-                >{{ row.prefix }}</button>
-                <el-tag v-if="keyStatus(row) === 'expired'" size="small" type="danger" effect="plain">已过期</el-tag>
-                <el-tag v-if="rotatingId === row.id" size="small" type="info" effect="plain">轮换中</el-tag>
+                >
+                  <span>{{ row.prefix }}</span>
+                  <el-icon><CopyDocument /></el-icon>
+                </button>
               </div>
-              <div class="key-title">{{ row.name && row.name.trim() ? row.name : '(未命名)' }}</div>
-              <div class="meta-list key-meta">
-                <span class="meta-item">{{ modelsSummary(row) }}</span>
-                <span v-if="row.quota_limit != null" class="meta-item">{{ quotaText(row) }}</span>
-                <span v-if="row.debug_enabled" class="meta-item">调试开启</span>
-                <span v-if="row.expires_at" class="meta-item">{{ fmtTime(row.expires_at) }} 到期</span>
-              </div>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="启用" :width="isNarrow ? 70 : isTablet ? 56 : 80" align="center">
-            <template #default="{ row }">
               <el-switch
                 v-model="row.enabled"
+                class="key-card__switch"
                 :loading="togglingSet.has(row.id)"
                 :aria-label="`启用密钥 ${row.name || row.prefix}`"
                 @change="(val: boolean) => toggleEnabled(row, val)"
               />
-            </template>
-          </el-table-column>
+            </div>
 
-          <el-table-column v-if="!isNarrow" label="限流" :width="isTablet ? 130 : 150">
-            <template #default="{ row }">
-              <span>{{ rateText(row) }}</span>
-            </template>
-          </el-table-column>
+            <div class="key-card__models">
+              <span class="key-card__caption">模型</span>
+              <div class="model-chips">
+                <span v-if="!row.models?.length" class="model-chip is-all">全部模型</span>
+                <span v-for="m in visibleModels(row)" :key="m" class="model-chip" :title="m">{{ m }}</span>
+                <span v-if="hiddenModelCount(row)" class="model-chip is-more">+{{ hiddenModelCount(row) }}</span>
+              </div>
+            </div>
 
-          <el-table-column v-if="!isNarrow && !isTablet" label="配额" min-width="170">
-            <template #default="{ row }">
-              <span v-if="row.quota_limit != null">{{ quotaText(row) }}</span>
-              <span v-else>—</span>
-            </template>
-          </el-table-column>
+            <div class="key-metrics">
+              <div class="key-metric">
+                <span class="key-metric__label">限流</span>
+                <strong class="key-metric__value" :title="rateText(row)">{{ rateText(row) }}</strong>
+              </div>
+              <div class="key-metric">
+                <span class="key-metric__label">配额</span>
+                <strong class="key-metric__value" :title="quotaText(row)">{{ quotaText(row) }}</strong>
+              </div>
+              <div class="key-metric">
+                <span class="key-metric__label">最近使用</span>
+                <strong class="key-metric__value" :title="fmtTime(row.last_used_at)">{{ shortTime(row.last_used_at) }}</strong>
+              </div>
+              <div class="key-metric">
+                <span class="key-metric__label">到期</span>
+                <strong
+                  class="key-metric__value"
+                  :class="expiryClass(row)"
+                  :title="row.expires_at ? fmtTime(row.expires_at) : '永不过期'"
+                >{{ row.expires_at ? shortTime(row.expires_at) : '永不过期' }}</strong>
+              </div>
+            </div>
 
-          <el-table-column v-if="!isNarrow && !isTablet" label="最近使用" width="180">
-            <template #default="{ row }">{{ fmtTime(row.last_used_at) }}</template>
-          </el-table-column>
-
-          <!-- 操作：桌面编辑 + 更多；平板/手机收进下拉 -->
-          <el-table-column
-            label="操作"
-            :width="isNarrow || isTablet ? 88 : 150"
-            :fixed="isNarrow ? false : 'right'"
-          >
-            <template #default="{ row }">
-              <el-dropdown
-                v-if="isNarrow || isTablet"
-                trigger="click"
-                @command="(c: string) => onRowAction(c, row)"
-              >
-                <el-button size="small">
-                  操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
-                </el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                    <el-dropdown-item command="rotate">轮换</el-dropdown-item>
-                    <el-dropdown-item command="copy">复制前缀</el-dropdown-item>
-                    <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-              <RowActions v-else label="密钥操作">
+            <div class="key-card__foot">
+              <div class="key-flags">
+                <span v-if="row.debug_enabled" class="key-flag">调试开启</span>
+                <span v-if="row.allow_upstream_passthrough" class="key-flag">上游透传</span>
+                <span v-if="isExpiringSoon(row.expires_at)" class="key-flag is-warning">即将到期</span>
+              </div>
+              <div class="key-card__actions">
                 <el-button size="small" @click="openEdit(row)">编辑</el-button>
                 <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
                   <el-button size="small">
@@ -167,94 +208,134 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-              </RowActions>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <!-- 手机：卡片列表（前缀 + 状态 + 名称 + 关键配置 + 启用开关） -->
-        <div v-else class="key-cards">
-          <EmptyState
-            v-if="!pagedKeys.length && hasFilter"
-            title="没有匹配的密钥"
-            description="清空搜索或切换状态再试。"
-            :icon="Search"
-          >
-            <template #actions>
-              <el-button @click="clearFilters">清空筛选</el-button>
-            </template>
-          </EmptyState>
-          <EmptyState
-            v-else-if="!pagedKeys.length"
-            title="还没有创建密钥"
-            description="创建后即可调用网关；完整密钥只显示一次。"
-            :icon="Key"
-          >
-            <template #actions>
-              <el-button type="primary" :icon="Plus" @click="openCreate">新建密钥</el-button>
-            </template>
-          </EmptyState>
-          <article v-for="row in pagedKeys" :key="row.id" class="key-card">
-            <div class="key-card-head">
-              <button
-                type="button"
-                class="key-prefix mono"
-                title="点击复制前缀"
-                @click="onRowAction('copy', row)"
-              >{{ row.prefix }}</button>
-              <el-tag v-if="keyStatus(row) === 'expired'" size="small" type="danger" effect="plain">已过期</el-tag>
-              <el-tag v-if="rotatingId === row.id" size="small" type="info" effect="plain">轮换中</el-tag>
-              <span class="spacer" />
-              <el-switch
-                v-model="row.enabled"
-                size="small"
-                :loading="togglingSet.has(row.id)"
-                :aria-label="`启用密钥 ${row.name || row.prefix}`"
-                @change="(val: boolean) => toggleEnabled(row, val)"
-              />
-            </div>
-            <div class="key-card-title">{{ row.name && row.name.trim() ? row.name : '(未命名)' }}</div>
-            <div class="key-card-meta">
-              <span>{{ modelsSummary(row) }}</span>
-              <span>{{ rateText(row) }}</span>
-              <span v-if="row.quota_limit != null">{{ quotaText(row) }}</span>
-              <span v-if="row.debug_enabled">调试开启</span>
-              <span v-if="row.expires_at">{{ fmtTime(row.expires_at) }} 到期</span>
-            </div>
-            <div class="key-card-foot">
-              <span class="hint">最近使用 {{ fmtTime(row.last_used_at) }}</span>
-              <div class="spacer" />
-              <el-button size="small" @click="openEdit(row)">编辑</el-button>
-              <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
-                <el-button size="small">
-                  更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
-                </el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="rotate">轮换</el-dropdown-item>
-                    <el-dropdown-item command="copy">复制前缀</el-dropdown-item>
-                    <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
+              </div>
             </div>
           </article>
         </div>
 
-        <TablePager
-          v-model:page="currentPage"
-          v-model:size="pageSize"
-          :total="filteredKeys.length"
-          :page-sizes="[10, 20, 50]"
-        />
+        <section v-else class="keys-surface keys-list">
+          <el-table :data="pagedKeys" size="small" row-key="id" class="keys-table">
+            <el-table-column label="密钥" :min-width="isNarrow ? 136 : 220">
+              <template #default="{ row }">
+                <div class="keys-table-name">
+                  <strong :title="rowName(row)">{{ rowName(row) }}</strong>
+                  <StatusTag :label="statusLabel(row)" :tone="statusTone(row)" />
+                  <StatusTag v-if="rotatingId === row.id" label="轮换中" tone="info" />
+                </div>
+                <button
+                  type="button"
+                  class="key-prefix mono"
+                  :title="`复制前缀 ${row.prefix}`"
+                  @click="onRowAction('copy', row)"
+                >
+                  <span>{{ row.prefix }}</span>
+                  <el-icon><CopyDocument /></el-icon>
+                </button>
+                <div
+                  v-if="row.debug_enabled || row.allow_upstream_passthrough || isExpiringSoon(row.expires_at)"
+                  class="key-flags keys-table-flags"
+                >
+                  <span v-if="row.debug_enabled" class="key-flag">调试开启</span>
+                  <span v-if="row.allow_upstream_passthrough" class="key-flag">上游透传</span>
+                  <span v-if="isExpiringSoon(row.expires_at)" class="key-flag is-warning">即将到期</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isNarrow" label="模型" min-width="180">
+              <template #default="{ row }">
+                <div class="model-chips">
+                  <span v-if="!row.models?.length" class="model-chip is-all">全部模型</span>
+                  <span v-for="m in visibleModels(row)" :key="m" class="model-chip" :title="m">{{ m }}</span>
+                  <span v-if="hiddenModelCount(row)" class="model-chip is-more">+{{ hiddenModelCount(row) }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isNarrow && !isCompact" label="限流 / 配额" min-width="190">
+              <template #default="{ row }">
+                <div class="keys-table-limits">
+                  <span :title="rateText(row)"><span class="hint">限流 </span>{{ rateText(row) }}</span>
+                  <span :title="quotaText(row)"><span class="hint">配额 </span>{{ quotaText(row) }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isNarrow && !isTablet" label="最近使用" width="120">
+              <template #default="{ row }">
+                <span :title="fmtTime(row.last_used_at)">{{ shortTime(row.last_used_at) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isNarrow && !isTablet" label="到期" width="120">
+              <template #default="{ row }">
+                <span
+                  :class="expiryClass(row)"
+                  :title="row.expires_at ? fmtTime(row.expires_at) : '永不过期'"
+                >{{ row.expires_at ? shortTime(row.expires_at) : '永不过期' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="启用" :width="isNarrow ? 56 : 76" align="center">
+              <template #default="{ row }">
+                <el-switch
+                  v-model="row.enabled"
+                  :loading="togglingSet.has(row.id)"
+                  :aria-label="`启用密钥 ${row.name || row.prefix}`"
+                  @change="(val: boolean) => toggleEnabled(row, val)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" :width="isNarrow ? 76 : 154" align="right">
+              <template #default="{ row }">
+                <el-dropdown
+                  v-if="isNarrow"
+                  trigger="click"
+                  @command="(c: string) => onRowAction(c, row)"
+                >
+                  <el-button size="small">
+                    操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                      <el-dropdown-item command="rotate">轮换</el-dropdown-item>
+                      <el-dropdown-item command="copy">复制前缀</el-dropdown-item>
+                      <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <template v-else>
+                  <el-button size="small" @click="openEdit(row)">编辑</el-button>
+                  <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
+                    <el-button size="small">
+                      更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="rotate">轮换</el-dropdown-item>
+                        <el-dropdown-item command="copy">复制前缀</el-dropdown-item>
+                        <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </template>
+              </template>
+            </el-table-column>
+          </el-table>
+        </section>
+
+        <div class="keys-pager">
+          <TablePager
+            v-model:page="currentPage"
+            v-model:size="pageSize"
+            :total="filteredKeys.length"
+            :page-sizes="[10, 20, 50]"
+          />
+        </div>
       </template>
-    </el-card>
+    </template>
 
     <!-- 新建 / 编辑弹窗 -->
     <el-dialog
       v-model="dialogVisible"
       :title="dialogTitle"
-      class="dlg-wide long-form"
+      class="dlg-wide long-form keys-dialog"
       :close-on-click-modal="false"
       :close-on-press-escape="!showingSecret"
       :show-close="!showingSecret"
@@ -265,153 +346,222 @@
       <!-- 完整 Key 展示（创建/轮换成功） -->
       <template v-if="secretKey">
         <div class="secret-view">
-          <el-alert
-            type="error"
-            :closable="false"
-            show-icon
-            title="请保存完整密钥"
-            description="关闭后无法再次查看，请先复制保存。"
-          />
-          <div class="secret-key mono">{{ secretKey }}</div>
+          <div class="secret-hero">
+            <span class="secret-hero-icon"><el-icon><Key /></el-icon></span>
+            <div>
+              <h3>密钥已生成</h3>
+              <p>这是唯一一次显示完整密钥，关闭后无法再次查看。</p>
+            </div>
+          </div>
+
+          <div class="secret-key-panel">
+            <div class="secret-key-main">
+              <span class="secret-key-label">API KEY</span>
+              <div class="secret-key mono">{{ secretKey }}</div>
+            </div>
+            <el-button type="primary" :icon="CopyDocument" @click="copySecret">复制密钥</el-button>
+          </div>
+
           <div class="secret-actions">
-            <el-button type="primary" :icon="CopyDocument" @click="copySecret">一键复制密钥</el-button>
             <el-button :icon="CopyDocument" @click="copyCurl">复制调用示例</el-button>
           </div>
 
-          <el-divider content-position="left">调用信息</el-divider>
-          <el-descriptions :column="1" border size="small" class="secret-desc">
-            <el-descriptions-item label="网关地址">
-              <CopyText :text="gatewayAddr" />
-            </el-descriptions-item>
-            <el-descriptions-item label="模型名">
-              填写「模型」页中的对外模型名（如 <span class="mono">gpt-4o-mini</span>），别名同样可用
-            </el-descriptions-item>
-          </el-descriptions>
-          <pre class="code">{{ curlExample }}</pre>
-          <div class="hint">
+          <section class="secret-info">
+            <div class="form-section-head">
+              <div>
+                <h3>调用信息</h3>
+                <p>OpenAI / Anthropic / Gemini SDK 均可直接使用</p>
+              </div>
+            </div>
+            <el-descriptions :column="1" border size="small" class="secret-desc">
+              <el-descriptions-item label="网关地址">
+                <CopyText :text="gatewayAddr" />
+              </el-descriptions-item>
+              <el-descriptions-item label="模型名">
+                填写「模型」页中的对外模型名（如 <span class="mono">gpt-4o-mini</span>），别名同样可用
+              </el-descriptions-item>
+            </el-descriptions>
+            <pre class="code">{{ curlExample }}</pre>
+          </section>
+
+          <p class="hint">
             兼容 OpenAI / Anthropic / Gemini 官方 SDK：base_url 填网关地址，api_key 填本密钥。
-          </div>
+          </p>
         </div>
       </template>
 
       <!-- 表单（新建 / 编辑） -->
-      <el-form v-else ref="formRef" :model="form" :rules="rules" label-width="130px" @submit.prevent>
-        <el-divider content-position="left">基本信息</el-divider>
-
-        <el-form-item label="名称">
-          <el-input v-model="form.name" placeholder="名称（可留空）" clearable />
-        </el-form-item>
-
-        <el-form-item v-if="isEdit" label="启用">
-          <el-switch v-model="form.enabled" />
-        </el-form-item>
-
-        <el-divider content-position="left">模型与限流</el-divider>
-
-        <el-form-item label="模型白名单">
-          <el-input
-            v-model="form.modelsText"
-            type="textarea"
-            :rows="3"
-            :disabled="form.modelsClear"
-            :placeholder="
-              isEdit
-                ? '每行一个模型，支持 * 通配；留空则保持原有白名单'
-                : '每行一个模型，支持 * 通配；留空表示不限制'
-            "
-          />
-          <el-checkbox v-if="isEdit" v-model="form.modelsClear">清除模型白名单（恢复全部模型）</el-checkbox>
-        </el-form-item>
-
-        <el-form-item label="速率限制">
-          <div class="rate-row">
-            <span class="rate-label">RPM</span>
-            <el-input-number v-model="form.rpm" :min="0" :precision="0" :step="1" :controls="false" placeholder="留空不限" />
-          </div>
-          <div class="rate-row" style="margin-top: 8px">
-            <span class="rate-label">TPM</span>
-            <el-input-number v-model="form.tpm" :min="0" :precision="0" :step="1" :controls="false" placeholder="留空不限" />
-          </div>
-        </el-form-item>
-
-        <el-divider content-position="left">配额与时效</el-divider>
-
-        <el-form-item label="用量上限" prop="quota_limit">
-          <div v-if="form.quotaClear" class="hint">已清除（不限），如需重新设置请取消勾选「清除配额」。</div>
-          <template v-else>
-            <div class="rate-row">
-              <el-input-number v-model="form.quota_limit" :min="0" :precision="0" :step="1000" :controls="false" placeholder="留空 = 不限" />
-              <el-select v-model="form.quota_unit" class="quota-select" placeholder="单位">
-                <el-option v-for="o in QUOTA_UNIT_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
-              </el-select>
-              <el-select v-model="form.quota_window" class="quota-select" placeholder="窗口">
-                <el-option v-for="o in QUOTA_WINDOW_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
-              </el-select>
+      <el-form
+        v-else
+        ref="formRef"
+        :model="form"
+        :rules="rules"
+        label-position="top"
+        class="keys-form"
+        @submit.prevent
+      >
+        <section class="form-section">
+          <div class="form-section-head">
+            <div>
+              <h3>基本信息</h3>
+              <p>用于识别密钥与管理当前状态</p>
             </div>
-            <div class="hint">设置上限时需同时选择单位和窗口；清空上限即不限。</div>
-          </template>
-          <el-checkbox v-if="isEdit" v-model="form.quotaClear">清除配额（不限）</el-checkbox>
-        </el-form-item>
+          </div>
+          <el-form-item label="名称">
+            <el-input v-model="form.name" placeholder="名称（可留空）" clearable />
+          </el-form-item>
+          <el-form-item v-if="isEdit" label="启用">
+            <div class="switch-line">
+              <el-switch v-model="form.enabled" />
+              <span class="form-hint">关闭后该密钥的调用会立即被拒绝</span>
+            </div>
+          </el-form-item>
+        </section>
 
-        <el-form-item label="到期时间">
-          <el-date-picker
-            v-model="form.expires_at"
-            type="datetime"
-            value-format="YYYY-MM-DD HH:mm:ss"
-            :disabled="form.expiresClear"
-            :disabled-date="disablePastDate"
-            placeholder="留空 = 永不过期"
-            class="date-field"
-          />
-          <el-checkbox v-if="isEdit" v-model="form.expiresClear">清除到期时间（永不过期）</el-checkbox>
-        </el-form-item>
-
-        <el-collapse v-model="advancedOpen" class="advanced-collapse">
-          <el-collapse-item name="passthrough">
-            <template #title>
-              <span class="collapse-title">透传授权</span>
-              <span class="collapse-hint">低频：仅在允许 /v1/upstream 透传时配置</span>
-            </template>
-            <el-form-item label="允许上游透传">
-              <el-switch v-model="form.allow_upstream_passthrough" />
-            </el-form-item>
-
-            <el-form-item label="透传上游">
-              <el-input
-                v-model="form.passthroughText"
-                type="textarea"
-                :rows="3"
-                :disabled="form.passthroughClear"
-                placeholder="每行一个上游名，用于 /v1/upstream/{name} 透传"
+        <section class="form-section">
+          <div class="form-section-head">
+            <div>
+              <h3>模型与限流</h3>
+              <p>控制可访问的模型范围与请求频率</p>
+            </div>
+          </div>
+          <el-form-item label="模型白名单">
+            <el-input
+              v-model="form.modelsText"
+              type="textarea"
+              :rows="3"
+              :disabled="form.modelsClear"
+              :placeholder="
+                isEdit
+                  ? '每行一个模型，支持 * 通配；留空则保持原有白名单'
+                  : '每行一个模型，支持 * 通配；留空表示不限制'
+              "
+            />
+            <p class="form-hint">支持 * 通配，每行一个；留空表示不限制。</p>
+            <el-checkbox v-if="isEdit" v-model="form.modelsClear">清除模型白名单（恢复全部模型）</el-checkbox>
+          </el-form-item>
+          <div class="form-grid">
+            <el-form-item label="RPM 限制">
+              <el-input-number
+                v-model="form.rpm"
+                class="w-full"
+                :min="0"
+                :precision="0"
+                :step="1"
+                :controls="false"
+                placeholder="留空不限"
               />
-              <el-checkbox v-if="isEdit" v-model="form.passthroughClear">清除透传上游</el-checkbox>
             </el-form-item>
-          </el-collapse-item>
-          <el-collapse-item name="debug">
-            <template #title>
-              <span class="collapse-title">调试记录</span>
-              <span class="collapse-hint">完整记录请求/响应，到期自动关闭</span>
-            </template>
-            <el-form-item label="调试模式">
-              <el-switch v-model="form.debug_enabled" />
-            </el-form-item>
-
-            <el-form-item label="调试到期">
-              <el-date-picker
-                v-model="form.debug_expires_at"
-                type="datetime"
-                value-format="YYYY-MM-DD HH:mm:ss"
-                :disabled-date="disablePastDate"
-                placeholder="可清空；到期自动关闭"
-                class="date-field"
+            <el-form-item label="TPM 限制">
+              <el-input-number
+                v-model="form.tpm"
+                class="w-full"
+                :min="0"
+                :precision="0"
+                :step="1"
+                :controls="false"
+                placeholder="留空不限"
               />
-              <div class="hint w-full">
-                完整记录请求与响应（已脱敏），到期自动关闭。
+            </el-form-item>
+          </div>
+        </section>
+
+        <section class="form-section">
+          <div class="form-section-head">
+            <div>
+              <h3>配额与时效</h3>
+              <p>设置用量上限与密钥有效期</p>
+            </div>
+          </div>
+          <el-form-item label="用量上限" prop="quota_limit">
+            <div v-if="form.quotaClear" class="form-hint">已清除（不限），如需重新设置请取消勾选「清除配额」。</div>
+            <template v-else>
+              <div class="field-row">
+                <el-input-number
+                  v-model="form.quota_limit"
+                  class="quota-limit"
+                  :min="0"
+                  :precision="0"
+                  :step="1000"
+                  :controls="false"
+                  placeholder="留空 = 不限"
+                />
+                <el-select v-model="form.quota_unit" class="quota-select" placeholder="单位">
+                  <el-option v-for="o in QUOTA_UNIT_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+                </el-select>
+                <el-select v-model="form.quota_window" class="quota-select" placeholder="窗口">
+                  <el-option v-for="o in QUOTA_WINDOW_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
+                </el-select>
               </div>
-            </el-form-item>
-          </el-collapse-item>
-        </el-collapse>
+              <p class="form-hint">设置上限时需同时选择单位和窗口；清空上限即不限。</p>
+            </template>
+            <el-checkbox v-if="isEdit" v-model="form.quotaClear">清除配额（不限）</el-checkbox>
+          </el-form-item>
 
+          <el-form-item label="到期时间">
+            <el-date-picker
+              v-model="form.expires_at"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              :disabled="form.expiresClear"
+              :disabled-date="disablePastDate"
+              placeholder="留空 = 永不过期"
+              class="date-field"
+            />
+            <el-checkbox v-if="isEdit" v-model="form.expiresClear">清除到期时间（永不过期）</el-checkbox>
+          </el-form-item>
+        </section>
+
+        <section class="form-section is-advanced">
+          <el-collapse v-model="advancedOpen" class="advanced-collapse">
+            <el-collapse-item name="passthrough">
+              <template #title>
+                <span class="collapse-title">透传授权</span>
+                <span class="collapse-hint">低频：仅在允许 /v1/upstream 透传时配置</span>
+              </template>
+              <el-form-item label="允许上游透传">
+                <div class="switch-line">
+                  <el-switch v-model="form.allow_upstream_passthrough" />
+                  <span class="form-hint">开启后可按下方名单调用 /v1/upstream/{name}</span>
+                </div>
+              </el-form-item>
+
+              <el-form-item label="透传上游">
+                <el-input
+                  v-model="form.passthroughText"
+                  type="textarea"
+                  :rows="3"
+                  :disabled="form.passthroughClear"
+                  placeholder="每行一个上游名，用于 /v1/upstream/{name} 透传"
+                />
+                <el-checkbox v-if="isEdit" v-model="form.passthroughClear">清除透传上游</el-checkbox>
+              </el-form-item>
+            </el-collapse-item>
+            <el-collapse-item name="debug">
+              <template #title>
+                <span class="collapse-title">调试记录</span>
+                <span class="collapse-hint">完整记录请求/响应，到期自动关闭</span>
+              </template>
+              <el-form-item label="调试模式">
+                <div class="switch-line">
+                  <el-switch v-model="form.debug_enabled" />
+                  <span class="form-hint">完整记录请求与响应（已脱敏），到期自动关闭。</span>
+                </div>
+              </el-form-item>
+
+              <el-form-item label="调试到期">
+                <el-date-picker
+                  v-model="form.debug_expires_at"
+                  type="datetime"
+                  value-format="YYYY-MM-DD HH:mm:ss"
+                  :disabled-date="disablePastDate"
+                  placeholder="可清空；到期自动关闭"
+                  class="date-field"
+                />
+              </el-form-item>
+            </el-collapse-item>
+          </el-collapse>
+        </section>
       </el-form>
 
       <template #footer>
@@ -429,10 +579,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { ArrowDown, CopyDocument, Key, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, CircleCheck, CircleClose, Clock, CopyDocument, Key, Lock, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { keyApi } from '@/api'
 import { errMsg } from '@/api/http'
@@ -443,12 +593,15 @@ import { QUOTA_UNIT_LABELS, QUOTA_WINDOW_LABELS } from '@/utils/consts'
 import { gatewayBase } from '@/utils/base'
 import { fmtInt, fmtMoney, fmtTime, fmtTokens } from '@/utils/format'
 import CopyText from '@/components/common/CopyText.vue'
+import { usePageHeader } from '@/composables/usePageHeader'
+import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useListView } from '@/composables/useListView'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
-import RowActions from '@/components/common/RowActions.vue'
+import StatusTag from '@/components/common/StatusTag.vue'
 import TablePager from '@/components/common/TablePager.vue'
-import { useBreakpoint } from '@/composables/useBreakpoint'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
+import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import type { ApiKeyRow, KeyCreateReq, QuotaUnit, QuotaWindow } from '@/api/types'
 
 /** 更新写体：KeyCreateReq 冻结类型未含 enabled，但契约 §4.3 要求行内/编辑启用开关走 PUT enabled */
@@ -462,6 +615,8 @@ const router = useRouter()
 const togglingSet = reactive(new Set<string>())
 const deletingSet = reactive(new Set<string>())
 const rotatingId = ref('')
+const { isMobile: isNarrow, isCompact, isTablet } = useBreakpoint()
+const { viewMode: listView, isCard: showCards } = useListView('keys', 'card')
 
 // —— 搜索 + 客户端分页 ——
 const searchText = ref('')
@@ -469,10 +624,10 @@ type StatusFilter = 'all' | 'enabled' | 'disabled' | 'expired'
 const statusFilter = ref<StatusFilter>('all')
 const currentPage = ref(1)
 const pageSize = ref(10)
-/** 断点：桌面完整列 / 平板隐藏配额与最近使用 / 窄屏卡片式三列 */
-const { isMobile: isNarrow, isTablet } = useBreakpoint()
 
-/** 窄屏操作列下拉菜单分发（桌面端仍是行内按钮） */
+type StatusTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+
+/** 卡片「更多」菜单分发 */
 function onRowAction(command: string, row: ApiKeyRow) {
   if (command === 'edit') openEdit(row)
   else if (command === 'rotate') rotateKey(row)
@@ -505,10 +660,10 @@ const statusFilters = computed(() => {
   const counts = { all: keys.value.length, enabled: 0, disabled: 0, expired: 0 }
   for (const r of keys.value) counts[keyStatus(r)]++
   return [
-    { value: 'all' as const, label: '全部', count: counts.all },
-    { value: 'enabled' as const, label: '启用', count: counts.enabled },
-    { value: 'disabled' as const, label: '停用', count: counts.disabled },
-    { value: 'expired' as const, label: '已过期', count: counts.expired },
+    { value: 'all' as const, label: '全部密钥', count: counts.all, tone: 'info' as StatusTone, icon: Key, hint: '当前密钥总数' },
+    { value: 'enabled' as const, label: '启用中', count: counts.enabled, tone: 'success' as StatusTone, icon: CircleCheck, hint: '可正常调用' },
+    { value: 'disabled' as const, label: '已停用', count: counts.disabled, tone: 'neutral' as StatusTone, icon: CircleClose, hint: '调用会被拒绝' },
+    { value: 'expired' as const, label: '已过期', count: counts.expired, tone: 'danger' as StatusTone, icon: Clock, hint: '需轮换或延期' },
   ]
 })
 
@@ -519,10 +674,44 @@ function clearFilters() {
   statusFilter.value = 'all'
 }
 
-function modelsSummary(row: ApiKeyRow): string {
-  const models = row.models ?? []
-  if (!models.length) return '全部模型'
-  return models.length > 2 ? `${models.slice(0, 2).join(' · ')} +${models.length - 2}` : models.join(' · ')
+function statusLabel(row: ApiKeyRow): string {
+  const status = keyStatus(row)
+  if (status === 'expired') return '已过期'
+  return status === 'enabled' ? '启用中' : '已停用'
+}
+
+function statusTone(row: ApiKeyRow): StatusTone {
+  const status = keyStatus(row)
+  if (status === 'expired') return 'danger'
+  return status === 'enabled' ? 'success' : 'neutral'
+}
+
+function visibleModels(row: ApiKeyRow): string[] {
+  return (row.models ?? []).slice(0, 3)
+}
+
+function hiddenModelCount(row: ApiKeyRow): number {
+  return Math.max(0, (row.models?.length ?? 0) - 3)
+}
+
+function shortTime(iso?: string | null): string {
+  if (!iso) return '-'
+  const d = dayjs(iso)
+  return d.isValid() ? d.format('YYYY-MM-DD') : '-'
+}
+
+/** 7 天内到期：卡片用警示色，避免用户错过轮换窗口 */
+function isExpiringSoon(iso?: string | null): boolean {
+  if (!iso) return false
+  const d = dayjs(iso)
+  if (!d.isValid() || d.isBefore(dayjs())) return false
+  return d.diff(dayjs(), 'day') <= 7
+}
+
+function expiryClass(row: ApiKeyRow): string {
+  if (keyStatus(row) === 'expired') return 'is-danger'
+  if (isExpiringSoon(row.expires_at)) return 'is-warning'
+  return ''
 }
 
 const pagedKeys = computed<ApiKeyRow[]>(() => {
@@ -679,6 +868,12 @@ async function loadKeys() {
   }
 }
 
+const KEYS_HELP =
+  '密钥格式为 sk-nx-…，完整值只在创建或轮换时显示一次；关闭后无法再次查看，请立即保存。'
+const { setHeader, clearHeader } = usePageHeader()
+setHeader({ help: KEYS_HELP })
+onUnmounted(clearHeader)
+
 onMounted(loadKeys)
 
 // —— 表格列辅助 ——
@@ -702,10 +897,11 @@ function rateText(row: ApiKeyRow): string {
   const parts: string[] = []
   if (row.rpm != null) parts.push(`RPM ${fmtInt(row.rpm)}`)
   if (row.tpm != null) parts.push(`TPM ${fmtTokens(row.tpm)}`)
-  return parts.length ? parts.join(' · ') : '—'
+  return parts.length ? parts.join(' · ') : '不限'
 }
 
 function quotaText(row: ApiKeyRow): string {
+  if (row.quota_limit == null) return '不限'
   const unit = row.quota_unit ? QUOTA_UNIT_LABELS[row.quota_unit] : ''
   const win = row.quota_window ? QUOTA_WINDOW_LABELS[row.quota_window] : ''
   // Token 上限用 M/T 单位；成本上限按货币格式
@@ -969,141 +1165,770 @@ function gotoModels() {
 </script>
 
 <style scoped>
-/* 密钥列：前缀（唯一标识）在上，名称与配置在下 */
-.key-head {
+/* ==========================================================================
+   密钥页
+   - 视觉：ColorOS 的大圆角白卡、分组信息、彩色图标底座
+   - 结构：HarmonyOS 的清晰层级、40px 触控、断点响应
+   ========================================================================== */
+.keys-page {
+  --key-radius: 20px;
+  --key-tile-radius: 20px;
+}
+
+/* ---------- 页头 ---------- */
+.keys-head {
+  align-items: flex-start;
+}
+.keys-head-copy {
+  min-width: 0;
+  max-width: 760px;
+}
+.keys-security {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 3px 9px;
+  border-radius: var(--nx-radius-round);
+  background: var(--nx-inset);
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.6;
+}
+.keys-security .el-icon {
+  color: var(--nx-accent);
+}
+
+/* ---------- 分组标题 ---------- */
+.keys-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px 10px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.keys-section-head > span:first-child {
+  color: var(--nx-text-2);
+  font-weight: 600;
+}
+.keys-section-note {
+  color: var(--nx-text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 概览 / 状态筛选 ---------- */
+.key-overview {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.key-overview-tile {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 142px;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--key-tile-radius);
+  background: var(--nx-surface);
+  color: var(--nx-text);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--nx-shadow-card);
+  transition:
+    transform var(--nx-dur-fast) var(--nx-ease),
+    box-shadow var(--nx-dur-fast) var(--nx-ease),
+    background-color var(--nx-dur-fast) var(--nx-ease);
+}
+.key-overview-tile:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--nx-shadow-pop);
+}
+.key-overview-tile.is-active {
+  background: linear-gradient(180deg, var(--nx-surface) 0%, var(--nx-accent-50) 100%);
+  box-shadow: inset 0 0 0 2px var(--nx-accent);
+}
+.key-overview-tile.is-active:hover {
+  transform: none;
+}
+.key-overview-tile:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+.key-overview-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 8px;
+  border-radius: 13px;
+  background: var(--nx-info-soft);
+  color: var(--nx-info);
+  font-size: 20px;
+}
+.tone-success .key-overview-icon {
+  background: var(--nx-success-soft);
+  color: var(--nx-success);
+}
+.tone-neutral .key-overview-icon {
+  background: var(--nx-inset);
+  color: var(--nx-text-3);
+}
+.tone-danger .key-overview-icon {
+  background: var(--nx-danger-soft);
+  color: var(--nx-danger);
+}
+.tone-info .key-overview-icon {
+  background: var(--nx-accent-soft);
+  color: var(--nx-accent);
+}
+.key-overview-label {
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+  line-height: 1.4;
+}
+.key-overview-value {
+  margin-top: 1px;
+  color: var(--nx-text);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.key-overview-hint {
+  margin-top: auto;
+  padding-top: 6px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.4;
+}
+
+/* ---------- 搜索栏 ---------- */
+.keys-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.keys-search {
+  width: 420px;
+  max-width: 100%;
+}
+.keys-search :deep(.el-input__wrapper) {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--nx-radius-round);
+  background: var(--nx-surface);
+  box-shadow: 0 0 0 1px var(--nx-border-subtle) inset;
+}
+.keys-search :deep(.el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px var(--nx-border-strong) inset;
+}
+.keys-search :deep(.el-input__wrapper.is-focus) {
+  box-shadow:
+    0 0 0 2px var(--nx-focus-ring-soft),
+    0 0 0 1px var(--nx-accent) inset;
+}
+.keys-toolbar .spacer {
+  flex: 1;
+}
+
+/* ---------- 列表容器 ---------- */
+.keys-surface {
+  padding: 12px 16px;
+  border-radius: var(--key-radius);
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+}
+.keys-empty {
+  padding: 24px 16px;
+}
+.keys-error {
+  padding: 20px 16px;
+}
+.keys-pager {
+  margin-top: 18px;
+}
+
+/* ---------- 列表视图 ---------- */
+.keys-list {
+  padding: 6px 14px;
+}
+.keys-table {
+  --el-table-border-color: var(--nx-border-subtle);
+  --el-table-header-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-row-hover-bg-color: var(--nx-hover);
+  background: transparent;
+}
+.keys-table :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+.keys-table :deep(th.el-table__cell) {
+  color: var(--nx-text-3);
+  font-weight: 500;
+}
+.keys-table :deep(td.el-table__cell) {
+  padding: 10px 0;
+}
+.keys-table-name {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
-.key-prefix {
-  padding: 0;
-  border: 0;
-  background: transparent;
+.keys-table-name strong {
+  max-width: 180px;
+  overflow: hidden;
   color: var(--nx-text);
   font-weight: 600;
-  font-size: var(--nx-font-body);
-  letter-spacing: 0.2px;
-  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.key-prefix:hover {
-  color: var(--nx-accent);
-  text-decoration: underline dotted;
+.keys-table .key-prefix {
+  margin-top: 3px;
 }
-.key-title {
-  margin-top: 2px;
-  color: var(--nx-text-2);
-  font-size: var(--nx-font-small);
-  line-height: 1.4;
+.keys-table-flags {
+  margin-top: 3px;
 }
-.key-meta {
-  margin-top: 2px;
-}
-
-/* 手机：卡片列表 */
-.key-cards {
+.keys-table-limits {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
 }
-.key-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+.keys-table-limits .hint {
+  display: inline-block;
+  min-width: 30px;
 }
-.key-card-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.key-card-head .spacer {
-  flex: 1;
-}
-.key-card-title {
-  margin-top: 6px;
-  color: var(--nx-text-2);
-  font-size: var(--nx-font-small);
-}
-.key-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: 6px;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-}
-.key-card-foot {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--nx-border-subtle);
-}
-.key-card-foot .spacer {
-  flex: 1;
-}
-
-/* 首屏骨架：列宽贴近真实表格 */
-.key-skeleton {
+.keys-list-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 8px 4px 4px;
+  gap: 0;
 }
-.key-skeleton-row {
+.key-list-skeleton-row {
   display: flex;
   align-items: center;
   gap: 18px;
+  padding: 13px 4px;
+  border-bottom: 1px solid var(--nx-border-subtle);
 }
-@media (max-width: 800px) {
-  .key-meta .meta-item {
-    white-space: normal;
-  }
-  /* 手机：骨架改纵向块，避免横向三块撑破 350px 容器 */
-  .key-skeleton-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
+.key-list-skeleton-row:last-child {
+  border-bottom: 0;
 }
-.rate-row {
+.key-list-skeleton-row .key-skeleton-lines {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- 密钥卡片 ---------- */
+.key-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.key-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 18px;
+  border-radius: var(--key-radius);
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+  overflow: hidden;
+  transition:
+    transform var(--nx-dur-fast) var(--nx-ease),
+    box-shadow var(--nx-dur-fast) var(--nx-ease);
+}
+.key-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    90% 70% at 100% 0%,
+    color-mix(in srgb, var(--nx-accent) 9%, transparent),
+    transparent 65%
+  );
+}
+.key-card.is-disabled::before {
+  background: radial-gradient(
+    90% 70% at 100% 0%,
+    color-mix(in srgb, var(--nx-info) 8%, transparent),
+    transparent 65%
+  );
+}
+.key-card.is-expired::before {
+  background: radial-gradient(
+    90% 70% at 100% 0%,
+    color-mix(in srgb, var(--nx-danger) 8%, transparent),
+    transparent 65%
+  );
+}
+.key-card > * {
+  position: relative;
+  z-index: 1;
+}
+.key-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--nx-shadow-pop);
+}
+.key-card.is-skeleton {
+  pointer-events: none;
+  box-shadow: none;
+}
+.key-card.is-skeleton::before {
+  display: none;
+}
+.key-card.is-skeleton:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.key-card__top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.key-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: var(--nx-accent-soft);
+  color: var(--nx-accent);
+  font-size: 19px;
+}
+.key-card.is-disabled .key-avatar {
+  background: var(--nx-inset);
+  color: var(--nx-text-3);
+}
+.key-card.is-expired .key-avatar {
+  background: var(--nx-danger-soft);
+  color: var(--nx-danger);
+}
+.key-card__identity {
+  flex: 1;
+  min-width: 0;
+}
+.key-card__name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.key-card__name {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--nx-text);
+  font-size: var(--nx-font-title);
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-card__switch {
+  flex: none;
+  margin-top: 2px;
+}
+.key-prefix {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin-top: 5px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--nx-inset);
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-caption);
+  line-height: 1.7;
+  cursor: pointer;
+  transition:
+    background-color var(--nx-dur-fast) var(--nx-ease),
+    color var(--nx-dur-fast) var(--nx-ease);
+}
+.key-prefix > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-prefix .el-icon {
+  flex: none;
+  font-size: 12px;
+  opacity: 0.7;
+}
+.key-prefix:hover {
+  background: var(--nx-accent-soft);
+  color: var(--nx-accent);
+}
+
+.key-card__models {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 14px;
+}
+.key-card__caption {
+  flex: none;
+  padding-top: 2px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.model-chip {
+  max-width: 180px;
+  overflow: hidden;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--nx-inset);
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-caption);
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-chip.is-all {
+  background: var(--nx-accent-soft);
+  color: var(--nx-accent);
+}
+.model-chip.is-more {
+  padding-right: 0;
+  padding-left: 0;
+  background: transparent;
+  color: var(--nx-text-3);
+}
+
+.key-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--nx-subtle);
+}
+.key-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.key-metric__label {
+  color: var(--nx-text-3);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.key-metric__value {
+  overflow: hidden;
+  color: var(--nx-text);
+  font-size: var(--nx-font-caption);
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.key-metric__value.is-warning {
+  color: var(--nx-warning);
+}
+.key-metric__value.is-danger {
+  color: var(--nx-danger);
+}
+
+.key-card__foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+.key-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.key-flag {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--nx-inset);
+  color: var(--nx-text-3);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.key-flag.is-warning {
+  background: var(--nx-warning-soft);
+  color: var(--nx-warning);
+}
+.key-card__actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* ---------- 骨架 ---------- */
+.key-skeleton-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.key-skeleton-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.key-skeleton-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.key-card.is-skeleton > .skeleton-block {
+  margin-top: 14px;
+}
+
+.keys-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.form-section {
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+}
+.form-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.form-section-head h3 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: var(--nx-font-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.form-section-head p {
+  margin: 2px 0 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.keys-form :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+.keys-form :deep(.el-form-item:last-child) {
+  margin-bottom: 0;
+}
+.keys-form :deep(.el-form-item__content) {
+  flex-wrap: wrap;
+}
+.keys-form :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-caption);
+  line-height: 1.4;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.form-hint {
+  width: 100%;
+  margin: 6px 0 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.switch-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.switch-line .form-hint {
+  margin: 0;
+}
+.field-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.date-field {
-  width: 320px;
-  max-width: 100%;
-}
-.rate-label {
-  width: 44px;
-  color: var(--el-text-color-regular);
-  font-size: var(--nx-font-small);
+.quota-limit {
+  width: 160px;
 }
 .quota-select {
-  width: 150px;
+  width: 136px;
+}
+.date-field {
+  width: 100%;
+  max-width: 320px;
+}
+
+.form-section.is-advanced {
+  padding: 4px 8px;
+}
+.advanced-collapse {
+  border: 0;
+}
+.advanced-collapse :deep(.el-collapse-item__header) {
+  height: auto;
+  min-height: 48px;
+  padding: 10px 8px;
+  border-bottom: 0;
+  background: transparent;
+  font-size: var(--nx-font-body);
+  line-height: 1.5;
+}
+.advanced-collapse :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+  background: transparent;
+}
+.advanced-collapse :deep(.el-collapse-item__content) {
+  padding: 4px 8px 12px;
+}
+.collapse-title {
+  color: var(--nx-text);
+  font-weight: 600;
+}
+.collapse-hint {
+  margin-left: 8px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+
+/* ---------- 完整密钥 ---------- */
+.secret-view {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  gap: 0;
+}
+.secret-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 0 16px;
+}
+.secret-hero-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  background: var(--nx-accent-soft);
+  color: var(--nx-accent);
+  font-size: 24px;
+}
+.secret-hero h3 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: var(--nx-font-lg);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.secret-hero p {
+  margin: 3px 0 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-small);
+  line-height: 1.5;
+}
+.secret-key-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+}
+.secret-key-main {
+  flex: 1;
+  min-width: 220px;
+}
+.secret-key-label {
+  color: var(--nx-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.secret-key {
+  margin-top: 4px;
+  color: var(--nx-text);
+  font-size: var(--nx-font-body);
+  line-height: 1.6;
+  word-break: break-all;
 }
 .secret-actions {
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.secret-info {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
 }
 .secret-desc {
   width: 100%;
+}
+.secret-info .code {
+  margin-top: 12px;
+  background: var(--nx-inset);
+  color: var(--nx-text);
 }
 .code {
   width: 100%;
   box-sizing: border-box;
   margin: 0;
   padding: 10px 12px;
-  background: var(--el-fill-color-light);
-  border: 1px solid var(--el-border-color-light);
+  background: var(--nx-inset);
+  border: 1px solid var(--nx-border-subtle);
   border-radius: var(--nx-radius);
   font-size: var(--nx-font-caption);
   line-height: 1.6;
@@ -1111,21 +1936,167 @@ function gotoModels() {
   word-break: break-all;
 }
 
-.advanced-collapse {
-  margin-top: 16px;
+/* ==========================================================================
+   响应式
+   ========================================================================== */
+@media (max-width: 1099px) {
+  .key-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 839px) {
+  /* 页名在顶栏，说明进顶栏问号；正文只留新建/刷新操作 */
+  .keys-head-copy {
+    display: none;
+  }
+  .keys-search {
+    flex: 1 1 240px;
+    width: auto;
+  }
+  .keys-toolbar {
+    flex-wrap: wrap;
+  }
+  .keys-toolbar .spacer {
+    display: none;
+  }
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 380px) {
+  .key-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 599px) {
+  .keys-head .page-head-actions {
+    width: 100%;
+  }
+  .keys-head .page-head-actions .el-button {
+    flex: 1;
+  }
+  .key-overview {
+    gap: 10px;
+  }
+  .keys-page {
+    --key-radius: 20px;
+    --key-tile-radius: 20px;
+  }
+  .key-overview-tile {
+    min-height: 124px;
+    padding: 14px;
+  }
+  .key-overview-value {
+    font-size: 24px;
+  }
+  .keys-search {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .key-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .keys-list {
+    padding: 4px 10px;
+  }
+  .keys-table :deep(td.el-table__cell) {
+    padding: 9px 0;
+  }
+  .keys-table-name strong {
+    max-width: 120px;
+  }
+  .key-list-skeleton-row {
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+  .key-list-skeleton-row .key-skeleton-lines {
+    flex-basis: 100%;
+  }
+  .key-card {
+    padding: 16px;
+  }
+  .key-card__name {
+    font-size: var(--nx-font-body);
+  }
+  .key-metrics {
+    gap: 8px 10px;
+    padding: 10px 12px;
+  }
+  .key-metric__value {
+    font-size: var(--nx-font-small);
+  }
+  .key-card__foot {
+    align-items: flex-start;
+  }
+  .key-card__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .form-section {
+    padding: 14px;
+    border-radius: 16px;
+  }
+  .secret-key-panel {
+    align-items: stretch;
+    padding: 14px;
+  }
+  .secret-key-main {
+    min-width: 0;
+  }
+  .secret-key-panel > .el-button {
+    width: 100%;
+  }
+  .secret-info {
+    padding: 14px;
+  }
+  .quota-limit,
+  .quota-select,
+  .date-field {
+    width: 100%;
+    max-width: none;
+  }
+}
+</style>
+
+<!-- 弹窗外壳被 teleport 到 body，scoped 选择器命中不到，单独用全局样式约束 -->
+<style>
+.keys-dialog .el-dialog__body {
+  padding: 16px 20px 20px;
+  background: var(--nx-canvas);
+}
+.keys-dialog .el-dialog__header,
+.keys-dialog .el-dialog__footer {
+  background: var(--nx-surface);
+}
+.keys-dialog .el-dialog__footer {
+  padding-top: 12px;
   border-top: 1px solid var(--nx-border-subtle);
-  border-bottom: none;
 }
-.collapse-title {
-  font-weight: 600;
-  color: var(--nx-text);
+@media (min-width: 840px) {
+  .keys-dialog {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 48px);
+    margin: 24px auto !important;
+  }
+  .keys-dialog .el-dialog__header,
+  .keys-dialog .el-dialog__footer {
+    flex: none;
+  }
+  .keys-dialog .el-dialog__body {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
 }
-.collapse-hint {
-  margin-left: 8px;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-}
-.advanced-collapse :deep(.el-collapse-item__header) {
-  font-size: var(--nx-font-body);
+@media (max-width: 599px) {
+  .keys-dialog .el-dialog__body {
+    padding: 12px;
+  }
 }
 </style>

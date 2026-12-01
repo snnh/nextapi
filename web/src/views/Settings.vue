@@ -90,11 +90,27 @@
       />
 
       <div class="settings-content">
-        <div class="settings-detail-head" :class="{ 'is-wide': isWide }">
-          <!-- 手机/平板：返回 + 刷新 -->
-          <div v-if="!isWide" class="settings-detail-bar">
-            <el-button class="settings-back" link :icon="ArrowLeft" @click="goHome">全部设置</el-button>
+        <div
+          v-if="isWide || !isMobile || (activeTab === 'runtime' && runtimeDirty > 0)"
+          class="settings-detail-head"
+          :class="{ 'is-wide': isWide }"
+        >
+          <!-- 手机：返回在顶栏；这里只在运行参数有未保存修改时提示。平板保留返回 + 刷新 -->
+          <div v-if="!isWide" class="settings-detail-bar" :class="{ 'is-mobile': isMobile }">
+            <el-button v-if="!isMobile" class="settings-back" link :icon="ArrowLeft" @click="goHome">
+              全部设置
+            </el-button>
+            <el-tag
+              v-if="isMobile && activeTab === 'runtime' && runtimeDirty > 0"
+              class="settings-dirty"
+              size="small"
+              type="warning"
+              effect="plain"
+            >
+              未保存 {{ runtimeDirty }}
+            </el-tag>
             <el-button
+              v-if="!isMobile"
               :icon="Refresh"
               :loading="settingsLoading"
               circle
@@ -104,7 +120,7 @@
             />
           </div>
 
-          <div class="settings-detail-title">
+          <div v-if="!isMobile" class="settings-detail-title">
             <span class="settings-detail-icon">
               <el-icon><component :is="currentTab.icon" /></el-icon>
             </span>
@@ -153,7 +169,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
@@ -172,6 +188,7 @@ import { errMsg } from '@/api/http'
 import type { SettingItem } from '@/api/types'
 import { STARTUP_ONLY_KEYS } from '@/components/settings/fields'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { usePageHeader } from '@/composables/usePageHeader'
 import SettingsNav, { type SettingsNavItem } from '@/components/settings/SettingsNav.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import RuntimeParamsPanel from '@/components/settings/RuntimeParamsPanel.vue'
@@ -249,7 +266,8 @@ const SETTINGS_TABS: readonly SettingsTab[] = [
 const route = useRoute()
 const router = useRouter()
 
-const { isWide } = useBreakpoint()
+const { isWide, isMobile } = useBreakpoint()
+const { setHeader, clearHeader } = usePageHeader()
 
 const runtimePanelRef = ref<InstanceType<typeof RuntimeParamsPanel> | null>(null)
 const runtimeDirty = ref(0)
@@ -274,6 +292,25 @@ const contentMounted = computed(() => isWide.value || contentReady.value)
 const currentTab = computed<SettingsTab>(
   () => SETTINGS_TABS.find((t) => t.name === activeTab.value) ?? SETTINGS_TABS[0],
 )
+
+// 手机详情：页名与说明进顶栏，返回替换正文里的「全部设置」
+watch(
+  [isMobile, showContent, currentTab],
+  () => {
+    if (isMobile.value && showContent.value) {
+      setHeader({
+        title: currentTab.value.label,
+        help: currentTab.value.summary,
+        back: { label: '返回全部设置', action: goHome },
+      })
+    } else {
+      clearHeader()
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(clearHeader)
 
 const needsRestart = (it: SettingItem) => it.restart_required || STARTUP_ONLY_KEYS.has(it.key)
 const hotCount = computed(() => settings.value.filter((it) => !needsRestart(it)).length)
@@ -617,6 +654,19 @@ onMounted(() => {
   min-width: 0;
 }
 
+/* 内容卡统一为大圆角表面，避免保留旧的描边卡片 */
+.set-page :deep(.section-card) {
+  border: 0;
+  border-radius: 20px;
+  box-shadow: var(--nx-shadow-card);
+}
+.set-page :deep(.section-card > .el-card__header) {
+  border-bottom-color: var(--nx-border-subtle);
+}
+.set-page :deep(.search-input .el-input__wrapper) {
+  border-radius: var(--nx-radius-round);
+}
+
 .settings-detail-head {
   margin-bottom: var(--nx-space-4);
 }
@@ -633,6 +683,10 @@ onMounted(() => {
   min-height: 36px;
   padding-left: 0;
   font-size: var(--nx-font-small);
+}
+
+.settings-detail-bar.is-mobile {
+  justify-content: flex-start;
 }
 
 .settings-detail-title {
@@ -712,6 +766,16 @@ onMounted(() => {
 
   .settings-content {
     padding-bottom: calc(var(--nx-space-6) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 839px) {
+  /* 手机详情：标题在顶栏，正文只留一行刷新，滚动时不再吸顶 */
+  .settings-detail-head {
+    position: static;
+    margin: 0 0 var(--nx-space-3);
+    padding: 0;
+    background: transparent;
   }
 }
 

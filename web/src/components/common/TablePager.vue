@@ -68,7 +68,7 @@ const size = computed({
   justify-content: flex-end;
   margin-top: 16px;
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .table-pager {
     justify-content: center;
     overflow-x: auto;

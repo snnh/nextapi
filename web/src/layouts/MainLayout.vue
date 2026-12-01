@@ -56,6 +56,15 @@
       <el-header class="header">
         <div class="header-left">
           <el-button
+            v-if="isMobile && header?.back"
+            class="header-back"
+            link
+            :icon="ArrowLeft"
+            :title="header.back.label"
+            :aria-label="header.back.label"
+            @click="header.back.action()"
+          />
+          <el-button
             v-if="isDesktop"
             class="collapse-btn"
             link
@@ -66,7 +75,12 @@
             aria-controls="app-nav"
             @click="toggleCollapsed"
           />
-          <h1 class="page-title" tabindex="-1">{{ route.meta.title ?? '' }}</h1>
+          <h1 class="page-title" tabindex="-1">{{ pageTitle }}</h1>
+          <el-tooltip v-if="isMobile && header?.help" :content="header.help" placement="bottom" trigger="click">
+            <el-icon class="header-help" tabindex="0" role="img" aria-label="页面说明">
+              <QuestionFilled />
+            </el-icon>
+          </el-tooltip>
         </div>
         <div class="header-right">
           <SystemStatusBadge />
@@ -115,7 +129,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { ArrowDown, Expand, Fold, UserFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, Expand, Fold, QuestionFilled, UserFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { systemApi } from '@/api'
 import ChangePwdDialog from '@/components/common/ChangePwdDialog.vue'
@@ -124,6 +138,7 @@ import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import DensityToggle from '@/components/common/DensityToggle.vue'
 import AppLogo from '@/components/common/AppLogo.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { usePageHeader } from '@/composables/usePageHeader'
 
 const route = useRoute()
 const router = useRouter()
@@ -164,7 +179,12 @@ const NAV_COLLAPSED_KEY = 'nextapi.nav.collapsed'
 const collapsed = ref(readCollapsed())
 const pwdDlg = ref<InstanceType<typeof ChangePwdDialog>>()
 
-const { isPhone, isDesktop } = useBreakpoint()
+const { isPhone, isDesktop, isMobile } = useBreakpoint()
+const { header } = usePageHeader()
+/** 手机子页详情显示当前页名；其它场景沿用模块标题 */
+const pageTitle = computed(
+  () => (isMobile.value && header.value?.title) || route.meta.title || '',
+)
 /** 平板/小屏笔记本走窄图标栏；桌面才显示可折叠的完整侧栏 */
 const isRail = computed(() => !isPhone.value && !isDesktop.value)
 const asideWidth = computed(() => (isDesktop.value ? (collapsed.value ? '64px' : '220px') : '76px'))
@@ -291,7 +311,7 @@ async function onCommand(cmd: string) {
   overflow-x: hidden;
   border-right: none;
   padding: 4px 8px;
-  --el-menu-item-height: 42px;
+  --el-menu-item-height: 44px;
   --el-menu-bg-color: transparent;
   --el-menu-text-color: var(--nx-sidebar-text);
   --el-menu-active-color: var(--nx-sidebar-strong);
@@ -318,7 +338,7 @@ async function onCommand(cmd: string) {
 .menu :deep(.el-menu-item.is-active) {
   background-color: var(--nx-sidebar-active-bg);
   color: var(--nx-sidebar-active-text);
-  box-shadow: inset 3px 0 0 var(--nx-sidebar-accent);
+  font-weight: 600;
 }
 .menu :deep(.el-menu-item:focus-visible) {
   outline: 2px solid var(--nx-focus-ring);
@@ -364,7 +384,7 @@ async function onCommand(cmd: string) {
 .rail-item.is-active {
   background: var(--nx-sidebar-active-bg);
   color: var(--nx-sidebar-active-text);
-  box-shadow: inset 3px 0 0 var(--nx-sidebar-accent);
+  font-weight: 600;
 }
 .rail-item:focus-visible {
   outline: 2px solid var(--nx-focus-ring);
@@ -398,13 +418,42 @@ async function onCommand(cmd: string) {
 .density-slot {
   display: inline-flex;
 }
+.header-back {
+  width: 36px;
+  height: 36px;
+  margin-right: 2px;
+  padding: 0;
+  color: var(--nx-text-2);
+  font-size: 18px;
+}
+.header-back:hover {
+  color: var(--nx-text);
+  background: var(--nx-hover);
+}
+.header-help {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  border-radius: 50%;
+  color: var(--nx-text-3);
+  font-size: 16px;
+  cursor: help;
+}
+.header-help:hover {
+  color: var(--nx-text);
+}
+.header-help:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 2px;
+}
 .collapse-btn {
   width: var(--el-component-size);
   height: var(--el-component-size);
   padding: 0;
   font-size: var(--el-font-size-large);
   color: var(--nx-text-2);
-  border-radius: var(--nx-radius);
+  border-radius: 50%;
 }
 .collapse-btn:hover {
   background: var(--nx-hover);
@@ -456,9 +505,11 @@ async function onCommand(cmd: string) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   height: calc(58px + env(safe-area-inset-bottom, 0px));
   padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--nx-border);
-  background: var(--nx-surface);
-  box-shadow: 0 -4px 16px rgba(15, 36, 41, 0.06);
+  border-top: 1px solid var(--nx-border-subtle);
+  background: color-mix(in srgb, var(--nx-surface) 92%, transparent);
+  box-shadow: var(--nx-shadow-bar);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 .bottom-item {
   display: flex;
@@ -486,6 +537,7 @@ async function onCommand(cmd: string) {
   color: var(--nx-accent);
   background: var(--nx-accent-soft);
   font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-accent) 10%, transparent);
 }
 .bottom-item:focus-visible {
   outline: 2px solid var(--nx-focus-ring);
@@ -498,6 +550,11 @@ async function onCommand(cmd: string) {
   }
   .header-left {
     gap: 0;
+  }
+  .header-back {
+    width: 40px;
+    height: 40px;
+    margin-right: 2px;
   }
   .header-right {
     gap: 4px;

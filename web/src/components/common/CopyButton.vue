@@ -55,7 +55,7 @@ onBeforeUnmount(() => {
   color: var(--nx-text);
   background: var(--nx-hover);
 }
-@media (max-width: 800px) {
+@media (max-width: 839px) {
   .copy-button {
     width: 36px;
     height: 36px;
