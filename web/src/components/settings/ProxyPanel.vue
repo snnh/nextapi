@@ -35,7 +35,52 @@
     </div>
 
     <el-card shadow="never" class="section-card">
-      <el-table :data="filtered" v-loading="loading" size="small">
+      <!-- 手机：卡片列表，代理地址、认证与直连名单不再挤在表格列里 -->
+      <div v-if="isNarrow" v-loading="loading" class="proxy-cards">
+        <EmptyState v-if="!filtered.length" :title="keyword.trim() ? '无匹配的代理' : '暂无代理'">
+          <template v-if="!keyword.trim()" #actions>
+            <el-button type="primary" :icon="Plus" @click="openCreate">新建代理</el-button>
+          </template>
+        </EmptyState>
+        <article v-for="row in filtered" :key="row.id" class="proxy-card">
+          <div class="proxy-card-head">
+            <div class="proxy-card-name">{{ row.name }}</div>
+            <el-tag :type="kindType(row.kind)" size="small" effect="plain">{{ row.kind }}</el-tag>
+            <el-switch
+              :model-value="row.enabled"
+              size="small"
+              :loading="toggling.has(row.id)"
+              :aria-label="`启用代理 ${row.name}`"
+              @update:model-value="(v: boolean) => toggleEnabled(row, v)"
+            />
+          </div>
+          <div class="proxy-card-addr mono">{{ row.host }}:{{ row.port }}</div>
+          <div class="proxy-card-meta">
+            <span v-if="row.username">用户 {{ row.username }}</span>
+            <span>{{ row.has_password ? '已设密码' : '无密码' }}</span>
+            <span>{{ row.enabled ? '启用中' : '已禁用' }}</span>
+          </div>
+          <div v-if="row.no_proxy.length" class="proxy-card-meta proxy-card-noproxy">
+            <span>直连</span>
+            <el-tag v-for="(t, i) in showNoProxy(row)" :key="i" size="small" effect="plain">{{ t }}</el-tag>
+            <span v-if="row.no_proxy.length > 3" class="muted">+{{ row.no_proxy.length - 3 }}</span>
+          </div>
+          <div class="proxy-card-foot">
+            <span class="spacer" />
+            <el-button size="small" :loading="testing.has(row.id)" @click="test(row)">测试</el-button>
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button
+              size="small"
+              type="danger"
+              :loading="deleting.has(row.id)"
+              :disabled="deleting.has(row.id)"
+              @click="remove(row)"
+            >删除</el-button>
+          </div>
+        </article>
+      </div>
+
+      <el-table v-else :data="filtered" v-loading="loading" size="small">
         <template #empty>
           <EmptyState :title="keyword.trim() ? '无匹配的代理' : '暂无代理'" />
         </template>
@@ -57,19 +102,19 @@
             <span class="mono">{{ row.host }}:{{ row.port }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isNarrow && !isTablet" label="用户名" min-width="120">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="用户名" min-width="120">
           <template #default="{ row }">
             <span v-if="row.username" class="mono">{{ row.username }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isNarrow && !isTablet" label="密码" width="110" align="center">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="密码" width="110" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.has_password" type="success" size="small" effect="plain">已设密码</el-tag>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isNarrow && !isTablet" label="直连名单" min-width="180">
+        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="直连名单" min-width="180">
           <template #default="{ row }">
             <template v-if="row.no_proxy.length">
               <span class="tag-group">
@@ -97,7 +142,7 @@
         <!-- 操作列：窄屏不再 fixed（200px 固定列会挤掉名称），按钮收进下拉菜单 -->
         <el-table-column
           label="操作"
-          :width="isNarrow || isTablet ? 88 : 200"
+          :width="isNarrow || isTablet ? 88 : 198"
           :fixed="isNarrow || isTablet ? false : 'right'"
         >
           <template #default="{ row }">
@@ -127,6 +172,9 @@
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="isDense && !isNarrow" class="hint table-note">
+        当前宽度已收起用户名、密码与直连名单；编辑代理时可查看完整配置。
+      </div>
     </el-card>
 
     <el-dialog
@@ -216,8 +264,8 @@ const loading = ref(false)
 const saving = ref(false)
 const toggling = reactive(new Set<string>())
 
-/** 窄屏/平板：隐藏次要列 + 操作列收成下拉菜单 */
-const { isMobile: isNarrow, isTablet } = useBreakpoint()
+/** 窄屏卡片；平板/密集宽度隐藏次要列，操作列收成下拉菜单 */
+const { isMobile: isNarrow, isTablet, isDense } = useBreakpoint()
 
 /** 窄屏操作列下拉菜单分发（桌面端仍是行内按钮） */
 function onRowAction(command: string, row: ProxyOut) {
@@ -586,5 +634,75 @@ onMounted(load)
 }
 .hint {
   margin-top: 6px;
+}
+
+/* 手机：代理卡片 */
+.proxy-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.proxy-card {
+  padding: 12px 14px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-surface);
+}
+.proxy-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.proxy-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nx-text);
+  font-weight: 600;
+  font-size: var(--nx-font-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proxy-panel .proxy-card-addr {
+  margin-top: 6px;
+  padding: 0;
+  background: none;
+  color: var(--nx-text-2);
+  word-break: break-all;
+}
+.proxy-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.proxy-card-noproxy {
+  align-items: flex-start;
+}
+.proxy-card-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+.proxy-card-foot .spacer {
+  flex: 1;
+}
+
+@media (max-width: 800px) {
+  /* 手机：搜索独占一行，新建与刷新并排，避免三个控件各占一行 */
+  .proxy-panel .toolbar .search-input {
+    order: -1;
+    flex: 1 0 100%;
+  }
+  .proxy-panel .toolbar > .el-button {
+    flex: 1 1 0;
+  }
 }
 </style>

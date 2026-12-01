@@ -43,12 +43,110 @@
               <el-option label="异常 / 熔断" value="error" />
               <el-option label="凭证失效" value="auth" />
             </el-select>
-            <el-button :icon="Refresh" @click="loadUpstreams">刷新</el-button>
+            <el-button
+              :icon="Refresh"
+              :circle="isNarrow"
+              :title="isNarrow ? '刷新' : undefined"
+              :aria-label="isNarrow ? '刷新' : undefined"
+              @click="loadUpstreams"
+            >
+              <span v-if="!isNarrow">刷新</span>
+            </el-button>
           </div>
         </div>
       </template>
 
       <ErrorState v-if="listError" :message="`上游列表加载失败：${listError}`" @retry="loadUpstreams" />
+
+      <!-- 手机：卡片列表。表格在 390px 下只剩三列也仍显拥挤，卡片能把状态、凭证与额度一起展开。 -->
+      <div v-else-if="isNarrow" class="up-cards">
+        <EmptyState
+          v-if="!filteredUpstreams.length && hasFilter"
+          title="没有匹配的上游"
+          description="清空搜索或切换状态再试。"
+          :icon="Search"
+        >
+          <template #actions>
+            <el-button @click="clearFilters">清空筛选</el-button>
+          </template>
+        </EmptyState>
+        <EmptyState
+          v-else-if="!filteredUpstreams.length"
+          title="还没有接入任何上游"
+          description="接入后才能在「模型路由」绑定到对外模型。"
+          :icon="Connection"
+        >
+          <template #actions>
+            <el-button type="primary" :icon="MagicStick" @click="openWizard(null)">从预设接入</el-button>
+            <el-button :icon="Plus" @click="openCreate">手动配置</el-button>
+          </template>
+        </EmptyState>
+
+        <article v-for="row in filteredUpstreams" :key="row.id" class="up-card">
+          <div class="up-card-head">
+            <div class="up-card-name">{{ row.name || '(未命名)' }}</div>
+            <el-switch
+              v-model="row.enabled"
+              size="small"
+              :loading="togglingSet.has(row.id)"
+              :aria-label="`启用上游 ${row.name}`"
+              @change="(val: boolean) => toggleEnabled(row, val)"
+            />
+          </div>
+
+          <div class="mobile-status">
+            <StatusTag :label="statusMeta(row).text" :tone="statusMeta(row).type" />
+            <button
+              v-if="row.auth_state"
+              type="button"
+              class="status-button"
+              @click="showAuthDetail(row)"
+            >
+              <StatusTag :label="row.auth_blocked ? '凭证失效 · 已跳过' : '凭证失效'" tone="danger" />
+            </button>
+            <span v-if="testingId === row.id" class="hint">测试中…</span>
+          </div>
+
+          <div class="up-card-meta">
+            <span>{{ kindLabel(row.kind) }}</span>
+            <span>{{ protocolSummary(row) }}</span>
+            <span class="mono" :title="row.base_url">{{ hostOf(row.base_url) }}</span>
+          </div>
+          <div class="up-card-meta">
+            <span
+              class="up-credential"
+              :class="{ 'is-missing': !row.has_oauth && !row.has_api_key, 'is-oauth': row.has_oauth }"
+            >{{ credentialLabel(row) }}</span>
+            <span
+              v-if="quotaSummary(row)"
+              class="quota-summary"
+              :class="{ stale: quotaStale(row) }"
+              :title="quotaSummaryTitle(row)"
+            >{{ quotaSummary(row) }}</span>
+            <span>{{ row.use_proxy ? proxyName(row.proxy_id) : '直连' }}</span>
+          </div>
+
+          <div class="up-card-foot">
+            <span class="spacer" />
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
+              <el-button size="small">
+                更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="row.has_api_key" command="reveal">查看 API Key</el-dropdown-item>
+                  <el-dropdown-item command="test">连通测试</el-dropdown-item>
+                  <el-dropdown-item v-if="quotaSupported(row)" command="quota">余额/额度</el-dropdown-item>
+                  <el-dropdown-item v-if="isDevin(row)" command="reauth">重新授权</el-dropdown-item>
+                  <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
+        </article>
+      </div>
+
       <el-table v-else :data="filteredUpstreams" size="small">
         <template #empty>
           <EmptyState
@@ -799,6 +897,62 @@ function closeRevealSecret() {
   flex-wrap: wrap;
   margin-top: 6px;
 }
+
+/* 手机卡片：状态、凭证与额度不再塞进表格列 */
+.up-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.up-card {
+  padding: 12px 14px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-surface);
+}
+.up-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.up-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nx-text);
+  font-weight: 600;
+  font-size: var(--nx-font-body);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.up-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.up-card-meta .mono {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.up-card-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+.up-card-foot .spacer {
+  flex: 1;
+}
 .status-cell {
   display: flex;
   align-items: center;
@@ -847,13 +1001,16 @@ function closeRevealSecret() {
   .table-head {
     align-items: stretch;
   }
+  /* 搜索独占一行；状态与刷新并排，刷新收成图标按钮，不再整行铺满 */
   .table-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     width: 100%;
+  }
+  .table-tools .search-input {
+    grid-column: 1 / -1;
   }
   .status-filter {
-    width: 100%;
-  }
-  .table-tools .el-button {
     width: 100%;
   }
 }

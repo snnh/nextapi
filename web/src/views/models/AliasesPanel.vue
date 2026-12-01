@@ -22,7 +22,46 @@
     <el-card shadow="never" class="section-card">
       <ErrorState v-if="listError" title="别名列表加载失败" :message="listError" @retry="load" />
       <template v-else>
-      <el-table :data="pagedItems" :row-key="(row: ModelAliasRow) => row.id" size="small">
+      <!-- 手机：卡片列表，别名、实际模型与操作不再挤在表格里 -->
+      <div v-if="isNarrow" class="alias-cards">
+        <EmptyState v-if="!pagedItems.length" title="暂无别名" :description="emptyText">
+          <template #actions>
+            <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
+          </template>
+        </EmptyState>
+        <article v-for="row in pagedItems" :key="row.id" class="alias-card">
+          <div class="alias-card-head">
+            <CopyText :text="row.alias" :truncate="20" />
+            <el-switch
+              v-model="row.enabled"
+              size="small"
+              :loading="togglingSet.has(row.id)"
+              :aria-label="`启用别名 ${row.alias}`"
+              @change="(val: boolean) => toggleEnabled(row, val)"
+            />
+          </div>
+          <div class="alias-card-target">
+            <span class="muted">→</span>
+            <CopyText :text="row.model" :truncate="34" />
+          </div>
+          <div class="alias-card-meta">创建于 {{ fmtTime(row.created_at) }}</div>
+          <div class="alias-card-foot">
+            <span class="spacer" />
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button
+              size="small"
+              type="danger"
+              :loading="deletingSet.has(row.id)"
+              :disabled="deletingSet.has(row.id)"
+              @click="remove(row)"
+            >
+              删除
+            </el-button>
+          </div>
+        </article>
+      </div>
+
+      <el-table v-else :data="pagedItems" :row-key="(row: ModelAliasRow) => row.id" size="small">
         <template #empty>
           <EmptyState title="暂无别名" :description="emptyText">
             <template #actions>
@@ -405,4 +444,45 @@ watch(
 
 <style scoped>
 /* 窄屏折到别名下方的实际模型名 */
+.alias-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.alias-card {
+  padding: 12px 14px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-surface);
+}
+.alias-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.alias-card-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+  min-width: 0;
+}
+.alias-card-meta {
+  margin-top: 4px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.alias-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+.alias-card-foot .spacer {
+  flex: 1;
+}
 </style>

@@ -9,7 +9,7 @@
       </div>
     </div>
 
-    <div class="toolbar">
+    <div class="toolbar routes-toolbar">
       <el-radio-group v-model="viewMode">
         <el-radio-button value="models">模型视图</el-radio-button>
         <el-radio-button value="routes">路由视图</el-radio-button>
@@ -77,7 +77,42 @@
 
     <!-- ===== 模型视图：按对外模型名聚合 ===== -->
     <el-card v-if="!listError && viewMode === 'models'" shadow="never" class="section-card">
-      <el-table :data="filteredOverviewRows" v-loading="pageLoading" size="small">
+      <!-- 手机：模型卡片，聚合上游、价格与健康度 -->
+      <div v-if="isNarrow" v-loading="pageLoading" class="route-cards">
+        <EmptyState v-if="!filteredOverviewRows.length" title="暂无模型路由" :description="modelsEmptyText">
+          <template #actions>
+            <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
+          </template>
+        </EmptyState>
+        <article v-for="row in filteredOverviewRows" :key="row.model" class="route-card">
+          <div class="route-card-head">
+            <CopyText :text="row.model" :truncate="26" />
+            <el-tag v-if="row.wildcard" size="small" type="warning" effect="plain">通配</el-tag>
+            <el-tag v-if="row.autoManaged" size="small" type="primary" effect="plain">自动</el-tag>
+          </div>
+          <div v-if="row.upstreamNames.length" class="route-card-meta">
+            {{ row.upstreamNames.join('、') }}
+          </div>
+          <div class="route-card-tags">
+            <el-tag :type="priceTagType(row.priceState)" size="small" effect="plain" :title="priceTooltip(row)">
+              {{ priceLabel(row.priceState) }}
+            </el-tag>
+            <el-tag :type="healthTagType(row.health)" size="small" effect="plain" :title="row.healthText">
+              {{ healthLabel(row.health) }}
+            </el-tag>
+            <span class="route-card-count" :class="{ 'text-warn': row.enabledCount === 0 }">
+              路由 {{ row.enabledCount }}/{{ row.totalCount }}
+            </span>
+            <span v-if="row.aliases.length" class="route-card-count">别名 {{ row.aliases.length }}</span>
+          </div>
+          <div class="route-card-foot">
+            <span class="spacer" />
+            <el-button size="small" @click="openDetail(row)">查看详情</el-button>
+          </div>
+        </article>
+      </div>
+
+      <el-table v-else :data="filteredOverviewRows" v-loading="pageLoading" size="small">
         <template #empty>
           <EmptyState title="暂无模型路由" :description="modelsEmptyText">
             <template #actions>
@@ -181,7 +216,39 @@
 
     <!-- ===== 路由视图：现有编辑表格 ===== -->
     <el-card v-else-if="!listError" shadow="never" class="section-card">
-      <el-table :data="drafts" size="small">
+      <!-- 手机：路由草稿卡片，保留启用、编辑与删除 -->
+      <div v-if="isNarrow" v-loading="pageLoading" class="route-cards">
+        <EmptyState v-if="!drafts.length" title="暂无模型路由" description="点击「新增规则」创建第一条路由">
+          <template #actions>
+            <el-button type="primary" :icon="Plus" @click="openCreate">新增规则</el-button>
+          </template>
+        </EmptyState>
+        <article v-for="(row, index) in drafts" :key="row.id ?? 'draft-' + index" class="route-card">
+          <div class="route-card-head">
+            <CopyText :text="row.model_pattern" :truncate="24" />
+            <el-tag v-if="row.managed_by === 'auto'" size="small" type="primary" effect="plain">自动</el-tag>
+            <el-tag v-if="isRowDirty(row)" size="small" type="warning" effect="plain">未保存</el-tag>
+            <span class="spacer" />
+            <el-switch
+              v-model="row.enabled"
+              size="small"
+              :aria-label="`${row.enabled ? '禁用' : '启用'}路由 ${row.model_pattern}`"
+            />
+          </div>
+          <div class="route-card-meta">{{ row.upstreamName }}</div>
+          <div class="route-card-meta">
+            优先级 {{ row.priority }} · 权重 {{ row.weight }} · 重试 {{ row.retries }}
+            <template v-if="row.override_model"> · 覆盖 {{ row.override_model }}</template>
+          </div>
+          <div class="route-card-foot">
+            <span class="spacer" />
+            <el-button size="small" @click="openEdit(index)">编辑</el-button>
+            <el-button size="small" type="danger" @click="removeRow(index)">删除</el-button>
+          </div>
+        </article>
+      </div>
+
+      <el-table v-else :data="drafts" size="small">
         <template #empty>
           <EmptyState title="暂无模型路由" description="点击「新增规则」创建第一条路由" />
         </template>
@@ -971,5 +1038,74 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   flex-wrap: wrap;
   gap: 2px 6px;
   min-width: 0;
+}
+
+/* 手机：路由 / 模型卡片 */
+.route-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.route-card {
+  padding: 12px 14px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-surface);
+}
+.route-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.route-card-head .spacer,
+.route-card-foot .spacer {
+  flex: 1;
+}
+.route-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+  word-break: break-all;
+}
+.route-card-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.route-card-count {
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.route-card-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+
+@media (max-width: 800px) {
+  /* 手机：视图切换与搜索各占整行，操作按钮均分，不再挤成一行 */
+  .routes-toolbar > .el-radio-group,
+  .routes-toolbar > .el-input {
+    flex: 1 0 100%;
+  }
+  .routes-toolbar > .el-button {
+    flex: 1 1 0;
+    margin-left: 0;
+  }
+  .routes-toolbar > .hint,
+  .routes-toolbar > .diff-summary {
+    flex: 1 0 100%;
+  }
 }
 </style>

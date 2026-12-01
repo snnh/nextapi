@@ -17,14 +17,37 @@
     </div>
 
     <el-card shadow="never" class="section-card">
-      <el-table :data="rows" v-loading="loading" size="small">
+      <!-- 手机：卡片列表，时间、管理员与对象信息不再靠列隐藏 -->
+      <div v-if="isMobile" v-loading="loading" class="audit-cards">
+        <EmptyState v-if="!rows.length" title="暂无审计日志" description="调整筛选条件或稍后再试" />
+        <article v-for="row in rows" :key="row.id" class="audit-card">
+          <div class="audit-card-head">
+            <el-tag size="small" type="primary" effect="plain" class="mono">{{ row.action }}</el-tag>
+            <span class="audit-card-time">{{ fmtTime(row.created_at) }}</span>
+          </div>
+          <div class="audit-card-meta">
+            <span v-if="row.admin_name">管理员 {{ row.admin_name }}</span>
+            <span>{{ row.object_type || '—' }}</span>
+            <CopyText v-if="row.object_id" :text="row.object_id" :truncate="18" />
+          </div>
+          <div class="audit-card-meta">
+            <span v-if="row.ip">IP <CopyText :text="row.ip" /></span>
+            <span v-else class="muted">无 IP</span>
+          </div>
+          <div v-if="hasSummary(row)" class="audit-card-foot">
+            <el-button size="small" link type="primary" @click="showSummary(row)">查看摘要</el-button>
+          </div>
+        </article>
+      </div>
+
+      <el-table v-else :data="rows" v-loading="loading" size="small">
         <template #empty>
           <EmptyState title="暂无审计日志" description="调整筛选条件或稍后再试" />
         </template>
-        <el-table-column v-if="!isMobile" label="时间" width="180">
+        <el-table-column v-if="!isMobile" label="时间" width="170">
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column v-if="!isMobile" label="管理员" min-width="120">
+        <el-table-column v-if="!isMobile && !isTablet && !isDense" label="管理员" min-width="120">
           <template #default="{ row }">
             <span v-if="row.admin_name">{{ row.admin_name }}</span>
             <span v-else class="muted">—</span>
@@ -42,7 +65,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isMobile" prop="object_type" label="对象类型" min-width="120">
+        <el-table-column v-if="!isMobile && !isCompact" prop="object_type" label="对象类型" min-width="120">
           <template #default="{ row }">
             <span v-if="row.object_type">{{ row.object_type }}</span>
             <span v-else class="muted">—</span>
@@ -54,7 +77,7 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isMobile" prop="ip" label="IP" min-width="130">
+        <el-table-column v-if="!isMobile && !isTablet && !isDense" prop="ip" label="IP" min-width="130">
           <template #default="{ row }">
             <CopyText v-if="row.ip" :text="row.ip" />
             <span v-else class="muted">—</span>
@@ -103,7 +126,7 @@ import TablePager from '@/components/common/TablePager.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import type { AuditRow } from '@/api/types'
 
-const { isMobile } = useBreakpoint()
+const { isMobile, isCompact, isTablet, isDense } = useBreakpoint()
 const rows = ref<AuditRow[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -192,5 +215,60 @@ onMounted(load)
   border-radius: var(--nx-radius);
   max-height: 60vh;
   overflow: auto;
+}
+
+/* 手机：审计卡片 */
+.audit-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.audit-card {
+  padding: 12px 14px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-surface);
+}
+.audit-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.audit-card-time {
+  margin-left: auto;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.audit-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.audit-card-foot {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+
+@media (max-width: 600px) {
+  /* 手机：两个过滤条件各占一行，查询/重置并排 */
+  .audit-panel .toolbar .filter-input {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+  .audit-panel .toolbar > .el-button {
+    flex: 1 1 0;
+    margin-left: 0;
+  }
+  .audit-panel .toolbar > .hint {
+    flex: 1 0 100%;
+  }
 }
 </style>

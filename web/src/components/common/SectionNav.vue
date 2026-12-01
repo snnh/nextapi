@@ -13,7 +13,10 @@
       @click="onSelect(it.key)"
     >
       <el-icon><component :is="it.icon" /></el-icon>
-      <span class="nav-label">{{ it.label }}</span>
+      <span class="nav-copy">
+        <span class="nav-label">{{ it.label }}</span>
+        <span v-if="it.desc" class="nav-desc">{{ it.desc }}</span>
+      </span>
       <span v-if="it.badge" class="nav-badge" :title="it.badgeTitle">{{ it.badge }}</span>
     </button>
   </nav>
@@ -119,7 +122,7 @@ function onCardSelect(key: string) {
 
 .nav-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   width: 100%;
   padding: 9px 10px;
@@ -132,6 +135,10 @@ function onCardSelect(key: string) {
   cursor: pointer;
   transition: background-color var(--nx-dur-fast) var(--nx-ease),
     color var(--nx-dur-fast) var(--nx-ease);
+}
+.nav-item > .el-icon {
+  margin-top: 1px;
+  flex: none;
 }
 .nav-item:hover {
   background: var(--nx-hover);
@@ -147,9 +154,27 @@ function onCardSelect(key: string) {
   outline-offset: -2px;
 }
 
+.nav-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
 .nav-label {
   min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-desc {
+  overflow: hidden;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  font-weight: 400;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

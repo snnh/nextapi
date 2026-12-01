@@ -8,7 +8,7 @@
     <el-tabs v-model="activeTab" class="page-tabs" @tab-change="onTabChange">
       <!-- ===== Tab1 价格规则 ===== -->
       <el-tab-pane label="价格规则" name="rules">
-        <div class="toolbar">
+        <div class="toolbar pricing-toolbar">
           <el-select
             v-model="filterUpstream"
             class="filter-select"
@@ -37,7 +37,72 @@
         <el-card shadow="never" class="section-card">
           <ErrorState v-if="rulesError" title="价格规则加载失败" :message="rulesError" @retry="loadRules" />
           <template v-else>
-          <el-table :data="pageGroups" :empty-text="rulesEmptyText" v-loading="rulesLoading" row-key="key" size="small">
+          <!-- 手机：按模型聚合的卡片；展开后可逐条查看/操作规则 -->
+          <div v-if="isNarrow" v-loading="rulesLoading" class="price-cards">
+            <EmptyState v-if="!pageGroups.length" :title="rulesEmptyText" description="配置后请求即可计入成本；未定价仍可调用，但成本记为空。">
+              <template #actions>
+                <el-button type="primary" :icon="Plus" @click="openModelPrice()">按模型定价</el-button>
+                <el-button :icon="Setting" @click="openCreate">高级规则</el-button>
+              </template>
+            </EmptyState>
+
+            <article v-for="row in pageGroups" :key="row.key" class="price-card">
+              <div class="price-card-head">
+                <CopyText :text="row.model_id" :truncate="28" />
+                <span v-if="row.upstream_name" class="price-card-upstream">{{ row.upstream_name }}</span>
+              </div>
+              <div class="price-card-prices">
+                <template v-for="u in TOKEN_UNITS" :key="u">
+                  <span v-if="row.unitMap[u]" class="price-line">
+                    {{ UNIT_SHORT[u] }} {{ fmtMoney(row.unitMap[u].base_price) }}
+                    {{ row.unitMap[u].currency }}/1M
+                    <el-tag v-if="row.unitMap[u].segments?.length" size="small" effect="plain">
+                      {{ row.unitMap[u].segments.length }}段
+                    </el-tag>
+                    <el-tag v-if="!row.unitMap[u].enabled" size="small" type="info" effect="plain">已停用</el-tag>
+                  </span>
+                </template>
+                <span v-if="row.otherCount" class="price-line">其他 {{ row.otherCount }} 条</span>
+              </div>
+
+              <el-collapse class="price-rules">
+                <el-collapse-item :title="`全部 ${row.rules.length} 条规则`" :name="row.key">
+                  <div v-for="r in row.rules" :key="r.id" class="price-rule">
+                    <div class="price-rule-head">
+                      <span>{{ UNIT_LABEL(r.unit) }}</span>
+                      <span class="mono">{{ fmtMoney(r.base_price) }} {{ r.currency }}</span>
+                      <span class="spacer" />
+                      <el-switch
+                        v-model="r.enabled"
+                        size="small"
+                        :loading="togglingSet.has(r.id)"
+                        :aria-label="`启用规则 ${r.model_id} ${UNIT_LABEL(r.unit)}`"
+                        @change="(val: boolean) => toggleEnabled(r, val)"
+                      />
+                    </div>
+                    <div
+                      v-if="r.segments?.length || r.dimension_key || r.effective_from || r.effective_to"
+                      class="price-rule-meta"
+                    >
+                      <span v-if="r.segments?.length">{{ r.segments.length }} 段</span>
+                      <span v-if="r.dimension_key">{{ r.dimension_key }}</span>
+                      <span v-if="r.effective_from || r.effective_to">{{ effectiveRange(r) }}</span>
+                    </div>
+                    <div class="price-rule-foot">
+                      <el-button size="small" link type="primary" @click="openEdit(r)">高级编辑</el-button>
+                      <el-button size="small" link type="danger" @click="removeRule(r)">删除</el-button>
+                    </div>
+                  </div>
+                </el-collapse-item>
+              </el-collapse>
+
+              <div class="price-card-foot">
+                <el-button size="small" type="primary" @click="openModelPrice(row)">编辑定价</el-button>
+              </div>
+            </article>
+          </div>
+
+          <el-table v-else :data="pageGroups" :empty-text="rulesEmptyText" v-loading="rulesLoading" row-key="key" size="small">
             <el-table-column type="expand">
               <template #default="{ row }">
                 <div class="rule-expand">
@@ -129,7 +194,7 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="模型" :min-width="isNarrow ? 120 : isCompact ? 140 : isTablet ? 190 : 220">
+            <el-table-column label="模型" :min-width="isNarrow ? 120 : isCompact ? 140 : isTablet ? 190 : isDense ? 200 : 220">
               <template #default="{ row }">
                 <CopyText :text="row.model_id" :truncate="28" />
                 <!-- 窄屏：把各计价单位单价折到模型名下方（否则单位列全被隐藏后价格无处可看） -->
@@ -150,8 +215,8 @@
             <template v-if="!isNarrow">
               <template v-for="u in TOKEN_UNITS" :key="u">
               <el-table-column
-                v-if="!isTablet || (u !== 'token_cache_write' && (!isCompact || u !== 'token_cache_read'))"
-                :min-width="isCompact ? 94 : isTablet ? 96 : 100"
+                v-if="(!isTablet && !isDense) || (u !== 'token_cache_write' && (!isCompact || u !== 'token_cache_read'))"
+                :min-width="isCompact ? 94 : isTablet ? 96 : isDense ? 96 : 100"
                 align="right"
               >
               <template #header>
@@ -186,7 +251,7 @@
             </el-table-column>
               </template>
             </template>
-            <el-table-column v-if="!isNarrow && !isTablet" label="其他" width="90" align="center">
+            <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="其他" width="90" align="center">
               <template #default="{ row }">
                 <el-tag v-if="row.otherCount" size="small" type="info" effect="plain">{{ row.otherCount }} 条</el-tag>
                 <span v-else class="hint">—</span>
@@ -194,7 +259,7 @@
             </el-table-column>
             <el-table-column
               label="操作"
-              :width="isNarrow ? 72 : isCompact ? 76 : isTablet ? 110 : 150"
+              :width="isNarrow ? 72 : isCompact ? 76 : isTablet ? 110 : isDense ? 130 : 150"
               :fixed="isNarrow ? false : 'right'"
             >
               <template #default="{ row }">
@@ -218,8 +283,8 @@
               </template>
             </el-table-column>
           </el-table>
-          <div v-if="isTablet && !isNarrow" class="hint table-note">
-            窄屏已收起上游、其他等次要列（缓存列随宽度收敛）；展开行可查看全部计价规则，编辑定价不受影响。
+          <div v-if="(isTablet || isDense) && !isNarrow" class="hint table-note">
+            当前宽度已收起{{ isTablet ? '上游、' : '' }}部分缓存列与其他次要列；展开行可查看全部规则，编辑定价不受影响。
           </div>
           <TablePager
             v-model:page="page"
@@ -403,6 +468,7 @@ import { confirmDanger } from '@/utils/confirm'
 import CopyText from '@/components/common/CopyText.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import type {
   PreviewReq,
   PreviewResp,
@@ -426,8 +492,8 @@ const upstreams = ref<UpstreamOut[]>([])
 const pageLoading = ref(false)
 const route = useRoute()
 
-/** 窄屏/平板：隐藏次要列 + 操作列收成下拉菜单；≤900 再收窄列宽 */
-const { isMobile: isNarrow, isCompact, isTablet } = useBreakpoint()
+/** 窄屏卡片；平板/密集宽度隐藏次要列，操作列收成下拉菜单 */
+const { isMobile: isNarrow, isCompact, isTablet, isDense } = useBreakpoint()
 
 /** 窄屏模型聚合行操作分发 */
 function onModelAction(command: string, row: ModelGroup) {
@@ -919,5 +985,106 @@ watch(
 .rule-expand {
   padding: 4px 16px 8px 48px;
   background: var(--el-fill-color-lighter);
+}
+
+/* 手机：价格卡片 */
+.price-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.price-card {
+  padding: 12px 14px;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-surface);
+}
+.price-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.price-card-upstream {
+  margin-left: auto;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.price-card-prices {
+  margin-top: 8px;
+}
+.price-card-prices .price-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+}
+.price-card-prices .price-line + .price-line::before {
+  content: none;
+}
+.price-rules {
+  margin-top: 10px;
+  border-top: 1px solid var(--nx-border-subtle);
+  border-bottom: 0;
+}
+.price-rules :deep(.el-collapse-item__header) {
+  height: 36px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.price-rules :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+}
+.price-rule {
+  padding: 8px 0;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+.price-rule-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--nx-font-small);
+}
+.price-rule-head .spacer {
+  flex: 1;
+}
+.price-rule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.price-rule-foot {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.price-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nx-border-subtle);
+}
+
+@media (max-width: 800px) {
+  /* 手机：筛选各占一行，按钮均分，避免两列输入框在 390px 互相截断 */
+  .pricing-toolbar > .filter-select {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+  .pricing-toolbar > .el-button,
+  .pricing-toolbar > .el-tooltip {
+    flex: 1 1 0;
+  }
+  .pricing-toolbar > .el-button {
+    margin-left: 0;
+  }
 }
 </style>

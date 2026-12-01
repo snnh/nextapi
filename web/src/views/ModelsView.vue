@@ -147,8 +147,8 @@ onMounted(() => {
 <style scoped>
 .models-layout {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
-  gap: var(--nx-space-4);
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: var(--nx-space-5);
   align-items: start;
 }
 
