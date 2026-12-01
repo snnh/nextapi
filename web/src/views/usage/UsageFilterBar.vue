@@ -59,6 +59,21 @@
         >
           <el-option v-for="u in upstreams" :key="u.id" :label="u.name" :value="u.id" />
         </el-select>
+        <template v-if="!isMobile">
+          <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果">
+            <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+          <el-select v-model="streamOpt" class="filter-select filter-select--narrow" placeholder="流式：全部" aria-label="流式">
+            <el-option label="流式：全部" value="" />
+            <el-option label="流式：是" value="true" />
+            <el-option label="流式：否" value="false" />
+          </el-select>
+          <el-select v-model="degradedOpt" class="filter-select filter-select--narrow" placeholder="降级：全部" aria-label="降级">
+            <el-option label="降级：全部" value="" />
+            <el-option label="降级：是" value="true" />
+            <el-option label="降级：否" value="false" />
+          </el-select>
+        </template>
         <span class="spacer" />
         <template v-if="!isMobile">
           <el-button type="primary" @click="refresh">刷新</el-button>
@@ -66,8 +81,8 @@
         </template>
       </div>
 
-      <!-- 补充条件：结果 / 流式 / 降级 -->
-      <div class="filter-row is-multi">
+      <!-- 手机：补充条件单独一行，避免在主条件下横向挤压 -->
+      <div v-if="isMobile" class="filter-row is-multi">
         <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果">
           <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
