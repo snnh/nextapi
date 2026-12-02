@@ -549,10 +549,13 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
     degrade_ext(req, ctx);
 
     body.insert("model".into(), Value::String(req.model.clone()));
-    body.insert(
-        "messages".into(),
-        Value::Array(req.messages.iter().map(message_to_json).collect()),
-    );
+    let mut messages: Vec<Value> = req.messages.iter().map(message_to_json).collect();
+    // Responses 顶层 instructions 在 GPT-6.2+ 是 input 之后追加；
+    // Chat 用末尾 system 消息保留该顺序（不再挪到最前）。
+    if let Some(instr) = req.instructions.as_deref().filter(|s| !s.is_empty()) {
+        messages.push(serde_json::json!({"role": "system", "content": instr}));
+    }
+    body.insert("messages".into(), Value::Array(messages));
 
     if !req.tools.is_empty() {
         body.insert(
@@ -1050,6 +1053,23 @@ mod tests {
 
     fn ctx() -> ConvCtx {
         ConvCtx::new()
+    }
+
+    #[test]
+    fn responses_instructions_appended_as_trailing_system() {
+        let j = serde_json::json!({
+            "model": "gpt-6.2",
+            "instructions": "be terse",
+            "input": "hi"
+        });
+        let mut c = ctx();
+        let req = crate::protocol::responses::request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        let msgs = back["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "user");
+        assert_eq!(msgs[1]["role"], "system");
+        assert_eq!(msgs[1]["content"], "be terse");
     }
 
     #[test]

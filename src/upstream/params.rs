@@ -46,6 +46,11 @@ pub struct ParamStyle {
     /// Gemini：是否回传思考内容（`thinkingConfig.includeThoughts`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_thoughts: Option<bool>,
+    /// Anthropic：是否保留会话中的 `role:"system"` 消息。
+    /// - `None` / `true`：保留（默认，Anthropic 新行为）
+    /// - `false`：折叠到顶层 `system`（兼容只接受 user/assistant 的兼容渠道）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mid_conversation_system: Option<bool>,
     /// 模型级覆盖：键为模型通配（与路由一致的 `*` 语法），命中后覆盖上面的同名字段。
     /// 用于同一渠道内混用多代模型（如 Kimi K3 与 K2.x、Qwen 与非 Qwen）。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -61,6 +66,7 @@ impl ParamStyle {
             && self.max_tokens_field.is_none()
             && self.thinking_budget.is_none()
             && self.include_thoughts.is_none()
+            && self.mid_conversation_system.is_none()
             && self.by_model.is_empty()
     }
 
@@ -107,6 +113,9 @@ impl ParamStyle {
         if rule.include_thoughts.is_some() {
             self.include_thoughts = rule.include_thoughts;
         }
+        if rule.mid_conversation_system.is_some() {
+            self.mid_conversation_system = rule.mid_conversation_system;
+        }
     }
 }
 
@@ -125,6 +134,76 @@ pub fn apply_for_model(body: &mut Value, protocol: Protocol, style: &ParamStyle,
         return;
     }
     apply_effective(body, protocol, &effective);
+}
+
+/// Anthropic 目标：上游声明 `mid_conversation_system=false` 时，把
+/// `messages[role="system"]` 折叠到顶层 `system`（兼容只接受 user/assistant 的渠道）。
+/// 默认/true 不处理，保留 Anthropic 的消息级 system。
+pub fn fold_anthropic_message_systems(
+    body: &mut Value,
+    style: &ParamStyle,
+    model: &str,
+    ctx: &mut crate::protocol::ConvCtx,
+) {
+    if style.resolved(model).mid_conversation_system != Some(false) {
+        return;
+    }
+    let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    let Some(messages) = obj.get_mut("messages").and_then(|v| v.as_array_mut()) else {
+        return;
+    };
+    let mut moved = 0usize;
+    let mut dropped_blocks = 0usize;
+    let mut blocks: Vec<Value> = Vec::new();
+    messages.retain(|m| {
+        if m["role"].as_str() != Some("system") {
+            return true;
+        }
+        moved += 1;
+        match &m["content"] {
+            Value::String(s) if !s.is_empty() => {
+                blocks.push(serde_json::json!({"type": "text", "text": s}));
+            }
+            Value::Array(arr) => {
+                for block in arr {
+                    if block["type"].as_str() == Some("text") {
+                        blocks.push(block.clone());
+                    } else {
+                        dropped_blocks += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        false
+    });
+    if moved == 0 {
+        return;
+    }
+    let existing = obj.remove("system");
+    let mut merged: Vec<Value> = match existing {
+        Some(Value::String(s)) if !s.is_empty() => {
+            vec![serde_json::json!({"type": "text", "text": s})]
+        }
+        Some(Value::Array(arr)) => arr,
+        _ => Vec::new(),
+    };
+    merged.extend(blocks);
+    if !merged.is_empty() {
+        obj.insert("system".into(), Value::Array(merged));
+    }
+    ctx.degrade(
+        "mid_conversation_system",
+        format!("上游声明不支持消息级 system，已把 {moved} 条合并到顶层 system"),
+    );
+    if dropped_blocks > 0 {
+        ctx.degrade(
+            "message.system.content",
+            format!("折叠消息级 system 时丢弃 {dropped_blocks} 个非 text block"),
+        );
+    }
 }
 
 /// 已解析声明的实际改写逻辑。
@@ -358,6 +437,78 @@ mod tests {
         let before = body.clone();
         apply(&mut body, Protocol::OpenaiChat, &ParamStyle::default());
         assert_eq!(body, before);
+    }
+
+    #[test]
+    fn fold_anthropic_message_systems_when_disabled() {
+        let st = style(json!({"mid_conversation_system": false}));
+        let mut body = json!({
+            "system": "top",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be terse"},
+                {"role": "assistant", "content": "ok"}
+            ]
+        });
+        let mut ctx = crate::protocol::ConvCtx::new();
+        fold_anthropic_message_systems(&mut body, &st, "claude-opus-5-5", &mut ctx);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(body["system"][0]["text"], json!("top"));
+        assert_eq!(body["system"][1]["text"], json!("be terse"));
+        assert!(ctx
+            .degraded_header()
+            .unwrap_or_default()
+            .contains("mid_conversation_system"));
+    }
+
+    #[test]
+    fn fold_anthropic_message_systems_keeps_by_default() {
+        let st = style(json!({}));
+        let mut body = json!({
+            "system": "top",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be terse"},
+                {"role": "assistant", "content": "ok"}
+            ]
+        });
+        let before = body.clone();
+        let mut ctx = crate::protocol::ConvCtx::new();
+        fold_anthropic_message_systems(&mut body, &st, "claude-opus-5-5", &mut ctx);
+        assert_eq!(body, before);
+        assert!(ctx.degraded_header().is_none());
+    }
+
+    #[test]
+    fn fold_anthropic_message_systems_by_model() {
+        let st = style(json!({
+            "mid_conversation_system": true,
+            "by_model": {
+                "claude-legacy*": {"mid_conversation_system": false}
+            }
+        }));
+        let mut legacy = json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be terse"}
+            ]
+        });
+        let mut ctx = crate::protocol::ConvCtx::new();
+        fold_anthropic_message_systems(&mut legacy, &st, "claude-legacy-1", &mut ctx);
+        assert_eq!(legacy["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(legacy["system"][0]["text"], json!("be terse"));
+
+        let mut modern = json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be terse"}
+            ]
+        });
+        let before = modern.clone();
+        let mut ctx2 = crate::protocol::ConvCtx::new();
+        fold_anthropic_message_systems(&mut modern, &st, "claude-opus-5-5", &mut ctx2);
+        assert_eq!(modern, before);
     }
 
     #[test]

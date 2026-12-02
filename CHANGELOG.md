@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **上游参数 `mid_conversation_system`**：Anthropic 目标渠道可声明是否支持
+  `messages[role=system]`。默认/`true` 保留消息级 system；`false` 时网关在透传与
+  协议转换两条路径都把消息级 system 折叠到顶层 `system` 并记录降级，兼容只接受
+  user/assistant 的 Anthropic 兼容渠道；支持 `by_model` 按模型覆盖。
+
+### Fixed
+- **协议转换保留消息级 system / developer 位置**：Anthropic `messages[role=system]`
+  不再被当作未知角色降级为 user，也不再被合并进顶层 `system`；合法的
+  mid-conversation system 原位输出，位置不满足 Anthropic 规则时回退到顶层并记降级。
+  Responses `input[role=developer/system]` 转 Anthropic 时同样保留位置。
+- **OpenAI Responses 顶层 `instructions` 单独保存**：不再与 input 里的
+  developer/system 消息合并到最前。转 Anthropic 时在位置允许的情况下追加为
+  末尾 `role:system`，转 Chat 时追加为末尾 system；Gemini 或末尾为 assistant
+  时合并到顶层并记降级。修复 GPT-6.2+ 的 instructions 追加语义在协议转换中丢失。
+
 ## [0.6.1] - 2026-12-01
 
 ### Changed

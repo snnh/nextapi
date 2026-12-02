@@ -184,6 +184,10 @@ pub enum MaxTokensField {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct IrRequest {
     pub model: String,
+    /// OpenAI Responses 顶层 `instructions`。与消息级 system/developer 分开保存：
+    /// GPT-6.2+ 在 input 之后追加，转换到支持消息级 system 的目标时要保留追加语义。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
     #[serde(default)]
     pub messages: Vec<IrMessage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

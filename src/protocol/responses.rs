@@ -3,7 +3,9 @@
 //! OpenAI Responses 适配器（/v1/responses）。
 //!
 //! 要点：
-//! - 系统提示 → `instructions`；输入为 `input` 数组（message / function_call_output 等 item）；
+//! - 顶层系统提示 → `instructions`（单独保存，GPT-6.2+ 在 input 之后追加）；
+//!   输入为 `input` 数组（message / function_call_output 等 item），其中
+//!   `system` / `developer` 消息保持原位，不并入顶层 instructions；
 //! - 输出 item 类型：message / reasoning / function_call；usage 为 input/output_tokens(+details)；
 //! - 有状态能力（previous_response_id、store 等）转为其他协议时列为降级能力；
 //! - 流式：response.* 事件序列（response.output_text.delta / response.completed 等）。
@@ -374,14 +376,11 @@ pub fn request_to_ir(v: &Value, ctx: &mut ConvCtx) -> Result<IrRequest, ConvertE
     req.model = v["model"].as_str().unwrap_or_default().to_string();
     req.stream = v["stream"].as_bool().unwrap_or(false);
 
-    // instructions → system 消息（置于最前）
+    // 顶层 instructions 单独保存：GPT-6.2+ 在 input 之后追加，
+    // 不能与 input 里的 developer/system 消息合并成最前的 system。
     if let Some(instr) = v.get("instructions").and_then(|i| i.as_str()) {
         if !instr.is_empty() {
-            req.messages.push(IrMessage {
-                role: IrRole::System,
-                content: Some(IrContent::Text(instr.to_string())),
-                ..Default::default()
-            });
+            req.instructions = Some(instr.to_string());
         }
     }
 
@@ -555,6 +554,35 @@ fn json_build_with(type_: &str, role: &str, parts: Vec<Value>) -> Value {
     Value::Object(o)
 }
 
+/// 构造 Responses 会话中的 system 消息 item。
+/// 用 `system` 而不是 `developer`：DeepSeek `deepseek-v4-pro` 会把 developer 当 user，
+/// `system` 在 OpenAI Responses 与 DeepSeek 两侧都保持系统提示语义。
+fn system_input_item(content: Option<&IrContent>, ctx: &mut ConvCtx) -> Value {
+    let parts = match content {
+        Some(IrContent::Text(s)) => vec![json_build(&[("type", "input_text"), ("text", s)])],
+        Some(IrContent::Parts(ps)) => ps
+            .iter()
+            .filter_map(|p| match p {
+                IrPart::Text { text } => {
+                    Some(json_build(&[("type", "input_text"), ("text", text)]))
+                }
+                _ => {
+                    ctx.degrade(
+                        "message.system.content",
+                        "消息级 system 仅支持 text，非 text part 丢弃",
+                    );
+                    None
+                }
+            })
+            .collect(),
+        None => {
+            ctx.degrade("message.system.content", "消息级 system 无内容，忽略");
+            Vec::new()
+        }
+    };
+    json_build_with("message", "system", parts)
+}
+
 /// 构造 Responses 输入 function_call item。
 fn function_call_input_item(tc: &IrToolCall) -> Value {
     let mut o = Map::new();
@@ -609,21 +637,33 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
 
     body.insert("model".into(), Value::String(req.model.clone()));
 
-    // system 消息 → instructions；其余消息 → input items
-    let mut instructions = String::new();
+    // 前导 system 消息 → instructions；会话中的 system 消息 → input 里的 system item。
+    // 消息级 system 保持原位，避免把所有 system 都搬到最前（Claude/DeepSeek
+    // 等目标支持消息级 system，位置本身参与前缀缓存与 thinking 校验）。
+    let mut instructions = req.instructions.clone().unwrap_or_default();
     let mut input_items: Vec<Value> = Vec::new();
+    let mut seen_conversation = false;
     for m in &req.messages {
         match m.role {
             IrRole::System => {
                 let text = content_as_text(m.content.as_ref());
-                if !text.is_empty() {
+                if text.is_empty() {
+                    if seen_conversation {
+                        ctx.degrade("message.system.content", "消息级 system 无文本内容，忽略");
+                    }
+                    continue;
+                }
+                if !seen_conversation {
                     if !instructions.is_empty() {
                         instructions.push('\n');
                     }
                     instructions.push_str(&text);
+                } else {
+                    input_items.push(system_input_item(m.content.as_ref(), ctx));
                 }
             }
             IrRole::User | IrRole::Assistant => {
+                seen_conversation = true;
                 if let Some(content) = m.content.as_ref() {
                     input_items.push(request_message_item(m.role, content, ctx));
                 }
@@ -632,6 +672,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
                 }
             }
             IrRole::Tool => {
+                seen_conversation = true;
                 let mut o = Map::new();
                 o.insert("type".into(), Value::String("function_call_output".into()));
                 o.insert(
@@ -1880,15 +1921,11 @@ mod tests {
         assert_eq!(req.model, "gpt-4o");
         assert_eq!(req.max_tokens, Some(128));
         assert_eq!(req.temperature, Some(0.7));
-        assert_eq!(req.messages.len(), 2);
-        assert_eq!(req.messages[0].role, IrRole::System);
+        assert_eq!(req.instructions.as_deref(), Some("You are helpful."));
+        assert_eq!(req.messages.len(), 1);
+        assert_eq!(req.messages[0].role, IrRole::User);
         assert_eq!(
             req.messages[0].content,
-            Some(IrContent::Text("You are helpful.".into()))
-        );
-        assert_eq!(req.messages[1].role, IrRole::User);
-        assert_eq!(
-            req.messages[1].content,
             Some(IrContent::Parts(vec![IrPart::Text {
                 text: "Hello".into()
             }]))
@@ -1904,6 +1941,52 @@ mod tests {
         assert_eq!(input[0]["role"], "user");
         assert_eq!(input[0]["content"][0]["type"], "input_text");
         assert_eq!(input[0]["content"][0]["text"], "Hello");
+    }
+
+    #[test]
+    fn mid_conversation_system_message_stays_in_input() {
+        let j = serde_json::json!({
+            "model": "gpt-6.2",
+            "instructions": "top",
+            "input": [
+                {"type": "message", "role": "user", "content": "hi"},
+                {"type": "message", "role": "developer", "content": "be terse"},
+                {"type": "message", "role": "assistant", "content": "ok"}
+            ]
+        });
+        let mut c = ctx();
+        let req = request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(back["instructions"], "top");
+        let input = back["input"].as_array().unwrap();
+        assert_eq!(input.len(), 3);
+        assert_eq!(input[1]["type"], "message");
+        assert_eq!(input[1]["role"], "system");
+        assert_eq!(input[1]["content"][0]["type"], "input_text");
+        assert_eq!(input[1]["content"][0]["text"], "be terse");
+    }
+
+    #[test]
+    fn anthropic_mid_system_becomes_responses_system_input() {
+        let j = serde_json::json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 1024,
+            "system": "top",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be terse"},
+                {"role": "assistant", "content": "ok"}
+            ]
+        });
+        let mut c = ctx();
+        let req = crate::protocol::anthropic::request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(back["instructions"], "top");
+        let input = back["input"].as_array().unwrap();
+        assert_eq!(input.len(), 3);
+        assert_eq!(input[1]["type"], "message");
+        assert_eq!(input[1]["role"], "system");
+        assert_eq!(input[1]["content"][0]["text"], "be terse");
     }
 
     #[test]

@@ -876,10 +876,14 @@ async fn build_outbound_any(
 /// 如 ernie「messages cannot be empty」，客户端难以定位是哪一层的问题）。
 /// 错误信息附带转换降级线索（如 item 类型不识别被丢弃），便于定位客户端组装问题。
 fn reject_empty_messages(ir: &protocol::ir::IrRequest, ctx: &ConvCtx) -> Result<(), ConvertError> {
-    if !ir.messages.is_empty() {
+    let has_instructions = ir
+        .instructions
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if !ir.messages.is_empty() || has_instructions {
         return Ok(());
     }
-    let mut msg = "请求不含任何有效消息（Responses 需 input、Chat/Anthropic 需 messages、\
+    let mut msg = "请求不含任何有效消息（Responses 需 input 或 instructions、Chat/Anthropic 需 messages、\
                    Gemini 需 contents）；若为 Responses 入口请检查 input item 是否带有正确的 type 字段"
         .to_string();
     if let Some(d) = ctx.degraded_header() {
@@ -900,6 +904,15 @@ fn build_outbound(
     match mode {
         Mode::Passthrough => {
             let mut b = body.clone();
+            let mut ctx = ConvCtx::new();
+            if entry == Protocol::Anthropic {
+                upstream::params::fold_anthropic_message_systems(
+                    &mut b,
+                    &upstream.param_style(),
+                    upstream_model,
+                    &mut ctx,
+                );
+            }
             upstream::rewrite_body(&mut b, Some(upstream_model), upstream.overrides().as_ref());
             upstream::params::apply_for_model(
                 &mut b,
@@ -913,7 +926,7 @@ fn build_outbound(
                 body: b,
                 protocol: entry,
                 mode,
-                req_degraded: None,
+                req_degraded: ctx.degraded_header(),
             })
         }
         Mode::Convert(target) => {
@@ -927,6 +940,15 @@ fn build_outbound(
                 ir.stream_include_usage = true;
             }
             let mut out = protocol::request_from_ir(target, &ir, &mut ctx)?;
+            // Anthropic 兼容渠道可声明不支持消息级 system，此时折叠到顶层 system。
+            if target == Protocol::Anthropic {
+                upstream::params::fold_anthropic_message_systems(
+                    &mut out,
+                    &upstream.param_style(),
+                    upstream_model,
+                    &mut ctx,
+                );
+            }
             // 转换路径同样应用用户配置的 body 覆盖（发布审阅 L8：此前仅透传生效）
             upstream::rewrite_body(&mut out, None, upstream.overrides().as_ref());
             upstream::params::apply_for_model(
@@ -3730,6 +3752,15 @@ mod tests {
     use chrono::Utc;
     use serde_json::json;
 
+    #[test]
+    fn empty_messages_allowed_when_instructions_present() {
+        let ctx = ConvCtx::new();
+        let mut ir = protocol::ir::IrRequest::default();
+        assert!(reject_empty_messages(&ir, &ctx).is_err());
+        ir.instructions = Some("be terse".into());
+        assert!(reject_empty_messages(&ir, &ctx).is_ok());
+    }
+
     /// 凭证失效改判（token 失效四项之①）：502 + upstream_auth_failed，不透出上游 401。
     #[test]
     fn auth_failure_error_shape() {
@@ -4485,6 +4516,65 @@ mod tests {
         // 不注入默认 max token 上限
         assert!(ob.body.get("max_tokens").is_none());
         assert!(ob.body.get("max_completion_tokens").is_none());
+    }
+
+    #[test]
+    fn build_outbound_passthrough_folds_anthropic_mid_system_when_disabled() {
+        let mut up = make_upstream();
+        up.protocols = vec!["anthropic".into()];
+        up.extra = json!({"params": {"mid_conversation_system": false}});
+        let body = json!({
+            "model": "claude-opus-5-5",
+            "system": "top",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be terse"},
+                {"role": "assistant", "content": "ok"}
+            ]
+        });
+        let ob = build_outbound(
+            Protocol::Anthropic,
+            Mode::Passthrough,
+            &body,
+            false,
+            "claude-opus-5-5",
+            &up,
+        )
+        .unwrap();
+        assert_eq!(ob.body["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(ob.body["system"][1]["text"], json!("be terse"));
+        assert!(ob
+            .req_degraded
+            .unwrap_or_default()
+            .contains("mid_conversation_system"));
+    }
+
+    #[test]
+    fn build_outbound_convert_folds_anthropic_instructions_when_disabled() {
+        let mut up = make_upstream();
+        up.protocols = vec!["anthropic".into()];
+        up.extra = json!({"params": {"mid_conversation_system": false}});
+        let body = json!({
+            "model": "gpt-6.2",
+            "instructions": "request instruction",
+            "input": "hi"
+        });
+        let ob = build_outbound(
+            Protocol::OpenaiResponses,
+            Mode::Convert(Protocol::Anthropic),
+            &body,
+            false,
+            "claude-opus-5-5",
+            &up,
+        )
+        .unwrap();
+        assert_eq!(ob.body["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(ob.body["messages"][0]["role"], json!("user"));
+        assert_eq!(ob.body["system"][0]["text"], json!("request instruction"));
+        assert!(ob
+            .req_degraded
+            .unwrap_or_default()
+            .contains("mid_conversation_system"));
     }
 
     #[test]

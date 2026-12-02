@@ -657,16 +657,44 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
 
     body.remove("model");
 
-    // system 消息 → systemInstruction
+    // system 消息 → systemInstruction。Gemini 只有顶层 systemInstruction，
+    // 会话中的 system 消息只能合并到最前，记录降级（位置/缓存语义会变化）。
+    let mut seen_non_system = false;
+    let mut mid_system = 0usize;
+    for m in &req.messages {
+        if m.role == IrRole::System {
+            if seen_non_system {
+                mid_system += 1;
+            }
+        } else {
+            seen_non_system = true;
+        }
+    }
+    if mid_system > 0 {
+        ctx.degrade(
+            "message.system",
+            format!("{mid_system} 条消息级 system 无 Gemini 对应能力，合并到 systemInstruction"),
+        );
+    }
     let system_msgs: Vec<&IrMessage> = req
         .messages
         .iter()
         .filter(|m| m.role == IrRole::System)
         .collect();
-    if !system_msgs.is_empty() {
+    let instructions = req.instructions.as_deref().filter(|s| !s.is_empty());
+    if !system_msgs.is_empty() || instructions.is_some() {
         let mut parts: Vec<Value> = Vec::new();
         for m in &system_msgs {
             parts.extend(system_msg_to_instruction_parts(m, ctx));
+        }
+        if let Some(instr) = instructions {
+            // Gemini 只有顶层 systemInstruction，无法表达“input 之后追加”；
+            // 合并到 system 末尾，保证系统优先级不丢，同时记录位置降级。
+            ctx.degrade(
+                "instructions",
+                "Gemini 无追加式 instructions，已合并到 systemInstruction",
+            );
+            parts.push(serde_json::json!({"text": instr}));
         }
         if !parts.is_empty() {
             body.insert(
@@ -1341,6 +1369,45 @@ mod tests {
 
     fn ctx() -> ConvCtx {
         ConvCtx::new()
+    }
+
+    #[test]
+    fn responses_instructions_merge_into_system_instruction() {
+        let j = serde_json::json!({
+            "model": "gpt-6.2",
+            "instructions": "be terse",
+            "input": "hi"
+        });
+        let mut c = ctx();
+        let req = crate::protocol::responses::request_to_ir(&j, &mut c).unwrap();
+        let out = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(out["systemInstruction"]["parts"][0]["text"], "be terse");
+        assert!(c
+            .degraded_header()
+            .unwrap_or_default()
+            .contains("instructions"));
+    }
+
+    #[test]
+    fn mid_system_message_degrades_to_system_instruction() {
+        let j = serde_json::json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 100,
+            "system": "top",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "be terse"},
+                {"role": "assistant", "content": "ok"}
+            ]
+        });
+        let mut c = ctx();
+        let req = crate::protocol::anthropic::request_to_ir(&j, &mut c).unwrap();
+        let out = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(out["systemInstruction"]["parts"][0]["text"], "top");
+        assert!(c
+            .degraded_header()
+            .unwrap_or_default()
+            .contains("message.system"));
     }
 
     // ---------- 文本对话 ----------

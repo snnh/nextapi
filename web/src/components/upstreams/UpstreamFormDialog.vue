@@ -786,10 +786,19 @@
                   <el-option label="关闭" value="off" />
                 </el-select>
               </template>
+              <template v-if="form.protocols.includes('anthropic')">
+                <span class="caps-label">消息级 system</span>
+                <el-select class="w-260" v-model="form.paramMidConversationSystem">
+                  <el-option label="未设置（保留消息级 system）" value="unset" />
+                  <el-option label="强制保留" value="on" />
+                  <el-option label="合并到顶层 system（兼容旧渠道）" value="off" />
+                </el-select>
+              </template>
             </div>
             <div class="hint" style="margin-top: 6px">
               同一协议下各上游对思考与采样参数的接受形状不同：按上游官方文档声明后，网关会在透传和协议转换时统一改写请求体；
-              全部留空表示不改写（保持客户端原样）。
+              全部留空表示不改写（保持客户端原样）。Anthropic 兼容渠道若不接受 messages[role=system]，
+              请把「消息级 system」设为合并到顶层。
             </div>
           </el-form-item>
         </el-collapse-item>
@@ -925,6 +934,8 @@ interface FormState {
   paramThinkingBudget: number | undefined
   /** Gemini thinkingConfig.includeThoughts */
   paramIncludeThoughts: 'unset' | 'on' | 'off'
+  /** Anthropic：unset=默认保留，on=显式保留，off=合并到顶层 system */
+  paramMidConversationSystem: 'unset' | 'on' | 'off'
   /** 分协议 base_url 覆盖（proto → url；空串=不覆盖） */
   protocolBaseUrls: Record<string, string>
   /** Codex：auth.json 原文（仅传输用，不展示回读） */
@@ -993,6 +1004,7 @@ function defaultForm(): FormState {
     paramMaxTokensField: '',
     paramThinkingBudget: undefined,
     paramIncludeThoughts: 'unset',
+    paramMidConversationSystem: 'unset',
     auth_json: '',
     balanceAdapter: 'auto',
     balanceUrl: '',
@@ -1549,6 +1561,12 @@ function open(upstream?: UpstreamOut) {
     base.paramThinkingBudget = ps?.thinking_budget ?? undefined
     base.paramIncludeThoughts =
       ps?.include_thoughts === true ? 'on' : ps?.include_thoughts === false ? 'off' : 'unset'
+    base.paramMidConversationSystem =
+      ps?.mid_conversation_system === true
+        ? 'on'
+        : ps?.mid_conversation_system === false
+          ? 'off'
+          : 'unset'
     base.hasOauth = upstream.has_oauth
     base.oauthAccountId = upstream.oauth_account_id ?? ''
     base.oauthExpiresAt = upstream.oauth_expires_at ?? ''
@@ -1655,6 +1673,11 @@ function buildExtra(): UpstreamExtra {
     ps.include_thoughts = form.paramIncludeThoughts === 'on'
   } else {
     delete ps.include_thoughts
+  }
+  if (form.paramMidConversationSystem !== 'unset') {
+    ps.mid_conversation_system = form.paramMidConversationSystem === 'on'
+  } else {
+    delete ps.mid_conversation_system
   }
   if (Object.keys(ps).length) extra.params = ps
   else delete extra.params

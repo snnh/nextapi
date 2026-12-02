@@ -271,6 +271,8 @@ export interface ParamStyle {
   thinking_budget?: number | null
   /** Gemini thinkingConfig.includeThoughts */
   include_thoughts?: boolean | null
+  /** Anthropic：是否保留会话中的 role=system；false=合并到顶层 system */
+  mid_conversation_system?: boolean | null
   /** 模型级覆盖：键为模型通配（`*`），命中后覆盖同名字段 */
   by_model?: Record<string, ParamStyle>
 }

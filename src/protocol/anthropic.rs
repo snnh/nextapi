@@ -3,7 +3,9 @@
 //! Anthropic Messages 适配器（/v1/messages）。
 //!
 //! 要点：
-//! - system 提示 → 顶层 `system` 字段；`max_tokens` 必填，入口未提供时转换填充默认 65536；
+//! - 顶层系统提示 → `system` 字段；消息级 system（mid-conversation）原位保留，
+//!   位置不满足 Anthropic 规则时才回退到顶层并记降级；
+//! - `max_tokens` 必填，入口未提供时转换填充默认 65536；
 //! - thinking 扩展块（含 signature 原样携带）、cache_control 透传；
 //! - 流式事件：message_start / content_block_* / message_delta / message_stop；
 //! - usage：input/output/cache_read_input/cache_creation_input tokens。
@@ -159,6 +161,9 @@ fn parse_anth_message(
     let ir_role = match role {
         "user" => IrRole::User,
         "assistant" => IrRole::Assistant,
+        // Anthropic 支持消息级 system（mid-conversation system message）；
+        // 与顶层 system 分开保留位置，避免转出/转入时被合并到最前。
+        "system" => IrRole::System,
         other => {
             ctx.degrade("message.role", format!("未知角色按 user 处理: {other}"));
             IrRole::User
@@ -166,6 +171,13 @@ fn parse_anth_message(
     };
     let content = msg.get("content");
     let mut out = Vec::new();
+
+    if ir_role == IrRole::System && msg.get("clear_at").is_some() {
+        ctx.degrade(
+            "message.system.clear_at",
+            "消息级 system 的 clear_at 无 IR 槽位，丢弃",
+        );
+    }
 
     // 字符串 content
     if let Some(s) = content.and_then(|c| c.as_str()) {
@@ -188,12 +200,33 @@ fn parse_anth_message(
             if !block.is_object() {
                 continue;
             }
-            // 块级 cache_control 无 IR 槽位（review P5：此前静默丢弃；仅 system 位置有处理）
+            // 块级 cache_control 无 IR 槽位（顶层 system 的 cache_control 已在 parse_system 处理）
             if block.get("cache_control").is_some() {
-                ctx.degrade(
-                    "content.cache_control",
-                    "非 system 位置的 cache_control 不支持，丢弃",
-                );
+                if ir_role == IrRole::System {
+                    ctx.degrade(
+                        "message.system.cache_control",
+                        "消息级 system 的 cache_control 无 IR 槽位，丢弃",
+                    );
+                } else {
+                    ctx.degrade(
+                        "content.cache_control",
+                        "非 system 位置的 cache_control 不支持，丢弃",
+                    );
+                }
+            }
+            // 消息级 system 只接受 text block（tool_addition/tool_removal 等
+            // 消息级工具变更当前无 IR 槽位）。
+            if ir_role == IrRole::System {
+                match block["type"].as_str().unwrap_or_default() {
+                    "text" => parts.push(IrPart::Text {
+                        text: block["text"].as_str().unwrap_or_default().to_string(),
+                    }),
+                    other => ctx.degrade(
+                        "message.system.content",
+                        format!("消息级 system 仅支持 text block，丢弃: {other}"),
+                    ),
+                }
+                continue;
             }
             match block["type"].as_str().unwrap_or_default() {
                 "text" => parts.push(IrPart::Text {
@@ -513,13 +546,77 @@ fn tool_result_block(m: &IrMessage, ctx: &mut ConvCtx) -> Value {
     })
 }
 
-/// 合并所有 System 消息为顶层 `system`（字符串或 block 数组）。
+/// 消息级 System 在 Anthropic messages 中的落点。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SystemPlacement {
+    /// 前导 system：写入顶层 `system`。
+    TopLevel,
+    /// 位于 user/tool 之后且以 assistant/末尾收尾：保留为 `role:"system"` 消息。
+    MidConversation,
+    /// 位置不满足 Anthropic 规则：合并到顶层 `system` 并记录降级。
+    FallbackTopLevel,
+}
+
+/// 连续的 System 消息作为一组判断位置：
+/// - 前导组 → 顶层 system；
+/// - 消息组必须紧跟 user（或承载 tool_result 的 Tool）；
+/// - 且位于末尾或后面紧跟 assistant。
+fn classify_system_placements(messages: &[IrMessage]) -> Vec<SystemPlacement> {
+    let mut out = vec![SystemPlacement::TopLevel; messages.len()];
+    let mut i = 0;
+    let mut seen_non_system = false;
+    while i < messages.len() {
+        if messages[i].role != IrRole::System {
+            seen_non_system = true;
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < messages.len() && messages[i].role == IrRole::System {
+            i += 1;
+        }
+        let end = i;
+        if !seen_non_system {
+            continue;
+        }
+        let prev_ok = matches!(messages[start - 1].role, IrRole::User | IrRole::Tool);
+        let next_ok = matches!(
+            messages.get(end).map(|m| m.role),
+            None | Some(IrRole::Assistant)
+        );
+        let placement = if prev_ok && next_ok {
+            SystemPlacement::MidConversation
+        } else {
+            SystemPlacement::FallbackTopLevel
+        };
+        for p in &mut out[start..end] {
+            *p = placement;
+        }
+    }
+    out
+}
+
+/// 合并顶层 System 消息（以及位置非法的消息级 System）为 Anthropic `system`。
 /// 带 cache_control 时输出为数组，否则单个文本输出为字符串。
-fn system_to_anthropic(req: &IrRequest) -> Option<Value> {
+fn system_to_anthropic(
+    req: &IrRequest,
+    placements: &[SystemPlacement],
+    ctx: &mut ConvCtx,
+) -> Option<Value> {
     let mut parts: Vec<String> = Vec::new();
-    for m in &req.messages {
+    let mut fallback = 0usize;
+    for (i, m) in req.messages.iter().enumerate() {
         if m.role != IrRole::System {
             continue;
+        }
+        match placements
+            .get(i)
+            .copied()
+            .unwrap_or(SystemPlacement::TopLevel)
+        {
+            SystemPlacement::MidConversation => continue,
+            SystemPlacement::FallbackTopLevel => fallback += 1,
+            SystemPlacement::TopLevel => {}
         }
         match &m.content {
             Some(IrContent::Text(s)) => parts.push(s.clone()),
@@ -527,11 +624,22 @@ fn system_to_anthropic(req: &IrRequest) -> Option<Value> {
                 for p in ps {
                     if let IrPart::Text { text } = p {
                         parts.push(text.clone());
+                    } else {
+                        ctx.degrade(
+                            "message.system.content",
+                            "非 text part 不能写入 system，丢弃",
+                        );
                     }
                 }
             }
             None => {}
         }
+    }
+    if fallback > 0 {
+        ctx.degrade(
+            "message.system",
+            format!("{fallback} 条消息级 system 不满足 Anthropic 位置规则，已合并到顶层 system"),
+        );
     }
     if parts.is_empty() {
         return None;
@@ -548,16 +656,72 @@ fn system_to_anthropic(req: &IrRequest) -> Option<Value> {
     Some(Value::Array(parts.iter().map(|t| text_block(t)).collect()))
 }
 
+/// 消息级 System → Anthropic system content（仅 text）。
+fn mid_system_content(m: &IrMessage, ctx: &mut ConvCtx) -> Option<Value> {
+    let mut texts: Vec<String> = Vec::new();
+    match &m.content {
+        Some(IrContent::Text(s)) => {
+            if !s.is_empty() {
+                texts.push(s.clone());
+            }
+        }
+        Some(IrContent::Parts(ps)) => {
+            for p in ps {
+                if let IrPart::Text { text } = p {
+                    if !text.is_empty() {
+                        texts.push(text.clone());
+                    }
+                } else {
+                    ctx.degrade(
+                        "message.system.content",
+                        "消息级 system 仅支持 text，非 text part 丢弃",
+                    );
+                }
+            }
+        }
+        None => {}
+    }
+    if texts.is_empty() {
+        ctx.degrade("message.system.content", "消息级 system 内容为空，忽略");
+        return None;
+    }
+    if texts.len() == 1 {
+        return Some(Value::String(texts.remove(0)));
+    }
+    Some(Value::Array(texts.iter().map(|t| text_block(t)).collect()))
+}
+
+fn flush_pending_tool_results(out: &mut Vec<Value>, pending: &mut Vec<Value>) {
+    if !pending.is_empty() {
+        out.push(serde_json::json!({
+            "role": "user",
+            "content": std::mem::take(pending),
+        }));
+    }
+}
+
 /// 遍历 IR 消息产出 Anthropic `messages` 数组。
-/// 规则：System 汇入 system（在此跳过）；Tool 合并成用户消息内 tool_result block；
-/// user/assistant 直接转换；相邻 Tool 结果与后续 user 合并为单条 user 消息。
-fn messages_to_anthropic(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, ConvertError> {
+/// 规则：前导/位置非法的 System 汇入顶层 `system`；合法的消息级 System 原位保留；
+/// Tool 合并成用户消息内 tool_result block；user/assistant 直接转换。
+fn messages_to_anthropic(
+    req: &IrRequest,
+    placements: &[SystemPlacement],
+    ctx: &mut ConvCtx,
+) -> Result<Value, ConvertError> {
     let mut out: Vec<Value> = Vec::new();
     let mut pending_tool_results: Vec<Value> = Vec::new();
 
-    for m in &req.messages {
+    for (i, m) in req.messages.iter().enumerate() {
         match m.role {
-            IrRole::System => continue,
+            IrRole::System => {
+                if placements.get(i).copied() != Some(SystemPlacement::MidConversation) {
+                    continue;
+                }
+                if let Some(content) = mid_system_content(m, ctx) {
+                    flush_pending_tool_results(&mut out, &mut pending_tool_results);
+                    out.push(serde_json::json!({"role": "system", "content": content}));
+                }
+            }
             IrRole::User => {
                 let mut blocks = std::mem::take(&mut pending_tool_results);
                 if let Some(content) = &m.content {
@@ -566,24 +730,48 @@ fn messages_to_anthropic(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Co
                 out.push(serde_json::json!({"role": "user", "content": blocks}));
             }
             IrRole::Assistant => {
-                if !pending_tool_results.is_empty() {
-                    out.push(serde_json::json!({
-                        "role": "user",
-                        "content": std::mem::take(&mut pending_tool_results),
-                    }));
-                }
+                flush_pending_tool_results(&mut out, &mut pending_tool_results);
                 out.push(message_to_anthropic(m, req, ctx));
             }
             IrRole::Tool => pending_tool_results.push(tool_result_block(m, ctx)),
         }
     }
-    if !pending_tool_results.is_empty() {
-        out.push(serde_json::json!({
-            "role": "user",
-            "content": pending_tool_results,
-        }));
-    }
+    flush_pending_tool_results(&mut out, &mut pending_tool_results);
     Ok(Value::Array(out))
+}
+
+/// 末尾追加 role:"system" 时，前一条有效消息是否为 user（含 tool_result）。
+/// Anthropic 要求消息级 system 紧跟 user 或 server tool result，且位于末尾。
+fn trailing_system_can_follow(messages: &Value) -> bool {
+    let Some(arr) = messages.as_array() else {
+        return false;
+    };
+    for m in arr.iter().rev() {
+        match m["role"].as_str().unwrap_or_default() {
+            "system" => continue,
+            "user" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// 把追加语义的 instructions 合并进已有顶层 `system`。
+fn merge_system_value(system: &mut Option<Value>, instructions: &str) {
+    match system {
+        None => *system = Some(Value::String(instructions.to_string())),
+        Some(Value::String(s)) => {
+            if !s.is_empty() {
+                s.push('\n');
+            }
+            s.push_str(instructions);
+        }
+        Some(Value::Array(arr)) => arr.push(text_block(instructions)),
+        Some(other) => {
+            let old = other.clone();
+            *other = Value::Array(vec![old, text_block(instructions)]);
+        }
+    }
 }
 
 /// assistant 消息 → Anthropic 消息（thinking/text/tool_use blocks）。
@@ -679,10 +867,29 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
     });
 
     body.insert("model".into(), Value::String(req.model.clone()));
-    if let Some(sys) = system_to_anthropic(req) {
+    let placements = classify_system_placements(&req.messages);
+    let mut system_value = system_to_anthropic(req, &placements, ctx);
+    let mut messages = messages_to_anthropic(req, &placements, ctx)?;
+    // Responses 顶层 instructions 在 GPT-6.2+ 是 input 之后追加。
+    // Anthropic 用 messages 末尾的 role:"system" 保留该位置；若末尾是 assistant，
+    // 无法合法追加，退回顶层 system 并记录降级。
+    if let Some(instr) = req.instructions.as_deref().filter(|s| !s.is_empty()) {
+        if trailing_system_can_follow(&messages) {
+            if let Value::Array(arr) = &mut messages {
+                arr.push(serde_json::json!({"role": "system", "content": instr}));
+            }
+        } else {
+            merge_system_value(&mut system_value, instr);
+            ctx.degrade(
+                "instructions",
+                "Anthropic 消息末尾不满足 role:system 位置规则，已合并到顶层 system",
+            );
+        }
+    }
+    if let Some(sys) = system_value {
         body.insert("system".into(), sys);
     }
-    body.insert("messages".into(), messages_to_anthropic(req, ctx)?);
+    body.insert("messages".into(), messages);
     body.insert("max_tokens".into(), Value::from(max_tokens));
 
     if !req.tools.is_empty() {
@@ -1703,6 +1910,146 @@ mod tests {
         let back = request_from_ir(&req, &mut c).unwrap();
         let req2 = request_to_ir(&back, &mut c).unwrap();
         assert_eq!(req, req2);
+    }
+
+    #[test]
+    fn mid_conversation_system_roundtrip() {
+        let j = serde_json::json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 1024,
+            "system": "top",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "from now on be terse"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "go"}
+            ]
+        });
+        let mut c = ctx();
+        let req = request_to_ir(&j, &mut c).unwrap();
+        assert_eq!(req.messages[0].role, IrRole::System);
+        assert_eq!(req.messages[2].role, IrRole::System);
+        assert_eq!(
+            req.messages[2].content,
+            Some(IrContent::Text("from now on be terse".into()))
+        );
+
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(back["system"], "top");
+        let msgs = back["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[1]["role"], "system");
+        assert_eq!(msgs[1]["content"], "from now on be terse");
+
+        let req2 = request_to_ir(&back, &mut c).unwrap();
+        assert_eq!(req, req2);
+    }
+
+    #[test]
+    fn responses_instructions_appended_after_input_for_anthropic() {
+        let j = serde_json::json!({
+            "model": "gpt-6.2",
+            "instructions": "be terse",
+            "input": "hi"
+        });
+        let mut c = ctx();
+        let req = crate::protocol::responses::request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert!(back.get("system").is_none());
+        let msgs = back["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "user");
+        assert_eq!(msgs[1]["role"], "system");
+        assert_eq!(msgs[1]["content"], "be terse");
+    }
+
+    #[test]
+    fn responses_leading_developer_and_instructions_split_for_anthropic() {
+        let j = serde_json::json!({
+            "model": "gpt-6.2",
+            "instructions": "request instruction",
+            "input": [
+                {"type": "message", "role": "developer", "content": "stable developer prompt"},
+                {"type": "message", "role": "user", "content": "hi"}
+            ]
+        });
+        let mut c = ctx();
+        let req = crate::protocol::responses::request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(back["system"], "stable developer prompt");
+        let msgs = back["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "user");
+        assert_eq!(msgs[1]["role"], "system");
+        assert_eq!(msgs[1]["content"], "request instruction");
+    }
+
+    #[test]
+    fn responses_instructions_fall_back_when_last_is_assistant() {
+        let j = serde_json::json!({
+            "model": "gpt-6.2",
+            "instructions": "be terse",
+            "input": [
+                {"type": "message", "role": "user", "content": "hi"},
+                {"type": "message", "role": "assistant", "content": "ok"}
+            ]
+        });
+        let mut c = ctx();
+        let req = crate::protocol::responses::request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(back["system"], "be terse");
+        let msgs = back["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[1]["role"], "assistant");
+        assert!(c
+            .degraded_header()
+            .unwrap_or_default()
+            .contains("instructions"));
+    }
+
+    #[test]
+    fn mid_system_invalid_placement_falls_back_to_top_level() {
+        let j = serde_json::json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 100,
+            "messages": [
+                {"role": "assistant", "content": "hello"},
+                {"role": "system", "content": "late instruction"},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        let mut c = ctx();
+        let req = request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(back["system"], "late instruction");
+        let msgs = back["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "assistant");
+        assert!(c
+            .degraded_header()
+            .unwrap_or_default()
+            .contains("message.system"));
+    }
+
+    #[test]
+    fn responses_mid_developer_becomes_anthropic_system_message() {
+        let j = serde_json::json!({
+            "model": "gpt-5",
+            "instructions": "top",
+            "input": [
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+                {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "be terse"}]},
+                {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}
+            ]
+        });
+        let mut c = ctx();
+        let req = crate::protocol::responses::request_to_ir(&j, &mut c).unwrap();
+        let back = request_from_ir(&req, &mut c).unwrap();
+        assert_eq!(back["system"], "top");
+        let msgs = back["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[1]["role"], "system");
+        assert_eq!(msgs[1]["content"], "be terse");
     }
 
     #[test]

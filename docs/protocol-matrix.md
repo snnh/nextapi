@@ -8,7 +8,7 @@
 
 | 能力 | OpenAI Chat | OpenAI Responses | Anthropic Messages | Gemini |
 |------|-------------|------------------|--------------------|--------|
-| 系统提示 | `messages[role=system]` | `instructions` | 顶层 `system`（字符串/block 数组） | `systemInstruction.parts[].text` |
+| 系统提示 | `messages[role=system]` | 顶层 `instructions` + `input[role=system/developer]` | 顶层 `system` + `messages[role=system]` | `systemInstruction.parts[].text` |
 | 用户文本 | `content: string/parts` | `input[message]` | content block `text` | `parts[text]` |
 | 图片（URL） | `image_url` | `input_image` | `image(source.type=url)` | `file_data{file_uri}`（降级：Gemini 建议内联） |
 | 图片（内联） | `image_url` data: URL | `input_image` base64 | `image(source.base64)` | `inline_data{mime_type,data}` |
@@ -29,6 +29,31 @@
 
 finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filter`），原始值保留在
 `IrResponse.extra`（如 `anthropic_stop_reason`、`gemini_finish_reason`）。
+
+### 1.1 消息级 system / developer
+
+`system` / `developer` 不只出现在协议顶层，也可能作为会话中的一条消息。转换时按
+“前导”和“会话中”分别处理，不再把所有 system 都合并到目标顶层：
+
+| 源形态 | 目标落点 |
+|------|------|
+| 前导 system / developer | Responses 顶层 `instructions`；Anthropic 顶层 `system`；Chat 首条 system；Gemini `systemInstruction` |
+| 会话中的 system / developer | Responses `input[role=system]` 原位；Anthropic `messages[role=system]` 原位；Chat `messages[role=system]` 原位；Gemini 合并到 `systemInstruction` 并记降级 |
+| OpenAI Responses 顶层 `instructions`（GPT-6.2+ 在 input 之后追加） | Anthropic 末尾 `messages[role=system]`（满足位置规则时）；Chat 末尾 system；位置不满足或 Gemini 目标时合并到顶层并记降级 |
+
+Anthropic 的消息级 system 有严格位置规则：必须紧跟 user（或承载 `tool_result` 的
+user turn），且位于末尾或后面紧跟 assistant。不满足时回退到顶层 `system` 并记降级。
+把消息级 system 搬到顶层会改变已有 thinking 的前缀校验，网关不应静默合并。
+
+注意：网关不感知源模型版本，Responses 顶层 `instructions` 统一按 GPT-6.2+ 的追加语义
+处理。若源请求是旧模型、`instructions` 实际是稳定系统提示，转换到 Anthropic 后会放到
+消息末尾，系统提示的前缀缓存亲和不如顶层 `system`；这是保证追加语义的取舍。
+
+目标 Anthropic 兼容渠道若只接受 `user` / `assistant`（不接受 `messages[role=system]`），
+可在上游 `extra.params` 设置 `mid_conversation_system: false`，网关会把消息级 system
+折叠到顶层 `system` 并记录 `mid_conversation_system` 降级；该字段同样支持 `by_model`
+按模型覆盖。默认（未设置 / `true`）保留消息级 system。开关在透传与协议转换两条路径
+都生效。
 
 ## 2. 不可映射能力清单（降级项）
 
@@ -69,6 +94,8 @@ finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filte
 | 字段 | 原因 |
 |------|------|
 | `image_url` | Gemini 需内联数据；`media_download.enabled` 开启时受控下载转 inlineData，关闭（默认）时记录降级并丢弃 URL 图片 |
+| 会话中的 system / developer | Gemini 只有顶层 `systemInstruction`，消息级 system 合并到最前并记降级 |
+| OpenAI Responses `instructions` 追加语义 | Gemini 无追加式指令，合并到 `systemInstruction` 并记降级 |
 | `tool_response_name` | `functionResponse` 需要函数名，缺失时用 `tool_call_id` 代替 |
 | `tool_choice` / `seed` / `n` / `user` | Gemini 无对应字段 |
 | `usage.cache_write_tokens` | Gemini 无对应 |
@@ -80,6 +107,7 @@ finish_reason 归一化为 OpenAI 词汇（`stop/length/tool_calls/content_filte
 |------|------|
 | `previous_response_id` / `store` / `include` / `background` | Responses 有状态能力，无法映射到无状态协议 |
 | `input.reasoning` item | 推理 item 无法回放为消息 |
+| 顶层 `instructions` 的末尾追加语义 | 目标不支持消息级 system（Gemini）或末尾是 assistant（Anthropic）时，合并到目标顶层 system 并记降级 |
 
 ### 2.6 思考强度与输出详略
 
