@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.2] - 2026-12-02
 
 ### Added
 - **上游参数 `mid_conversation_system`**：Anthropic 目标渠道可声明是否支持
@@ -8,7 +8,14 @@
   协议转换两条路径都把消息级 system 折叠到顶层 `system` 并记录降级，兼容只接受
   user/assistant 的 Anthropic 兼容渠道；支持 `by_model` 按模型覆盖。
 
+### Changed
+- **模型接入界面文案统一**：路由、上游、别名与价格页的空态、提示和表单文案统一术语，
+  减少实现细节；供应商预设描述同步精简。
+
 ### Fixed
+- **instructions-only 转换与空白处理**：仅 Chat/Responses 目标允许只带 `instructions`
+  的请求；Anthropic/Gemini 目标在网关侧直接返回 400，避免生成空 `messages` /
+  `contents` 后由上游兜底报错。空白 `instructions` 按无内容处理。
 - **DeepSeek 延迟加载 / 工具追加透传**：Anthropic `defer_loading`、消息级
   `tool_addition` / `tool_removal`、`tool_result.content` 内的 `tool_reference`，以及
   Responses `tool_search_output` 均按协议私有工具扩展识别；命中时只选择支持入口协议
@@ -733,6 +740,7 @@
 - 敏感字段（上游 Key / OAuth token / 代理密码 / JWT secret）AES-256-GCM 落库，展示一律掩码；
 - SSRF 防护（私网段拦截 + DNS 钉住）、请求体 100MiB 上限、受控下载流式限长。
 
+[0.6.2]: https://github.com/snnh/nextapi/releases/tag/v0.6.2
 [0.6.1]: https://github.com/snnh/nextapi/releases/tag/v0.6.1
 [0.6.0]: https://github.com/snnh/nextapi/releases/tag/v0.6.0
 [0.2.1]: https://github.com/snnh/nextapi/releases/tag/v0.2.1
