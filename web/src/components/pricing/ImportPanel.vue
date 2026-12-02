@@ -7,7 +7,7 @@
             <div class="card-title"><span>本地文件导入</span></div>
           </template>
           <div class="hint" style="margin-bottom: 12px">
-            支持 nextapi 导出的 XML / JSON 价格文件。「预览」只校验并展示写入条数，不落库；确认无误后再点「导入」正式写入。
+            支持本系统导出的 XML / JSON 价格文件。先「预览」核对写入条数，确认无误后再「导入」；预览不会写入数据。
           </div>
           <el-upload
             ref="uploadRef"
@@ -52,7 +52,7 @@
             <div class="card-title"><span>URL 导入</span></div>
           </template>
           <div class="hint" style="margin-bottom: 12px">
-            从网络地址拉取价格文件（仅 https 协议；已做 SSRF 防护；单文件 ≤ 1MB）。先「预览」确认写入条数，再「导入」正式写入。
+            从 HTTPS 地址读取价格文件（单文件 ≤ 1MB）。先「预览」核对写入条数，确认后再「导入」。
           </div>
           <el-input v-model="url" placeholder="https://example.com/prices.xml" clearable style="margin-bottom: 12px" />
           <div class="import-action">

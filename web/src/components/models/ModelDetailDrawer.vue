@@ -40,7 +40,7 @@
 
       <!-- 2. 路由上游 -->
       <div class="group-title">
-        路由上游
+        上游路由
         <el-button
           class="group-action"
           link
@@ -67,10 +67,10 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="实际模型" min-width="150" show-overflow-tooltip>
+        <el-table-column label="上游模型名" min-width="150" show-overflow-tooltip>
           <template #default="{ row: r }">
             <span v-if="r.override_model">{{ r.override_model }}</span>
-            <span v-else class="muted">同模型名</span>
+            <span v-else class="muted">与对外模型名相同</span>
           </template>
         </el-table-column>
         <el-table-column prop="priority" label="优先级" width="80" align="center" />
@@ -121,7 +121,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="暂无别名：客户端可直接使用模型名请求；如需更友好的调用名可添加别名。"
+        title="还没有别名。调用方可以直接使用模型名；如果希望更好记，可以添加别名。"
       />
 
       <!-- 4. 价格 -->
@@ -134,14 +134,14 @@
           :icon="Coin"
           @click="emit('goto-pricing', row.model)"
         >
-          价格管理
+          配置价格
         </el-button>
       </div>
       <el-table :data="priceRows" size="small">
         <el-table-column label="上游" min-width="140" show-overflow-tooltip>
           <template #default="{ row: p }">{{ p.upstreamName }}</template>
         </el-table-column>
-        <el-table-column label="实际模型" min-width="150" show-overflow-tooltip>
+        <el-table-column label="上游模型名" min-width="150" show-overflow-tooltip>
           <template #default="{ row: p }">
             <CopyText :text="p.modelId" :truncate="22" />
           </template>
@@ -152,12 +152,12 @@
               通配待定
             </el-tag>
             <el-tag v-else :type="p.state ? 'success' : 'warning'" size="small" effect="plain">
-              {{ p.state ? '已配置' : '未配置' }}
+              {{ p.state ? '已定价' : '未定价' }}
             </el-tag>
           </template>
         </el-table-column>
       </el-table>
-      <div class="hint">未配置价格的模型仍可调用，但不产生成本统计（日志记为 NULL）。</div>
+      <div class="hint">未定价模型仍可调用，但成本不会计入统计。</div>
 
       <!-- 5. 调用示例 -->
       <div class="group-title">调用示例</div>
@@ -217,13 +217,13 @@ const healthTagType = computed(() => {
 const priceLabel = computed(() => {
   switch (props.row?.priceState) {
     case 'priced':
-      return '价格已配置'
+      return '已定价'
     case 'partial':
-      return '价格部分配置'
+      return '部分已定价'
     case 'unpriced':
-      return '未配置价格'
+      return '未定价'
     default:
-      return '价格待定'
+      return '待定'
   }
 })
 const priceTagType = computed(() => {

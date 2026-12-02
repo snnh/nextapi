@@ -57,7 +57,7 @@
             </el-tag>
           </div>
         </div>
-        <EmptyState v-if="!filteredPresets.length" title="没有匹配的供应商预设" />
+        <EmptyState v-if="!filteredPresets.length" title="没有匹配的供应商预设" description="换个关键词试试，或返回后手动配置上游。" />
       </div>
     </div>
 
@@ -75,9 +75,8 @@
       <el-form-item v-if="isOauth" label="Devin 授权">
         <div class="api-key-block">
           <div class="hint">
-            凭证为 devin CLI 的 session token（<span class="mono">devin-session-token$…</span>）：
-            点击「开始授权」在浏览器登录 Devin 账号，把页面给出的授权码粘贴回来兑换，
-            token 将随上游一起加密保存。未授权也可先建上游，之后到上游列表补授权。
+            点击「开始授权」登录 Devin，把页面给出的授权码粘贴回来兑换。凭证会随上游一起加密保存；
+            也可以先创建上游，之后在列表中补授权。
           </div>
           <div class="oauth-state">
             <el-button size="small" :loading="devinAuthLoading" @click="devinStartAuth">
@@ -113,7 +112,7 @@
           autocomplete="new-password"
           data-lpignore="true"
           data-1p-ignore
-          placeholder="必填，加密存储，之后仅可二次验证查看"
+          placeholder="必填；加密保存，之后需二次验证才能查看"
           clearable
         />
       </el-form-item>
@@ -184,14 +183,14 @@
         <div class="hint">
           {{
             isOauth && !apiKey.trim()
-              ? '上游已创建但尚未绑定凭证：到「上游」列表点击该上游的「Devin 授权」完成授权后，再点「测试」与「拉取模型」。'
+              ? '上游已创建，但尚未绑定凭证。请先在「上游」列表完成 Devin 授权，再测试连通性并拉取模型。'
               : '上游已创建，可稍后到列表页修改凭证或重试连通测试。'
           }}
         </div>
       </el-alert>
 
       <div v-if="isOauth && !apiKey.trim()" class="hint">
-        未授权上游不会参与路由：请先完成 Devin 授权，再回到「上游」页拉取模型并建立路由。
+        未授权时该上游不会参与路由。请先完成 Devin 授权，再拉取模型并建立路由。
       </div>
 
       <div v-if="!isOauth || apiKey.trim()" class="group-title">模型发现</div>
@@ -228,7 +227,7 @@
           </template>
           <template v-else>
             <div class="hint">
-              该上游为「手动同步」：勾选创建路由请到「上游详情 → 拉取模型」，或在此一键创建全部新模型路由。
+              该上游为「手动同步」：需要逐个选择模型时，可到上游编辑页拉取；也可以在这里一次为所有新模型创建路由。
             </div>
             <el-button
               type="primary"

@@ -9,8 +9,9 @@
     >
       <template #default>
         <div class="hint">
-          汇率采用「手动优先」策略：同一币对若存在 manual 记录则优先使用手动值；手动缺失时回退 auto 自动汇率。自动汇率超过陈旧阈值（运行参数
-          <span class="mono">fx_stale_max_minutes</span>，默认 600 分钟）会被标记为「已过期」，网关将按降级链处理。可在下方手动设定 USD→CNY 与 CNY→USD 汇率。
+          同一币对优先使用手动汇率，未设置时使用自动汇率。自动汇率超过有效期（运行参数
+          <span class="mono">fx_stale_max_minutes</span>，默认 600 分钟）会标记为「已过期」，不再参与换算。
+          可在下方手动设置 USD→CNY 与 CNY→USD 汇率。
         </div>
       </template>
     </el-alert>

@@ -3,7 +3,7 @@
     <div class="suggest-head">
       <el-icon><MagicStick /></el-icon>
       <span>猜你想用</span>
-      <span class="hint">参考其它上游对该模型的定价，一键复制所需字段（需保存后生效）</span>
+      <span class="hint">参考其他上游对该模型的定价，一键复制所需字段（需保存后生效）</span>
     </div>
 
     <div v-if="loading" class="hint">正在生成建议…</div>

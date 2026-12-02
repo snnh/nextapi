@@ -37,7 +37,7 @@
 
       <!-- 参考建议：一键填充全部单位 -->
       <div v-if="suggestGroups.length" class="suggest-bar">
-        <span class="hint">参考定价：</span>
+        <span class="hint">参考其他上游的定价：</span>
         <el-dropdown v-for="g in suggestGroups" :key="g.upstream_id" trigger="click" @command="(cmd: string) => adoptGroup(g, cmd)">
           <el-button size="small" plain>
             {{ g.upstream_name }}
@@ -59,7 +59,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="同一模型的四种 token 计价在此一次配置：勾选即创建/更新规则，取消勾选即删除对应规则。图片/视频等按维度计价请用「高级规则」。"
+        title="在这里一次配置同一模型的四类 token 价格：勾选即创建或更新，取消勾选即删除。图片、视频等按规格计价，请使用「高级规则」。"
         style="margin-bottom: 14px"
       />
 

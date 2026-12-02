@@ -171,7 +171,7 @@ static PRESETS: [Preset; 16] = [
             hint: "千问AI平台统一域名（maas.qianwenaiapi.com）：无需 Workspace ID，百炼 API Key 通用，路径与共享域名一致。",
         }),
         description:
-            "阿里云百炼：文本走 OpenAI 兼容（Chat/Responses）；Anthropic 兼容独立根；图像走 DashScope 原生（Qwen-Image 同步 + 万相异步）。建议接入时选用业务空间专属域名或千问AI平台统一域名。",
+            "阿里云百炼：文本支持 OpenAI 与 Anthropic 兼容协议，图片走 DashScope 原生接口；建议使用业务空间专属域名或千问AI平台统一域名。",
     },
     Preset {
         name: "qianfan",
@@ -189,7 +189,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "百度千帆：OpenAI 兼容对话与 Anthropic 兼容（Anthropic 走独立 /anthropic 根），接入即用。",
+            "百度千帆：OpenAI 兼容对话与 Anthropic 兼容，接入即用。",
     },
     Preset {
         name: "qianfan_tokenplan",
@@ -210,7 +210,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "百度千帆 Token Plan（订阅套餐，需专属 API Key）：OpenAI 兼容 Chat/Responses 与 Anthropic 兼容，接入即用。",
+            "百度千帆 Token Plan：订阅套餐，需专属 API Key；支持 Chat、Responses 与 Anthropic 协议。",
     },
     Preset {
         name: "kimi",
@@ -229,7 +229,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "月之暗面 Kimi：OpenAI 兼容 Chat/Responses 与 Anthropic 兼容三协议（Anthropic 走独立 /anthropic 根）；K3 自动改用顶层 reasoning_effort，K2.x 保留 thinking{type}。",
+            "月之暗面 Kimi：支持 Chat、Responses 与 Anthropic 三种协议；K3 自动适配思考强度参数。",
     },
     Preset {
         name: "hunyuan",
@@ -247,7 +247,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "腾讯云 TokenHub：混元及第三方模型，OpenAI 兼容 Chat/Responses 与 Anthropic 兼容三协议（Anthropic 同 host 的 /v1/messages），思考走 thinking{type} + reasoning_effort。",
+            "腾讯云 TokenHub：支持混元及第三方模型，兼容 Chat、Responses 与 Anthropic 协议。",
     },
     Preset {
         name: "tencent_tokenplan",
@@ -267,7 +267,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "腾讯云 Token Plan（通用/Hy 订阅套餐，专属 Key）：OpenAI 兼容 Chat/Responses 与 Anthropic 兼容，接入即用；套餐条款限制非交互式 API 调用。",
+            "腾讯云 Token Plan：订阅套餐，需专属 Key；支持 Chat、Responses 与 Anthropic；请留意套餐对非交互调用的限制。",
     },
     Preset {
         name: "dashscope_tokenplan",
@@ -290,7 +290,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "阿里云百炼 Token Plan（个人版/团队版，订阅专属 Key：sk-sp- 开头）：OpenAI 兼容 Chat/Responses 与 Anthropic 兼容。",
+            "阿里云百炼 Token Plan：订阅专属 Key（sk-sp- 开头），支持 Chat、Responses 与 Anthropic 协议。",
     },
     Preset {
         name: "zhipu",
@@ -307,7 +307,7 @@ static PRESETS: [Preset; 16] = [
         params: Some(r#"{"by_model":{"glm-5.3*":{"thinking_style":"fixed"}}}"#),
         workspace_domain: None,
         unified_domain: None,
-        description: "智谱 GLM：OpenAI 兼容与 Anthropic 兼容双协议（Anthropic 走独立 /api/anthropic 根）；GLM-5.3 固定开启思考，接入即用。",
+        description: "智谱 GLM：支持 OpenAI 兼容与 Anthropic 协议；GLM-5.3 固定开启思考。",
     },
     Preset {
         name: "volcano",
@@ -325,7 +325,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "字节火山方舟：OpenAI 兼容 Chat 与 Responses 双协议（同根），深度思考走 thinking{type} + reasoning.effort。",
+            "字节火山方舟：支持 Chat 与 Responses 协议，思考强度按官方字段透传。",
     },
     Preset {
         name: "openai",
@@ -345,7 +345,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "OpenAI 官方：Chat Completions、Responses 与图片生成；reasoning_effort / verbosity 原样透传，o 系与 gpt-5 系自动使用 max_completion_tokens。",
+            "OpenAI 官方：支持 Chat、Responses 与图片生成；新推理模型自动适配参数。",
     },
     Preset {
         name: "anthropic",
@@ -362,7 +362,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "Anthropic Claude 官方：Messages 协议，thinking{type} 与 output_config.effort 原样透传（5 系起 adaptive 为默认思考形状）。",
+            "Anthropic Claude 官方：Messages 协议，支持思考强度与 adaptive 思考。",
     },
     Preset {
         name: "google",
@@ -380,7 +380,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "Google Gemini 官方：generateContent 文本与图片生成，thinkingConfig 透传；4 系（neon/hydrogen/carbon/argon）支持 low/medium/high/xhigh 四档且拒绝 minimal，采样参数被忽略、由协议层自动剔除。",
+            "Google Gemini 官方：支持文本与图片生成；4 系模型提供四档思考强度。",
     },
     Preset {
         name: "openrouter",
@@ -399,7 +399,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "OpenRouter：Chat/Responses/Anthropic 三协议同根聚合站；Chat 思考强度收敛为 reasoning 对象，模型路由 + 联网搜索透传。",
+            "OpenRouter：Chat、Responses、Anthropic 三协议聚合，支持模型路由与联网搜索。",
     },
     Preset {
         name: "zenmux",
@@ -425,7 +425,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "Zenmux：四协议兼容聚合站（OpenAI Chat/Responses 同根，Anthropic 与 Gemini 各自独立根），跨协议调用。",
+            "Zenmux：四协议聚合（Chat、Responses、Anthropic、Gemini），支持跨协议调用。",
     },
     Preset {
         name: "deepseek",
@@ -442,7 +442,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "DeepSeek 官方：原生支持 OpenAI Chat/Responses 与 Anthropic 三协议（Anthropic 走独立 /anthropic 根，已内置映射）。",
+            "DeepSeek 官方：原生支持 Chat、Responses 与 Anthropic 三协议。",
     },
     Preset {
         name: "devin",
@@ -460,8 +460,7 @@ static PRESETS: [Preset; 16] = [
         workspace_domain: None,
         unified_domain: None,
         description:
-            "Devin 官方：以 devin CLI 形态接入（DevIn Connect 协议），用 Devin 账号 OAuth 授权换取会话凭证，\
-             免 API Key；对外提供 Responses 接口（含工具调用），其余协议经内部转换互通。",
+            "Devin：通过 Devin 账号 OAuth 授权，无需 API Key；对外提供 Responses 接口，其余协议自动转换。",
     },
 ];
 

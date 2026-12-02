@@ -1,18 +1,18 @@
 <template>
   <div class="section-body" v-loading="pageLoading">
     <div class="page-head">
-      <p class="page-desc">按对外模型名查看可调用情况（上游、价格、别名、健康度），或切到路由视图编辑转发规则。</p>
+      <p class="page-desc">{{ MODEL_TAB_COPY.routes.pageDesc }}</p>
       <div class="page-head-summary">
-        <span><b>{{ uniqueModelCount }}</b> 个模型</span>
+        <span><b>{{ uniqueModelCount }}</b> 个对外模型</span>
         <span><b>{{ drafts.length }}</b> 条路由</span>
-        <span><b>{{ enabledCount }}</b> 条启用</span>
+        <span><b>{{ enabledCount }}</b> 条已启用</span>
       </div>
     </div>
 
     <div class="toolbar routes-toolbar">
       <el-radio-group v-model="viewMode">
-        <el-radio-button value="models">模型视图</el-radio-button>
-        <el-radio-button value="routes">路由视图</el-radio-button>
+        <el-radio-button value="models">模型总览</el-radio-button>
+        <el-radio-button value="routes">路由配置</el-radio-button>
       </el-radio-group>
       <ListViewToggle v-model="listView" />
 
@@ -28,29 +28,29 @@
         <div class="spacer" />
         <el-button :icon="Plus" @click="openCreate">新增路由</el-button>
         <div class="hint" v-if="unpricedModelCount > 0">
-          有 {{ unpricedModelCount }} 个模型未配置价格（仍可调用，但不计成本）
+          {{ unpricedModelCount }} 个模型未定价：仍可调用，但不会计入成本统计
         </div>
         <div v-if="diffTotal > 0" class="hint diff-summary">
           待保存：新增 {{ draftDiff.added }} · 修改 {{ draftDiff.modified }} · 删除 {{ draftDiff.deleted }}
         </div>
         <template v-if="dirtyCount > 0">
-          <div class="hint">有 {{ dirtyCount }} 条修改未保存</div>
-          <el-button @click="discardLocal">放弃修改</el-button>
+          <div class="hint">{{ dirtyCount }} 条改动未保存</div>
+          <el-button @click="discardLocal">放弃改动</el-button>
           <el-button type="primary" :loading="saving" @click="saveAll">保存全部</el-button>
         </template>
       </template>
 
       <template v-else>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新增规则</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
         <el-button :icon="Refresh" @click="refresh">刷新</el-button>
-        <el-button @click="discardLocal">放弃本地修改</el-button>
+        <el-button @click="discardLocal">放弃改动</el-button>
         <div class="spacer" />
-        <div class="hint" v-if="dirtyCount > 0">有 {{ dirtyCount }} 条修改未保存</div>
+        <div class="hint" v-if="dirtyCount > 0">{{ dirtyCount }} 条改动未保存</div>
         <div v-if="diffTotal > 0" class="hint diff-summary">
           新增 {{ draftDiff.added }} · 修改 {{ draftDiff.modified }} · 删除 {{ draftDiff.deleted }}
         </div>
         <el-button type="primary" :loading="saving" @click="saveAll">
-          保存全部（{{ drafts.length }} 条）
+          保存全部改动（{{ drafts.length }} 条）
         </el-button>
       </template>
     </div>
@@ -62,12 +62,12 @@
       show-icon
       style="margin-bottom: 16px"
     >
-      <template #title>模型 → 上游绑定（模型名支持 <span class="mono">*</span> 通配）</template>
+      <template #title>请求如何分配到上游</template>
       <div class="hint">
-        <div>· 优先级数字小者优先；同优先级按权重加权。</div>
-        <div>· 「保存全部」会整体替换现有路由表。</div>
-        <div>· 重试与熔断参数只在路由表维护。</div>
-        <div>· 锁定上游后，失败时不再自动转移。</div>
+        <div>· 模型名支持 <span class="mono">*</span> 通配；一个模型可以绑定多个上游。</div>
+        <div>· 优先级数字越小越先使用，同一优先级内按权重分配流量。</div>
+        <div>· 修改先暂存在本地，点「保存全部」后才会覆盖线上路由。</div>
+        <div>· 重试、熔断和「锁定上游」在编辑路由时设置；锁定后失败不再重试，也不会切换上游。</div>
       </div>
     </el-alert>
 
@@ -80,7 +80,7 @@
     <el-card v-if="!listError && viewMode === 'models'" shadow="never" class="section-card">
       <!-- 手机：模型卡片，聚合上游、价格与健康度 -->
       <div v-if="showCards" v-loading="pageLoading" class="route-cards">
-        <EmptyState v-if="!filteredOverviewRows.length" title="暂无模型路由" :description="modelsEmptyText">
+        <EmptyState v-if="!filteredOverviewRows.length" :title="modelsEmptyTitle" :description="modelsEmptyText">
           <template #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
           </template>
@@ -115,7 +115,7 @@
 
       <el-table v-else :data="filteredOverviewRows" v-loading="pageLoading" size="small">
         <template #empty>
-          <EmptyState title="暂无模型路由" :description="modelsEmptyText">
+          <EmptyState :title="modelsEmptyTitle" :description="modelsEmptyText">
             <template #actions>
               <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
             </template>
@@ -219,9 +219,9 @@
     <el-card v-else-if="!listError" shadow="never" class="section-card">
       <!-- 手机：路由草稿卡片，保留启用、编辑与删除 -->
       <div v-if="showCards" v-loading="pageLoading" class="route-cards">
-        <EmptyState v-if="!drafts.length" title="暂无模型路由" description="点击「新增规则」创建第一条路由">
+        <EmptyState v-if="!drafts.length" title="还没有路由" description="点击「新增路由」创建第一条路由。">
           <template #actions>
-            <el-button type="primary" :icon="Plus" @click="openCreate">新增规则</el-button>
+            <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
           </template>
         </EmptyState>
         <article v-for="(row, index) in drafts" :key="row.id ?? 'draft-' + index" class="route-card">
@@ -251,7 +251,7 @@
 
       <el-table v-else :data="drafts" size="small">
         <template #empty>
-          <EmptyState title="暂无模型路由" description="点击「新增规则」创建第一条路由" />
+          <EmptyState title="还没有路由" description="点击「新增路由」创建第一条路由。" />
         </template>
 
         <el-table-column
@@ -286,7 +286,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet" label="覆盖模型名" min-width="140" show-overflow-tooltip>
+        <el-table-column v-if="!isNarrow && !isTablet" label="上游模型名" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.override_model">{{ row.override_model }}</span>
             <span v-else class="muted">—</span>
@@ -340,7 +340,7 @@
         </el-table-column>
       </el-table>
       <div class="hint table-note">
-        重试 / 熔断、锁定上游、排序与更新时间在「编辑」弹窗中维护；列表仅保留路由主参数。
+        重试、熔断、锁定上游与排序在「编辑」弹窗中设置；列表只显示常用参数。
       </div>
     </el-card>
 
@@ -356,12 +356,13 @@
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" @submit.prevent>
         <el-divider content-position="left">基础</el-divider>
 
-        <el-form-item label="模型模式" prop="model_pattern">
+        <el-form-item label="模型名 / 通配" prop="model_pattern">
           <el-input
             v-model="form.model_pattern"
-            placeholder="支持 * 通配，如 gpt-4*"
+            placeholder="支持 * 通配，例如 gpt-4*"
             clearable
           />
+          <div class="hint w-full">可填写完整模型名，也可用 * 匹配一组模型。</div>
         </el-form-item>
 
         <el-form-item label="上游" prop="upstream_id">
@@ -375,23 +376,25 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item label="覆盖模型名" prop="override_model">
+        <el-form-item label="上游模型名" prop="override_model">
           <el-input
             v-model="form.override_model"
-            placeholder="留空=不覆盖，透传时使用原模型名"
+            placeholder="留空则使用请求中的模型名"
             clearable
           />
+          <div class="hint w-full">需要把对外模型名映射为上游真实模型名时填写。</div>
         </el-form-item>
 
         <el-divider content-position="left">路由参数</el-divider>
 
         <el-form-item label="优先级" prop="priority">
           <el-input-number class="w-200" v-model="form.priority" :min="0" :step="1" :precision="0" />
-          <div class="hint w-full">数字小者优先；同优先级按权重加权。</div>
+          <div class="hint w-full">数字越小越先使用；同一优先级内按权重分配流量。</div>
         </el-form-item>
 
         <el-form-item label="权重" prop="weight">
           <el-input-number class="w-200" v-model="form.weight" :min="1" :step="1" :precision="0" />
+          <div class="hint w-full">仅在同一优先级内生效；数值越大，分到的请求越多。</div>
         </el-form-item>
 
         <el-form-item label="启用" prop="enabled">
@@ -400,26 +403,29 @@
 
         <el-form-item label="排序" prop="sort_order">
           <el-input-number class="w-200" v-model="form.sort_order" :min="0" :step="1" :precision="0" />
+          <div class="hint w-full">用于同一优先级内的排序和故障转移顺序；不改变优先级。</div>
         </el-form-item>
 
         <el-divider content-position="left">重试 / 熔断</el-divider>
 
         <el-form-item label="重试次数" prop="retries">
           <el-input-number class="w-200" v-model="form.retries" :min="0" :step="1" :precision="0" />
+          <div class="hint w-full">请求失败后最多重试几次。</div>
         </el-form-item>
 
         <el-form-item label="重试状态码" prop="retry_status_codes">
           <el-input
             v-model="form.retry_status_codes"
-            placeholder="逗号分隔，留空=默认 429,500,502,503,504"
+            placeholder="逗号分隔，留空使用默认值"
             clearable
             @blur="warnIgnoredStatusCodes"
           />
+          <div class="hint w-full">触发重试的 HTTP 状态码；留空时使用默认值 429、500、502、503、504。</div>
         </el-form-item>
 
         <el-form-item label="锁定上游" prop="lock_upstream">
           <el-switch v-model="form.lock_upstream" />
-          <div class="hint w-full">锁定后失败不自动故障转移。</div>
+          <div class="hint w-full">开启后，失败时不再重试，也不会切换到其他上游。</div>
         </el-form-item>
       </el-form>
 
@@ -458,6 +464,7 @@ import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
 import { useModelBadges } from '@/composables/useModelBadges'
+import { MODEL_TAB_COPY } from './modelCopy'
 import { confirmDanger } from '@/utils/confirm'
 import { fmtTime } from '@/utils/format'
 import {
@@ -551,8 +558,13 @@ const filteredOverviewRows = computed(() => {
   )
 })
 
+const modelsEmptyTitle = computed(() =>
+  modelKeyword.value.trim() ? '没有匹配的模型' : '还没有模型',
+)
 const modelsEmptyText = computed(() =>
-  modelKeyword.value.trim() ? '未找到匹配的模型，请调整搜索关键词' : '暂无模型路由，点击「新增路由」创建',
+  modelKeyword.value.trim()
+    ? '换个关键词，或清空搜索后再试。'
+    : '新增一条路由，把对外模型名绑定到上游。',
 )
 
 /** 未配 / 部分配价格的模型数（用于工具栏提示） */
@@ -565,11 +577,11 @@ const unpricedModelCount = computed(
 function priceLabel(s: ModelPriceState): string {
   switch (s) {
     case 'priced':
-      return '已配置'
+      return '已定价'
     case 'partial':
-      return '部分配置'
+      return '部分定价'
     case 'unpriced':
-      return '未配置'
+      return '未定价'
     default:
       return '待定'
   }
@@ -583,10 +595,10 @@ function priceTagType(s: ModelPriceState): 'success' | 'warning' | 'info' {
 
 function priceTooltip(row: ModelOverviewRow): string {
   if (row.priceState === 'unknown') {
-    return '通配路由未设置覆盖模型名，无法逐条判定价格；请为实际模型配置价格'
+    return '通配路由未指定上游模型名，无法判断实际使用哪个模型；请补全上游模型名，或直接为实际模型定价。'
   }
   if (row.priceState === 'priced') return '该模型下所有路由均已配置价格'
-  return `已配置 ${row.pricedRouteCount}/${row.determinateRouteCount} 条路由；未配置仍可调用但不计成本`
+  return `已为 ${row.pricedRouteCount}/${row.determinateRouteCount} 条路由配置价格；未配置的路由仍可调用，但不计入成本。`
 }
 
 function healthLabel(h: ModelHealth): string {
@@ -665,7 +677,7 @@ const form = reactive<FormState>(defaultForm())
 const formRef = ref<FormInstance>()
 
 const rules: FormRules = {
-  model_pattern: [{ required: true, message: '请输入模型模式', trigger: 'blur' }],
+  model_pattern: [{ required: true, message: '请输入模型名或通配模式', trigger: 'blur' }],
   upstream_id: [{ required: true, message: '请选择上游', trigger: 'change' }],
   weight: [
     {
@@ -678,7 +690,7 @@ const rules: FormRules = {
   ],
 }
 
-const dialogTitle = computed(() => (isEdit.value ? '编辑规则' : '新增规则'))
+const dialogTitle = computed(() => (isEdit.value ? '编辑路由' : '新增路由'))
 
 /** 脏表单守卫：弹窗内有未保存修改时关闭前二次确认 */
 const dirtyGuard = useDirtyGuard(() => form)
@@ -851,7 +863,7 @@ async function submitDialog() {
   }
   dirtyGuard.disarm()
   dialogVisible.value = false
-  ElMessage.info('已加入草稿，需点击顶部「保存全部」生效')
+  ElMessage.info('已加入草稿，点「保存全部」后生效')
 }
 
 /** 弹窗取消按钮：脏表单先二次确认再关闭 */
@@ -866,12 +878,12 @@ async function removeRow(index: number) {
   const row = drafts.value[index]
   if (!row) return
   const ok = await confirmDanger({
-    title: '删除规则',
-    message: `将从草稿移除规则「${row.model_pattern} → ${row.upstreamName}」。点击顶部「保存全部」后才会写入后端；该路由被移除后，对应模型可能失去可用上游。`,
+    title: '删除路由',
+    message: `将从草稿移除路由「${row.model_pattern} → ${row.upstreamName}」；点「保存全部」后才会写入。移除后，对应模型可能失去可用上游。`,
   })
   if (!ok) return
   drafts.value.splice(index, 1)
-  ElMessage.success('已从草稿删除，点击「保存全部」后生效')
+  ElMessage.success('已从草稿移除，点「保存全部」后生效')
 }
 
 // —— 保存全部 ——
@@ -879,7 +891,7 @@ function validateAll(): boolean {
   for (let i = 0; i < drafts.value.length; i++) {
     const r = drafts.value[i]
     if (!r.model_pattern.trim()) {
-      ElMessage.warning(`第 ${i + 1} 条：模型模式不能为空`)
+      ElMessage.warning(`第 ${i + 1} 条：模型名不能为空`)
       return false
     }
     if (!r.upstream_id) {
@@ -921,7 +933,7 @@ async function saveAll() {
   if (drafts.value.length === 0) {
     // 0 条清空沿用原确认文案
     try {
-      await ElMessageBox.confirm('当前无任何规则，保存将清空全部模型路由。确定继续？', '保存确认', {
+      await ElMessageBox.confirm('当前没有任何路由，保存后会清空线上的全部路由。确定继续？', '保存确认', {
         type: 'warning',
       })
     } catch {
@@ -930,7 +942,7 @@ async function saveAll() {
   } else {
     try {
       await ElMessageBox.confirm(
-        `检测到改动：新增 ${diff.added} · 修改 ${diff.modified} · 删除 ${diff.deleted}。点击确定将整体替换后端路由表。`,
+        `检测到改动：新增 ${diff.added} · 修改 ${diff.modified} · 删除 ${diff.deleted}。确定后用当前列表覆盖线上路由。`,
         '保存全部',
         { type: 'warning' },
       )
@@ -942,7 +954,7 @@ async function saveAll() {
   try {
     const items = drafts.value.map(toRouteItem)
     await routeApi.replaceAll(items)
-    ElMessage.success(`已替换全部 ${items.length} 条`)
+    ElMessage.success(`已保存 ${items.length} 条路由`)
     await loadData()
   } catch (e) {
     ElMessage.error(errMsg(e))
@@ -964,12 +976,12 @@ async function discardLocal() {
     return
   }
   try {
-    await ElMessageBox.confirm('确定放弃所有本地未保存的修改？', '放弃修改', { type: 'warning' })
+    await ElMessageBox.confirm('确定放弃所有未保存的改动？', '放弃改动', { type: 'warning' })
   } catch {
     return
   }
   await loadData()
-  ElMessage.success('已放弃本地修改')
+  ElMessage.success('已放弃本地改动')
 }
 
 async function confirmIfDirty(msg: string): Promise<boolean> {

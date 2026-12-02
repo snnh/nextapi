@@ -1,7 +1,7 @@
 <template>
   <div class="section-body" v-loading="pageLoading">
     <div class="page-head">
-      <p class="page-desc">客户端可用别名请求模型，网关按实际模型路由、计费。白名单按实际模型判定；日志保留入口别名与实际模型。</p>
+      <p class="page-desc">{{ MODEL_TAB_COPY.aliases.pageDesc }}</p>
       <div class="page-head-actions">
         <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
@@ -25,7 +25,7 @@
       <template v-else>
       <!-- 卡片视图：窄屏默认；宽屏可切换为卡片，别名与目标模型更易扫读 -->
       <div v-if="showCards" class="alias-cards">
-        <EmptyState v-if="!pagedItems.length" title="暂无别名" :description="emptyText">
+        <EmptyState v-if="!pagedItems.length" :title="emptyTitle" :description="emptyText">
           <template #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
           </template>
@@ -64,7 +64,7 @@
 
       <el-table v-else :data="pagedItems" :row-key="(row: ModelAliasRow) => row.id" size="small">
         <template #empty>
-          <EmptyState title="暂无别名" :description="emptyText">
+          <EmptyState :title="emptyTitle" :description="emptyText">
             <template #actions>
               <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
             </template>
@@ -157,24 +157,24 @@
         @keyup.enter="onFormKeyEnter"
       >
         <el-form-item label="别名" prop="alias">
-          <el-input v-model="dlg.form.alias" placeholder="客户端请求使用的模型名，如 fast-gpt" />
+          <el-input v-model="dlg.form.alias" placeholder="调用方请求时使用的模型名，例如 fast-gpt" />
         </el-form-item>
         <el-form-item label="实际模型" prop="model">
           <el-autocomplete
             class="w-full"
             v-model="dlg.form.model"
             :fetch-suggestions="suggestModels"
-            placeholder="选择已有模型，或直接输入真实模型 ID"
+            placeholder="选择要指向的模型，也可直接输入模型 ID"
             clearable
             @focus="loadModelOptions"
             />
-          <div class="hint w-full">建议来自现有路由与别名；未来模型仍可直接手动输入。</div>
+          <div class="hint w-full">可从现有路由和别名中选择，也可以直接输入新模型 ID。</div>
         </el-form-item>
         <el-form-item label="启用">
           <el-switch v-model="dlg.form.enabled" />
         </el-form-item>
         <div class="hint">
-          别名不能与非通配路由的模型名同名，也不能指向另一个别名（不支持链式）。
+          别名需唯一，不能与现有路由重名，也不能指向另一个别名。
         </div>
       </el-form>
       <template #footer>
@@ -203,6 +203,7 @@ import type { AliasIn, ModelAliasRow } from '@/api/types'
 import { fmtTime } from '@/utils/format'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
+import { MODEL_TAB_COPY } from './modelCopy'
 
 const items = ref<ModelAliasRow[]>([])
 const pageLoading = ref(false)
@@ -256,10 +257,11 @@ const pagedItems = computed<ModelAliasRow[]>(() => {
   return filteredItems.value.slice(start, start + pageSize.value)
 })
 
+const emptyTitle = computed(() => (keyword.value.trim() ? '没有匹配的别名' : '还没有别名'))
 const emptyText = computed(() =>
   keyword.value.trim()
-    ? '未找到匹配的别名，请调整搜索关键词'
-    : '暂无别名，点击右上角「新建别名」创建',
+    ? '换个关键词，或清空搜索后再试。'
+    : '创建后，调用方就能用别名请求同一个模型。',
 )
 
 // 关键词变化时回到第一页

@@ -37,7 +37,7 @@ import { useModelBadges } from '@/composables/useModelBadges'
 import { usePageHeader } from '@/composables/usePageHeader'
 import { pricingApi } from '@/api'
 import UpstreamsPanel from '@/views/models/UpstreamsPanel.vue'
-import { PRICING_DESC } from '@/views/models/pricingCopy'
+import { MODEL_TAB_COPY } from '@/views/models/modelCopy'
 import RoutesPanel from '@/views/models/RoutesPanel.vue'
 import AliasesPanel from '@/views/models/AliasesPanel.vue'
 import PricingPanel from '@/views/models/PricingPanel.vue'
@@ -48,23 +48,23 @@ type TabKey = (typeof TAB_KEYS)[number]
 const { routeDirty, unpriced } = useModelBadges()
 
 const navItems = computed<SectionNavItem[]>(() => [
-  { key: 'upstreams', label: '上游供应商', icon: Connection, desc: '实际提供模型的上游与额度' },
+  { key: 'upstreams', label: '上游供应商', icon: Connection, desc: MODEL_TAB_COPY.upstreams.navDesc },
   {
     key: 'routes',
     label: '模型路由',
     icon: Operation,
-    desc: '对外模型到上游的转发规则',
+    desc: MODEL_TAB_COPY.routes.navDesc,
     badge: routeDirty.value > 0 ? routeDirty.value : undefined,
-    badgeTitle: routeDirty.value > 0 ? `${routeDirty.value} 条路由修改未保存` : undefined,
+    badgeTitle: routeDirty.value > 0 ? `${routeDirty.value} 条路由改动未保存` : undefined,
   },
-  { key: 'aliases', label: '模型别名', icon: Switch, desc: '同一个模型的其它对外名字' },
+  { key: 'aliases', label: '模型别名', icon: Switch, desc: MODEL_TAB_COPY.aliases.navDesc },
   {
     key: 'pricing',
     label: '价格管理',
     icon: Coin,
-    desc: '单价、分段规则与汇率',
+    desc: MODEL_TAB_COPY.pricing.navDesc,
     badge: unpriced.value > 0 ? unpriced.value : undefined,
-    badgeTitle: unpriced.value > 0 ? `${unpriced.value} 个模型未配置价格` : undefined,
+    badgeTitle: unpriced.value > 0 ? `${unpriced.value} 个模型未定价` : undefined,
   },
 ])
 
@@ -116,10 +116,10 @@ const activeLabel = computed(() => navItems.value.find((item) => item.key === ac
 
 /** 顶栏说明：与各子页原有的页头说明保持一致 */
 const TAB_HELP: Record<TabKey, string> = {
-  upstreams: '管理实际提供模型的上游。接入后到「模型路由」把上游绑定给对外模型。',
-  routes: '按对外模型名查看可调用情况（上游、价格、别名、健康度），或切到路由视图编辑转发规则。',
-  aliases: '客户端可用别名请求模型，网关按实际模型路由、计费。白名单按实际模型判定；日志保留入口别名与实际模型。',
-  pricing: PRICING_DESC,
+  upstreams: MODEL_TAB_COPY.upstreams.pageDesc,
+  routes: MODEL_TAB_COPY.routes.pageDesc,
+  aliases: MODEL_TAB_COPY.aliases.pageDesc,
+  pricing: MODEL_TAB_COPY.pricing.pageDesc,
 }
 
 /** 窄屏详情态：顶栏显示返回，点击回到子页列表 */

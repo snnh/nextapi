@@ -57,7 +57,7 @@
           <el-input
             v-model="filterModel"
             class="filter-select"
-            :placeholder="isNarrow ? '搜索模型名' : '按模型名过滤（本地搜索）'"
+            :placeholder="isNarrow ? '搜索模型名' : '按模型名筛选'"
             clearable
           />
           <el-button :icon="Refresh" class="tool-icon" title="刷新" aria-label="刷新" @click="loadRules">
@@ -71,7 +71,7 @@
           </el-button>
           <el-tooltip
             v-if="!isNarrow"
-            content="单条规则（图片/视频维度、有效期等高级项）"
+            content="按单条规则配置图片、视频、有效期等高级项"
             placement="top"
           >
             <el-button class="advanced-rule-btn" :icon="Setting" @click="openCreate">高级规则</el-button>
@@ -92,7 +92,7 @@
           <template v-else>
           <!-- 卡片视图：按模型聚合，展开后可逐条查看/操作规则 -->
           <div v-if="showCards" v-loading="rulesLoading" class="price-cards">
-            <EmptyState v-if="!pageGroups.length" :title="rulesEmptyText" description="配置后请求即可计入成本；未定价仍可调用，但成本记为空。">
+            <EmptyState v-if="!pageGroups.length" :title="rulesEmptyText" :description="rulesEmptyDesc">
               <template #actions>
                 <el-button type="primary" :icon="Plus" @click="openModelPrice()">按模型定价</el-button>
                 <el-button :icon="Setting" @click="openCreate">高级规则</el-button>
@@ -337,7 +337,7 @@
             </el-table-column>
           </el-table>
           <div v-if="!showCards && (isTablet || isDense) && !isNarrow" class="hint table-note">
-            当前宽度已收起{{ isTablet ? '上游、' : '' }}部分缓存列与其他次要列；展开行可查看全部规则，编辑定价不受影响。
+            屏幕较窄，已收起部分次要列；展开行可查看全部规则，不影响编辑定价。
           </div>
           <TablePager
             v-model:page="page"
@@ -355,7 +355,7 @@
           type="info"
           :closable="false"
           show-icon
-          title="未设置价格即不计价：成本记 NULL 并在列表/统计中提示未定价。"
+          title="未设置价格的模型仍可调用，但成本会显示为空，也不计入成本统计。"
           style="margin-bottom: 14px"
         />
         <el-card shadow="never" class="section-card">
@@ -367,7 +367,7 @@
             <el-table-column label="操作" min-width="300">
               <template #default="{ row }">
                 <el-button size="small" type="primary" :icon="PriceTag" @click="priceUpstream(row)">
-                  为此定价
+                  为此模型定价
                 </el-button>
                 <el-button size="small" :icon="View" @click="viewModelRules(row)">查看该模型已有规则</el-button>
               </template>
@@ -397,7 +397,7 @@
             <el-form-item label="模型 ID" prop="model_id">
               <el-input class="w-300" v-model="previewForm.model_id" placeholder="如 gpt-4o" clearable />
             </el-form-item>
-            <el-form-item label="计费时间 (at)">
+            <el-form-item label="计费时间">
               <el-date-picker
                 class="w-300"
                 v-model="previewForm.at"
@@ -406,10 +406,10 @@
                 placeholder="（可选）默认当前时间"
                 clearable
                 />
-              <span class="hint" style="margin-left: 10px">留空 = 现在</span>
+              <span class="hint" style="margin-left: 10px">留空 = 当前时间</span>
             </el-form-item>
 
-            <div class="form-subhead">用量（数字，可空）</div>
+            <div class="form-subhead">本次用量（可不填）</div>
             <el-form-item label="输入 tokens">
               <el-input-number class="w-200" v-model="previewForm.prompt_tokens" :min="0" :controls="false" />
             </el-form-item>
@@ -476,7 +476,7 @@
             <div class="card-title"><span>导出价格</span></div>
           </template>
           <div class="hint" style="margin-bottom: 12px">
-            导出的文件包含全部价格规则（XML 为缩进换行的易读格式），字段结构参考：<span class="mono">input_per_m / output_per_m / cache_* / image / video</span>，可用于备份或迁移到其它实例。
+            导出全部价格规则，可用于备份或迁移到其他实例。XML 为缩进格式，便于阅读；JSON 适合程序处理。
           </div>
           <div class="export-row">
             <el-radio-group v-model="exportFormat">
@@ -553,7 +553,7 @@ import ModelPriceDialog from '@/components/pricing/ModelPriceDialog.vue'
 import PreviewPanel from '@/components/pricing/PreviewPanel.vue'
 import ImportPanel from '@/components/pricing/ImportPanel.vue'
 import FxPanel from '@/components/pricing/FxPanel.vue'
-import { PRICING_DESC } from './pricingCopy'
+import { MODEL_TAB_COPY } from './modelCopy'
 
 const upstreams = ref<UpstreamOut[]>([])
 const pageLoading = ref(false)
@@ -576,7 +576,7 @@ function onRuleAction(command: string, row: RuleItem) {
 }
 
 const activeTab = ref('rules')
-const pricingDesc = PRICING_DESC
+const pricingDesc = MODEL_TAB_COPY.pricing.pageDesc
 const MOBILE_TABS = [
   { name: 'rules', label: '价格规则' },
   { name: 'unpriced', label: '未定价模型' },
@@ -729,8 +729,13 @@ const rulesEmptyText = computed(() => {
   if (modelGroups.value.length && kw && !filteredGroups.value.length) {
     return `未找到匹配「${kw}」的价格规则`
   }
-  return '暂无价格规则'
+  return '还没有价格规则'
 })
+const rulesEmptyDesc = computed(() =>
+  modelGroups.value.length && filterModel.value.trim() && !filteredGroups.value.length
+    ? '换个关键词，或清空筛选后再试。'
+    : '为模型配置价格后，请求成本才会进入统计；未定价模型仍可调用，但成本显示为空。',
+)
 
 // 客户端分页（10/20/50，默认 20）；渲染时取安全页码，不在 computed 内改状态
 const pageGroups = computed<ModelGroup[]>(() => {

@@ -59,7 +59,7 @@
         <el-input v-model="form.name" placeholder="上游名称（唯一）" clearable />
       </el-form-item>
 
-      <el-form-item label="类型（kind）" prop="kind">
+      <el-form-item label="类型" prop="kind">
         <el-select
           class="w-full"
           v-model="form.kind"
@@ -75,6 +75,7 @@
             </div>
           </el-option>
         </el-select>
+        <div class="hint w-full">用于识别上游类型；不确定时保持默认或选择最接近的兼容接口。</div>
       </el-form-item>
 
       <el-form-item label="Base URL" prop="base_url">
@@ -135,6 +136,7 @@
             <el-option v-for="p in IMAGE_PROTOCOLS" :key="p" :label="PROTOCOL_LABELS[p]" :value="p" />
           </el-option-group>
         </el-select>
+        <div class="hint w-full">可多选；请按上游实际支持的协议勾选，网关会据此选择透传或转换。</div>
       </el-form-item>
 
       <el-form-item v-if="standardSelected.length" label="优先级">
@@ -151,7 +153,7 @@
               clearable
             />
           </div>
-          <div class="hint">留空即回落 Base URL；同一套 API Key，多协议各自独立地址。</div>
+          <div class="hint">留空时使用 Base URL。各协议可共用同一 API Key，也可以分别配置地址。</div>
         </div>
       </el-form-item>
 
@@ -186,7 +188,7 @@
             />
             <div class="hint" style="margin-top: 4px">
               获取方式：本机安装 codex CLI 执行 <span class="mono">codex login</span>
-              后复制 ~/.codex/auth.json。凭证加密存储，到期自动刷新；内置授权流程（免 CLI）后续版本提供。
+              后复制 ~/.codex/auth.json。凭证会加密保存，到期自动刷新；内置授权流程（免 CLI）将在后续版本提供。
             </div>
           </div>
         </el-form-item>
@@ -343,7 +345,7 @@
       </template>
 
       <div v-if="!isEdit" class="hint form-note">
-        保存后可在编辑页管理模型与路由：拉取上游模型列表、勾选生成路由或开启自动跟随更新。
+        保存后可继续拉取上游模型并创建路由，或开启自动同步。
       </div>
 
       <!-- 余额/额度查询：codex/devin 已有专用额度，不显示 -->
@@ -470,8 +472,8 @@
               <el-radio-button value="auto">跟随上游自动更新</el-radio-button>
             </el-radio-group>
             <div class="hint" style="margin-top: 6px">
-              自动模式：按系统间隔（model_sync.interval_minutes）拉取上游模型列表并全量对账——新模型自动建路由、
-              消失模型自动删托管路由；手动路由（含其他上游）绝不受影响。保存后生效。
+              自动模式会按系统设置的间隔拉取上游模型并同步路由：新模型自动创建，消失的模型自动移除；
+              手动创建的路由不受影响。保存后生效。
             </div>
           </div>
         </el-form-item>
@@ -570,7 +572,7 @@
               </template>
             </div>
             <div v-if="modelItems.length && !usingCache" class="hint models-instant-hint">
-              「生成路由 / 立即同步」立即写入服务端，与底部「保存」无关；「保存」仅提交上方表单配置。
+              「生成路由 / 立即同步」会立即写入，不受底部「保存」影响；「保存」只提交上方表单配置。
             </div>
             <el-alert
               v-if="syncReport"
@@ -583,7 +585,7 @@
             <div class="manual-add">
               <div class="manual-add-head">
                 <span class="manual-add-title">手动输入模型 ID</span>
-                <span class="hint">拉取失败或上游无模型列表接口时可直接输入；支持逗号 / 空格 / 换行批量粘贴</span>
+                <span class="hint">拉取失败或上游没有模型列表接口时，可直接输入；支持用逗号、空格或换行批量粘贴</span>
               </div>
               <div class="manual-add-row">
                 <el-input
@@ -685,7 +687,7 @@
 
       <el-collapse v-model="advancedOpen">
         <el-collapse-item name="advanced">
-          <template #title>覆盖项（overrides）与媒体地址</template>
+          <template #title>覆盖项与媒体地址</template>
           <el-form-item label="覆盖项" label-width="120px">
             <OverridesEditor v-model="form.overrides" />
           </el-form-item>
@@ -786,7 +788,7 @@
               </template>
             </div>
             <div class="hint" style="margin-top: 6px">
-              同一协议下各渠道对思考/采样参数的接受形状不同：按上游官方文档声明后，网关在透传与协议转换时统一改写请求体；
+              同一协议下各上游对思考与采样参数的接受形状不同：按上游官方文档声明后，网关会在透传和协议转换时统一改写请求体；
               全部留空表示不改写（保持客户端原样）。
             </div>
           </el-form-item>

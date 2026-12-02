@@ -2,7 +2,7 @@
   <div class="section-body" v-loading="pageLoading">
     <!-- 页面说明与页级操作：标题由顶栏统一负责 -->
     <div class="page-head">
-      <p class="page-desc">管理实际提供模型的上游。接入后到「模型路由」把上游绑定给对外模型。</p>
+      <p class="page-desc">{{ MODEL_TAB_COPY.upstreams.pageDesc }}</p>
       <div class="page-head-actions">
         <el-dropdown trigger="click" @command="onAddCommand">
           <el-button type="primary" :icon="Plus">
@@ -16,7 +16,7 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-button :icon="QuestionFilled" @click="helpVisible = true">使用说明</el-button>
+        <el-button :icon="QuestionFilled" @click="helpVisible = true">接入说明</el-button>
       </div>
     </div>
 
@@ -25,7 +25,7 @@
       <template #header>
         <div class="table-head">
           <div class="table-title">
-            <span>接入的上游列表</span>
+            <span>已接入的上游</span>
             <span class="hint">{{ filteredUpstreams.length }} / {{ upstreams.length }} 个</span>
           </div>
           <div class="table-tools">
@@ -73,8 +73,8 @@
         </EmptyState>
         <EmptyState
           v-else-if="!filteredUpstreams.length"
-          title="还没有接入任何上游"
-          description="接入后才能在「模型路由」绑定到对外模型。"
+          title="还没有接入上游"
+          description="接入模型服务后，才能在「模型路由」中把模型开放给调用方。"
           :icon="Connection"
         >
           <template #actions>
@@ -162,8 +162,8 @@
           </EmptyState>
           <EmptyState
             v-else
-            title="还没有接入任何上游"
-            description="接入后才能在「模型路由」绑定到对外模型。"
+            title="还没有接入上游"
+            description="接入模型服务后，才能在「模型路由」中把模型开放给调用方。"
             :icon="Connection"
           >
             <template #actions>
@@ -323,13 +323,13 @@
     </el-card>
 
     <!-- 使用说明：从页尾技术说明移入弹窗 -->
-    <el-dialog v-model="helpVisible" title="上游配置与凭证说明" class="dlg">
+    <el-dialog v-model="helpVisible" title="上游接入说明" class="dlg">
       <div class="help-body">
-        <p><b>凭证。</b>密钥掩码存储，列表只显示「已设置 / 未设置」。编辑时留空即保持不变；要看明文，点行内「查看密钥」并通过管理员密码二次验证（启用 TOTP 时还需动态码），明文只在本次弹窗展示。</p>
-        <p><b>默认值。</b><span class="mono">timeout_ms = 300000</span>、<span class="mono">breaker_threshold = 5</span>；图片媒体地址留空时回退 <span class="mono">base_url</span>。启用状态直接切行内开关。</p>
-        <p><b>自动禁用（熔断）。</b>默认关闭，需在系统设置打开 <span class="mono">gateway.auto_disable_upstreams</span>。打开后连续失败达阈值即自动禁用并冷却，恢复后自动启用；表单里关掉「自动禁用」的上游永不参与。</p>
-        <p><b>凭证失效。</b>如 Devin token 过期，网关会自动识别并临时跳过该上游 5 分钟，同时标注「凭证失效」。点「重新授权」换新 token 即可恢复。</p>
-        <p><b>余额 / 额度。</b>上游侧只读监控，与网关侧余额无关。DeepSeek / Kimi 可直接复用推理密钥；OpenRouter / Zenmux 需另填 Management Key。自定义端点支持同源相对路径或公网 HTTPS，凭证加密保存、不回传明文。</p>
+        <p><b>API Key。</b>加密保存，列表只显示「已设置 / 未设置」。编辑时留空表示不修改；查看明文需管理员密码二次验证（启用 TOTP 时还需动态码），明文仅在本次弹窗展示。</p>
+        <p><b>默认参数。</b>超时 <span class="mono">300000 ms</span>、熔断阈值 <span class="mono">5</span> 次；媒体地址留空时使用 Base URL。启用状态可直接在列表中切换。</p>
+        <p><b>自动禁用（熔断）。</b>默认关闭，需在系统设置打开「上游自动禁用」（<span class="mono">gateway.auto_disable_upstreams</span>）。开启后连续失败达到阈值会自动禁用并冷却，恢复后自动启用；单个上游也可关闭「自动禁用」。</p>
+        <p><b>凭证失效。</b>上游返回鉴权失败时，网关会临时跳过该上游，并在列表中标注「凭证失效」。重新授权或更新 API Key 后即可恢复。</p>
+        <p><b>余额 / 额度。</b>只读展示上游账户余额，不影响网关计费。DeepSeek / Kimi 可复用推理 Key；OpenRouter / Zenmux 需另填 Management Key。自定义端点支持同源相对路径或公网 HTTPS，凭证加密保存、不回传明文。</p>
       </div>
       <template #footer>
         <el-button type="primary" @click="helpVisible = false">知道了</el-button>
@@ -444,6 +444,7 @@ import StatusTag from '@/components/common/StatusTag.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
+import { MODEL_TAB_COPY } from './modelCopy'
 
 const DISABLED_BY_LABELS: Record<string, string> = {
   manual: '手动禁用',
@@ -676,7 +677,7 @@ async function removeUpstream(row: UpstreamOut) {
   if (deletingSet.has(row.id)) return
   const ok = await confirmDanger({
     title: '删除上游',
-    message: `绑定「${row.name}」的模型路由会失去可用上游，请求将失败且无法恢复。`,
+    message: `删除后，绑定「${row.name}」的路由将无法继续工作，相关模型可能不可用。此操作不可撤销。`,
   })
   if (!ok) return
   deletingSet.add(row.id)
