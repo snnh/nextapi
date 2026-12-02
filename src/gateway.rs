@@ -850,7 +850,7 @@ async fn build_outbound_any(
     if let Mode::Convert(Protocol::Gemini) = mode {
         let mut ctx = ConvCtx::new();
         let mut ir = protocol::request_to_ir(entry, body, &mut ctx)?;
-        reject_empty_messages(&ir, &ctx)?;
+        reject_empty_messages(&ir, &ctx, Protocol::Gemini)?;
         ir.model = upstream_model.to_string();
         ir.stream = stream;
         crate::media::resolve::resolve_url_images(state, &mut ir, img_cache, &mut ctx).await;
@@ -875,17 +875,30 @@ async fn build_outbound_any(
 /// fail-fast：转换后消息列表为空时拒绝发往上游（上游只会以 400 兜底报错，
 /// 如 ernie「messages cannot be empty」，客户端难以定位是哪一层的问题）。
 /// 错误信息附带转换降级线索（如 item 类型不识别被丢弃），便于定位客户端组装问题。
-fn reject_empty_messages(ir: &protocol::ir::IrRequest, ctx: &ConvCtx) -> Result<(), ConvertError> {
+fn reject_empty_messages(
+    ir: &protocol::ir::IrRequest,
+    ctx: &ConvCtx,
+    target: Protocol,
+) -> Result<(), ConvertError> {
+    if !ir.messages.is_empty() {
+        return Ok(());
+    }
     let has_instructions = ir
         .instructions
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
-    if !ir.messages.is_empty() || has_instructions {
+    // Chat 可以把 instructions 落成一条 system 消息，Responses 本身支持 instructions-only；
+    // Anthropic/Gemini 没有消息承载不了，继续放行只会让上游以 400 兜底。
+    if has_instructions && matches!(target, Protocol::OpenaiChat | Protocol::OpenaiResponses) {
         return Ok(());
     }
-    let mut msg = "请求不含任何有效消息（Responses 需 input 或 instructions、Chat/Anthropic 需 messages、\
-                   Gemini 需 contents）；若为 Responses 入口请检查 input item 是否带有正确的 type 字段"
-        .to_string();
+    let mut msg = if has_instructions {
+        format!("目标 {target} 需要至少一条消息，仅 instructions 的请求无法转换")
+    } else {
+        "请求不含任何有效消息（Responses 需 input 或 instructions、Chat/Anthropic 需 messages、\
+         Gemini 需 contents）；若为 Responses 入口请检查 input item 是否带有正确的 type 字段"
+            .to_string()
+    };
     if let Some(d) = ctx.degraded_header() {
         msg.push_str(&format!("；转换降级项: {d}"));
     }
@@ -932,7 +945,7 @@ fn build_outbound(
         Mode::Convert(target) => {
             let mut ctx = ConvCtx::new();
             let mut ir = protocol::request_to_ir(entry, body, &mut ctx)?;
-            reject_empty_messages(&ir, &ctx)?;
+            reject_empty_messages(&ir, &ctx, target)?;
             ir.model = upstream_model.to_string();
             ir.stream = stream;
             // 流式且目标为 openai 系时注入 stream_options.include_usage（PLAN §4.4）
@@ -3756,9 +3769,15 @@ mod tests {
     fn empty_messages_allowed_when_instructions_present() {
         let ctx = ConvCtx::new();
         let mut ir = protocol::ir::IrRequest::default();
-        assert!(reject_empty_messages(&ir, &ctx).is_err());
+        assert!(reject_empty_messages(&ir, &ctx, Protocol::OpenaiChat).is_err());
         ir.instructions = Some("be terse".into());
-        assert!(reject_empty_messages(&ir, &ctx).is_ok());
+        assert!(reject_empty_messages(&ir, &ctx, Protocol::OpenaiChat).is_ok());
+        assert!(reject_empty_messages(&ir, &ctx, Protocol::OpenaiResponses).is_ok());
+        // Anthropic/Gemini 没有消息承载 instructions，不能放行空消息列表。
+        assert!(reject_empty_messages(&ir, &ctx, Protocol::Anthropic).is_err());
+        assert!(reject_empty_messages(&ir, &ctx, Protocol::Gemini).is_err());
+        ir.instructions = Some("   ".into());
+        assert!(reject_empty_messages(&ir, &ctx, Protocol::OpenaiChat).is_err());
     }
 
     /// 凭证失效改判（token 失效四项之①）：502 + upstream_auth_failed，不透出上游 401。

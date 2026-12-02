@@ -681,7 +681,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
         .iter()
         .filter(|m| m.role == IrRole::System)
         .collect();
-    let instructions = req.instructions.as_deref().filter(|s| !s.is_empty());
+    let instructions = req.instructions.as_deref().filter(|s| !s.trim().is_empty());
     if !system_msgs.is_empty() || instructions.is_some() {
         let mut parts: Vec<Value> = Vec::new();
         for m in &system_msgs {

@@ -379,7 +379,7 @@ pub fn request_to_ir(v: &Value, ctx: &mut ConvCtx) -> Result<IrRequest, ConvertE
     // 顶层 instructions 单独保存：GPT-6.2+ 在 input 之后追加，
     // 不能与 input 里的 developer/system 消息合并成最前的 system。
     if let Some(instr) = v.get("instructions").and_then(|i| i.as_str()) {
-        if !instr.is_empty() {
+        if !instr.trim().is_empty() {
             req.instructions = Some(instr.to_string());
         }
     }
@@ -641,6 +641,9 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
     // 消息级 system 保持原位，避免把所有 system 都搬到最前（Claude/DeepSeek
     // 等目标支持消息级 system，位置本身参与前缀缓存与 thinking 校验）。
     let mut instructions = req.instructions.clone().unwrap_or_default();
+    if instructions.trim().is_empty() {
+        instructions.clear();
+    }
     let mut input_items: Vec<Value> = Vec::new();
     let mut seen_conversation = false;
     for m in &req.messages {

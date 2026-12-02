@@ -552,7 +552,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
     let mut messages: Vec<Value> = req.messages.iter().map(message_to_json).collect();
     // Responses 顶层 instructions 在 GPT-6.2+ 是 input 之后追加；
     // Chat 用末尾 system 消息保留该顺序（不再挪到最前）。
-    if let Some(instr) = req.instructions.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(instr) = req.instructions.as_deref().filter(|s| !s.trim().is_empty()) {
         messages.push(serde_json::json!({"role": "system", "content": instr}));
     }
     body.insert("messages".into(), Value::Array(messages));

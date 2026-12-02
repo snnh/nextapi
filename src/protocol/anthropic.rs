@@ -876,7 +876,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
     // Responses 顶层 instructions 在 GPT-6.2+ 是 input 之后追加。
     // Anthropic 用 messages 末尾的 role:"system" 保留该位置；若末尾是 assistant，
     // 无法合法追加，退回顶层 system 并记录降级。
-    if let Some(instr) = req.instructions.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(instr) = req.instructions.as_deref().filter(|s| !s.trim().is_empty()) {
         if trailing_system_can_follow(&messages) {
             if let Value::Array(arr) = &mut messages {
                 arr.push(serde_json::json!({"role": "system", "content": instr}));
