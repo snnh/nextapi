@@ -156,6 +156,7 @@ pub fn fold_anthropic_message_systems(
     };
     let mut moved = 0usize;
     let mut dropped_blocks = 0usize;
+    let mut dropped_tool_changes = 0usize;
     let mut blocks: Vec<Value> = Vec::new();
     messages.retain(|m| {
         if m["role"].as_str() != Some("system") {
@@ -168,10 +169,12 @@ pub fn fold_anthropic_message_systems(
             }
             Value::Array(arr) => {
                 for block in arr {
-                    if block["type"].as_str() == Some("text") {
-                        blocks.push(block.clone());
-                    } else {
-                        dropped_blocks += 1;
+                    match block["type"].as_str() {
+                        Some("text") => blocks.push(block.clone()),
+                        Some("tool_addition" | "tool_removal" | "tool_reference") => {
+                            dropped_tool_changes += 1;
+                        }
+                        _ => dropped_blocks += 1,
                     }
                 }
             }
@@ -198,6 +201,15 @@ pub fn fold_anthropic_message_systems(
         "mid_conversation_system",
         format!("上游声明不支持消息级 system，已把 {moved} 条合并到顶层 system"),
     );
+    if dropped_tool_changes > 0 {
+        ctx.degrade(
+            "mid_conversation_tool_changes",
+            format!(
+                "上游声明不支持消息级 system，已丢弃 {dropped_tool_changes} 个工具追加/移除块；\
+                 延迟加载工具需保留消息级 system（DeepSeek 等渠道请使用默认值 true）"
+            ),
+        );
+    }
     if dropped_blocks > 0 {
         ctx.degrade(
             "message.system.content",
@@ -460,6 +472,29 @@ mod tests {
             .degraded_header()
             .unwrap_or_default()
             .contains("mid_conversation_system"));
+    }
+
+    #[test]
+    fn fold_anthropic_message_systems_drops_tool_changes_with_warning() {
+        let st = style(json!({"mid_conversation_system": false}));
+        let mut body = json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": [
+                    {"type": "text", "text": "be terse"},
+                    {"type": "tool_addition", "tool": {"type": "tool_reference", "name": "get_weather"}}
+                ]},
+                {"role": "assistant", "content": "ok"}
+            ]
+        });
+        let mut ctx = crate::protocol::ConvCtx::new();
+        fold_anthropic_message_systems(&mut body, &st, "deepseek-flash", &mut ctx);
+        // 消息级 system 被折叠，文本保留；工具追加块不能进入顶层 system，丢弃并记降级。
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(body["system"].as_array().unwrap().len(), 1);
+        assert_eq!(body["system"][0]["text"], json!("be terse"));
+        let degraded = ctx.degraded_header().unwrap_or_default();
+        assert!(degraded.contains("mid_conversation_tool_changes"));
     }
 
     #[test]

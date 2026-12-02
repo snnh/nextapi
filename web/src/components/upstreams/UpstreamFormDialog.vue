@@ -798,7 +798,8 @@
             <div class="hint" style="margin-top: 6px">
               同一协议下各上游对思考与采样参数的接受形状不同：按上游官方文档声明后，网关会在透传和协议转换时统一改写请求体；
               全部留空表示不改写（保持客户端原样）。Anthropic 兼容渠道若不接受 messages[role=system]，
-              请把「消息级 system」设为合并到顶层。
+              请把「消息级 system」设为合并到顶层；使用 DeepSeek 延迟加载/工具追加（tool_addition）时
+              需保留消息级 system，合并到顶层会导致工具追加块被丢弃并记降级。
             </div>
           </el-form-item>
         </el-collapse-item>

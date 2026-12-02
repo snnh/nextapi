@@ -214,8 +214,9 @@ fn parse_anth_message(
                     );
                 }
             }
-            // 消息级 system 只接受 text block（tool_addition/tool_removal 等
-            // 消息级工具变更当前无 IR 槽位）。
+            // 消息级 system 只接受 text block。tool_addition/tool_removal/
+            // tool_reference 属于延迟加载的私有扩展，server_tools 会要求同协议
+            // 透传，不应走到转换；若确被转换，IR 无等价槽位，只能降级丢弃。
             if ir_role == IrRole::System {
                 match block["type"].as_str().unwrap_or_default() {
                     "text" => parts.push(IrPart::Text {
@@ -256,7 +257,9 @@ fn parse_anth_message(
                     signature: None,
                 }),
                 "tool_result" => {
-                    // is_error 与非 text 内容（如 image 块）无 IR 槽位（review P5：此前静默丢弃）
+                    // is_error 与非 text 内容（如 image 块）无 IR 槽位（review P5：此前静默丢弃）。
+                    // tool_reference（延迟加载工具）同样无 IR 槽位；server_tools 会
+                    // 强制同协议透传，避免在转换中被丢弃。
                     if block["is_error"].as_bool().unwrap_or(false) {
                         ctx.degrade("tool_result.is_error", "is_error 标记无 IR 槽位，丢弃");
                     }

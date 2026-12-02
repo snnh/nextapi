@@ -1,8 +1,12 @@
-//! 官方服务端工具（provider-native server tools）的统一识别。
+//! 官方服务端工具（provider-native server tools）与同协议私有工具扩展的统一识别。
 //!
 //! 这里只做只读分类：判断请求是否声明了官方工具、是否携带上一轮的工具产物，
 //! 不解析、不改写工具内容和响应体。识别为官方工具后由网关统一要求同协议透传，
 //! 从而把各协议的私有 wire 格式原样交给上游。
+//!
+//! 除经典 server tool 外，延迟加载 / 中途工具变更（Anthropic `defer_loading`、
+//! `tool_addition`、`tool_reference`；Responses `tool_search` 系列）也属于只能
+//! 同协议透传的私有扩展：跨协议没有等价语义，丢掉会破坏客户端的工具目录。
 //!
 //! 普通 function tools 不属于此列；它们可以进入 IR 做跨协议转换。
 
@@ -81,6 +85,11 @@ fn declares_server_tools(entry: Protocol, body: &Value, tools: Option<&Vec<Value
 }
 
 fn anthropic_server_tool(t: &Value) -> bool {
+    // 延迟加载的工具仍是普通客户端工具（带 input_schema），但 `defer_loading`
+    // 与后续 tool_addition 只能在同协议内生效，不能交给跨协议转换。
+    if t.get("defer_loading").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
     // 普通自定义工具必须带 input_schema；显式 type 但无 schema 的条目（web_search_*、
     // DeepSeek `deepseek_*` 等）按服务端工具处理。缺 type 且只有 name 的无参工具
     // 仍按普通工具，不让宽松客户端被误判成必须同协议透传。
@@ -139,6 +148,9 @@ fn responses_native_artifact(ty: &str) -> bool {
         "message" | "reasoning" | "function_call" | "function_call_output" | "item_reference"
     ) && (ty.ends_with("_call")
         || ty.ends_with("_call_output")
+        // DeepSeek Responses 的工具延迟加载：tool_search_output 携带新工具定义，
+        // 名字不以 _call_output 结尾，单独列出。
+        || ty == "tool_search_output"
         || ty.starts_with("mcp_")
         || ty.starts_with("local_shell_"))
 }
@@ -150,17 +162,29 @@ fn anthropic_artifacts(body: &Value) -> bool {
             msgs.iter().any(|m| {
                 m.get("content")
                     .and_then(Value::as_array)
-                    .is_some_and(|blocks| {
-                        blocks.iter().any(|b| {
-                            b.get("type").and_then(Value::as_str).is_some_and(|ty| {
-                                ty == "server_tool_use"
-                                    || ty.ends_with("_tool_use")
-                                    || (ty.ends_with("_tool_result") && !ty.starts_with("function"))
-                            })
-                        })
-                    })
+                    .is_some_and(|blocks| blocks.iter().any(anthropic_native_block))
             })
         })
+}
+
+/// 单个 Anthropic content block 是否只能在同协议内原样回传。
+///
+/// 覆盖官方 server tool 产物、消息级工具变更，以及 `tool_result` 内嵌套的
+/// `tool_reference`（DeepSeek 延迟加载工具会把它放在 tool_result.content 里）。
+fn anthropic_native_block(b: &Value) -> bool {
+    if b.get("type").and_then(Value::as_str).is_some_and(|ty| {
+        ty == "server_tool_use"
+            || ty == "tool_addition"
+            || ty == "tool_removal"
+            || ty == "tool_reference"
+            || ty.ends_with("_tool_use")
+            || (ty.ends_with("_tool_result") && !ty.starts_with("function"))
+    }) {
+        return true;
+    }
+    b.get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|inner| inner.iter().any(anthropic_native_block))
 }
 
 fn gemini_artifacts(body: &Value) -> bool {
@@ -244,6 +268,15 @@ mod tests {
             )
             .declared
         );
+        // DeepSeek Responses 延迟加载入口：tool_search 是客户端执行的工具搜索，
+        // 但 tool_search_output 只能在同协议内生效。
+        assert!(
+            detect(
+                Protocol::OpenaiResponses,
+                &json!({"tools":[{"type":"tool_search","execution":"client"}]})
+            )
+            .declared
+        );
         assert!(
             !detect(
                 Protocol::OpenaiResponses,
@@ -284,6 +317,21 @@ mod tests {
             !detect(
                 Protocol::Anthropic,
                 &json!({"tools":[{"name":"f","input_schema":{"type":"object"}}]})
+            )
+            .declared
+        );
+        // DeepSeek 延迟加载：普通工具 + defer_loading 也必须同协议透传。
+        assert!(
+            detect(
+                Protocol::Anthropic,
+                &json!({"tools":[{"name":"get_weather","input_schema":{"type":"object"},"defer_loading":true}]})
+            )
+            .declared
+        );
+        assert!(
+            !detect(
+                Protocol::Anthropic,
+                &json!({"tools":[{"name":"get_weather","input_schema":{"type":"object"},"defer_loading":false}]})
             )
             .declared
         );
@@ -356,6 +404,16 @@ mod tests {
             )
             .artifacts
         );
+        // DeepSeek Responses 工具追加：tool_search_output 携带新工具定义。
+        assert!(
+            detect(
+                Protocol::OpenaiResponses,
+                &json!({"input":[{"type":"tool_search_output","call_id":"c1","tools":[
+                    {"type":"function","name":"get_weather","parameters":{"type":"object"}}
+                ]}]})
+            )
+            .artifacts
+        );
 
         assert!(
             detect(
@@ -407,6 +465,38 @@ mod tests {
                 Protocol::Anthropic,
                 &json!({"messages":[{"role":"user","content":[
                     {"type":"tool_result","tool_use_id":"t1","content":"ok"}
+                ]}]})
+            )
+            .artifacts
+        );
+        // DeepSeek 工具追加：消息级 system 的 tool_addition 与 tool_result 内的
+        // tool_reference 都只能在同协议内回传。
+        assert!(
+            detect(
+                Protocol::Anthropic,
+                &json!({"messages":[{"role":"system","content":[
+                    {"type":"tool_addition","tool":{"type":"tool_reference","name":"get_weather"}}
+                ]}]})
+            )
+            .artifacts
+        );
+        assert!(
+            detect(
+                Protocol::Anthropic,
+                &json!({"messages":[{"role":"user","content":[
+                    {"type":"tool_result","tool_use_id":"t1","content":[
+                        {"type":"tool_reference","tool_name":"get_weather"},
+                        {"type":"text","text":"continue"}
+                    ]}
+                ]}]})
+            )
+            .artifacts
+        );
+        assert!(
+            detect(
+                Protocol::Anthropic,
+                &json!({"messages":[{"role":"system","content":[
+                    {"type":"tool_removal","tool":{"type":"tool_reference","name":"get_weather"}}
                 ]}]})
             )
             .artifacts

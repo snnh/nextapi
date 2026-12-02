@@ -1638,7 +1638,7 @@ async fn run_gateway(
                 && !supports_server_tool_passthrough(&up, entry_protocol)
             {
                 cap_filtered.push(format!(
-                    "{} 不支持 {} 官方工具透传",
+                    "{} 不支持 {} 官方工具/延迟加载透传",
                     up.name, entry_protocol
                 ));
                 continue;
@@ -4438,6 +4438,46 @@ mod tests {
                 assert_eq!(ob.body["toolConfig"], *tcfg, "{protocol}");
             }
         }
+    }
+
+    #[test]
+    fn passthrough_preserves_deepseek_tool_addition() {
+        // DeepSeek 延迟加载：defer_loading 声明、消息级 tool_addition、tool_result
+        // 内的 tool_reference 都是协议私有结构，透传时必须逐字节保留。
+        let up = make_upstream();
+        let body = json!({
+            "model": "deepseek-flash",
+            "max_tokens": 1024,
+            "tools": [
+                {"name": "get_weather", "input_schema": {"type": "object"}, "defer_loading": true}
+            ],
+            "messages": [
+                {"role": "user", "content": "杭州天气怎么样？"},
+                {"role": "system", "content": [
+                    {"type": "tool_addition", "tool": {"type": "tool_reference", "name": "get_weather"}}
+                ]},
+                {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {"city": "Hangzhou"}}
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": [
+                        {"type": "tool_reference", "tool_name": "get_weather"},
+                        {"type": "text", "text": "24℃"}
+                    ]}
+                ]}
+            ]
+        });
+        let ob = build_outbound(
+            Protocol::Anthropic,
+            Mode::Passthrough,
+            &body,
+            false,
+            "deepseek-flash",
+            &up,
+        )
+        .unwrap();
+        assert_eq!(ob.body["tools"], body["tools"]);
+        assert_eq!(ob.body["messages"], body["messages"]);
     }
 
     #[test]

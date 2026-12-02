@@ -9,6 +9,11 @@
   user/assistant 的 Anthropic 兼容渠道；支持 `by_model` 按模型覆盖。
 
 ### Fixed
+- **DeepSeek 延迟加载 / 工具追加透传**：Anthropic `defer_loading`、消息级
+  `tool_addition` / `tool_removal`、`tool_result.content` 内的 `tool_reference`，以及
+  Responses `tool_search_output` 均按协议私有工具扩展识别；命中时只选择支持入口协议
+  的上游并原样透传，不再被跨协议转换丢弃。`mid_conversation_system=false` 的兼容
+  折叠会显式记录 `mid_conversation_tool_changes` 降级，提示工具追加块无法折叠。
 - **协议转换保留消息级 system / developer 位置**：Anthropic `messages[role=system]`
   不再被当作未知角色降级为 user，也不再被合并进顶层 `system`；合法的
   mid-conversation system 原位输出，位置不满足 Anthropic 规则时回退到顶层并记降级。

@@ -216,6 +216,16 @@ user turn），且位于末尾或后面紧跟 assistant。不满足时回退到�
 - **DeepSeek**：官方服务端工具只在 `deepseek-flash` 等支持的模型上生效，且要求模型入口与
   上游协议一致；独立的 `/v1/tools/search` / `/v1/tools/fetch` 原始 Search & Fetch API
   不属于模型网关代理范围。
+- **延迟加载 / 工具追加（DeepSeek）**：Anthropic 的 `defer_loading`、消息级
+  `tool_addition` / `tool_removal`、`tool_result.content` 内的 `tool_reference`，以及
+  Responses 的 `tool_search` / `tool_search_call` / `tool_search_output` 都是协议私有
+  工具扩展，与官方工具同等处理：声明或产物命中时只保留支持入口协议的上游，按原始
+  JSON 透传，不进入 IR、不做跨协议翻译；没有同协议上游时返回 503。DeepSeek 的
+  `tool_addition` 必须留在消息级 `role:"system"` 的 content 中，不能折叠到顶层
+  `system`；`mid_conversation_system=false` 仅用于不支持消息级 system 的兼容渠道，
+  此时工具追加块会被丢弃并记录 `mid_conversation_tool_changes` 降级。Anthropic
+  官方端的工具变更依赖 `anthropic-beta`（如 `mid-conversation-tool-changes-2026-07-01`
+  或 `inline-tools-2026-09-15`），网关默认透传该头。
 - **beta 头**：依赖 beta 的官方工具由 `anthropic-beta` / `openai-beta` 默认透传；渠道可关闭。
 - **跨协议**：官方工具无法等价转换；需要跨协议时请改用普通 function tools。
 
