@@ -1,15 +1,6 @@
 # Changelog
 
-## [Unreleased]
-
-### Added
-- **MiniMax Token Plan 额度探测**：新增 `minimax` 余额适配器，读取
-  `/v1/token_plan/remains` 的 5 小时 / 周窗口；Token Plan 预设自动启用，按量计费
-  预设显式关闭，避免普通 API Key 误探测。
-- **上游类型选项补全**：编辑界面的「类型」下拉加入 `minimax` 与 `google`，
-  与内置预设的 `kind` 对齐。
-
-## [0.6.3] - 2026-12-04
+## [0.6.3] - 2026-12-05
 
 ### Added
 - **MiniMax / MiniMax Token Plan 预设**：新增两个内置上游预设，均支持 OpenAI Chat、
@@ -17,6 +8,11 @@
   改投 `max_completion_tokens`；M4/M3.1 的思考块统一归一为 `adaptive`（Anthropic 的
   `enabled` 形状不兼容），M3 保留 `disabled` 以支持关闭思考，`effort=none` 自动删除。
   Token Plan 预设使用订阅 Key（`sk-cp-` 开头），与按量计费 Key 不通用。
+- **MiniMax Token Plan 额度探测**：新增 `minimax` 余额适配器，读取
+  `/v1/token_plan/remains` 的 5 小时 / 周窗口；Token Plan 预设自动启用，按量计费
+  预设显式关闭，避免普通 API Key 误探测。
+- **上游类型选项补全**：编辑界面的「类型」下拉加入 `minimax` 与 `google`，
+  与内置预设的 `kind` 对齐。
 
 ## [0.6.2] - 2026-12-02
 
