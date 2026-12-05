@@ -17,6 +17,11 @@ NextAPI 支持查询上游供应商的账户余额或套餐额度，并在管理
 
 `auto`（默认）只识别 `kind` 为 `deepseek` / `kimi` / `moonshot` / `openrouter` / `zenmux` / `zhipu` 的渠道。MiniMax 按 Key 类型区分，不走 auto 猜测：Token Plan 预设显式写入 `adapter: "minimax"`，按量计费预设显式写入 `adapter: "off"`，避免用普通 API Key 误探测。OpenAI billing 与自定义端点需要在渠道表单中显式选择。
 
+MiniMax Token Plan 返回 `model_remains[]`，网关按模型生成 5 小时 / 周窗口。
+`current_interval_usage_count` / `current_weekly_usage_count` 虽然名为 usage，实际表示
+**剩余量**；网关优先使用 `*_remaining_percent`，缺失时按 `(total - remaining) / total`
+计算已用比例。按量计费 Key 调用该接口会返回业务错误。
+
 ## 配置
 
 非敏感配置保存在 `upstreams.extra.balance`。独立查询凭证保存在加密列 `upstreams.balance_key_enc`，留空时回退渠道推理 Key。
@@ -103,7 +108,7 @@ POST /api/upstreams/{id}/quota?force=true
 `kind:"balance"` 是通用适配器快照结构：
 
 - `balances[]`：币种、可用/总额/已用（十进制字符串）
-- `windows[]`：窗口名称、已用/剩余百分比、重置时间（智谱等套餐额度）
+- `windows[]`：窗口名称、已用/剩余百分比、重置时间（智谱、MiniMax Token Plan 等套餐额度）
 - `details[]`：赠送、充值、软限额等补充明细
 - `plan`：套餐等级（如智谱返回）
 

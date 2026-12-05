@@ -104,8 +104,9 @@ src/
 ├── presets.rs       # 供应商预设（18 个内置预设：含 OpenAI/Anthropic/Google 三家官方 +
 │                    # devin OAuth 免 Key；一键接入 provision 写入 extra.params 渠道参数声明
 │                    # + Preset.auth_kind（api_key/oauth）+ media_base_url /
-│                     # protocol_base_urls / models_path / params 处理；含百度/腾讯/阿里 Token Plan 专属根地址；
-│                     # dashscope 含阿里云百炼统一域名 unified_domain / 业务空间专属域名 workspace_domain）
+│                    # protocol_base_urls / models_path / params / balance_adapter；
+│                    # 含百度/腾讯/阿里 Token Plan 专属根地址与 MiniMax Token Plan 额度；
+│                    # dashscope 含阿里云百炼统一域名 unified_domain / 业务空间专属域名 workspace_domain）
 ├── embed.rs         # 前端静态资源内嵌（rust-embed 读 web/dist）+ SPA fallback（API 前缀保持 JSON 404）
 ├── gateway.rs       # 网关入口与请求主链路（/v1/chat/completions 等 + /v1/responses/compact
 │                    # 凭证失效联动：命中鉴权失败 → 502 upstream_auth_failed + 临时跳过该上游
