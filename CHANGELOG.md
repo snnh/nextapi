@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.3] - 2026-12-04
 
 ### Added
 - **MiniMax / MiniMax Token Plan 预设**：新增两个内置上游预设，均支持 OpenAI Chat、
@@ -749,6 +749,7 @@
 - 敏感字段（上游 Key / OAuth token / 代理密码 / JWT secret）AES-256-GCM 落库，展示一律掩码；
 - SSRF 防护（私网段拦截 + DNS 钉住）、请求体 100MiB 上限、受控下载流式限长。
 
+[0.6.3]: https://github.com/snnh/nextapi/releases/tag/v0.6.3
 [0.6.2]: https://github.com/snnh/nextapi/releases/tag/v0.6.2
 [0.6.1]: https://github.com/snnh/nextapi/releases/tag/v0.6.1
 [0.6.0]: https://github.com/snnh/nextapi/releases/tag/v0.6.0
