@@ -61,7 +61,7 @@ NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+
 - **生图接口**：统一提供 `/v1/images/generations`，兼容 OpenAI、Gemini 以及 Dashscope 的同步/异步接口。
 
 **上游与账单**
-- **渠道接入**：内置百炼、千帆、火山、智谱、Kimi、OpenRouter 等预设；支持 Codex OAuth（粘贴 `~/.codex/auth.json`，过期自动刷新）；支持拉取上游模型列表自动生成路由。
+- **渠道接入**：内置百炼、千帆、火山、智谱、Kimi、MiniMax（含 Token Plan）、OpenRouter 等预设；支持 Codex OAuth（粘贴 `~/.codex/auth.json`，过期自动刷新）；支持拉取上游模型列表自动生成路由。
 - **上游余额查询**：只读查看 DeepSeek、Kimi、OpenRouter、Zenmux、智谱 GLM 及 OpenAI billing 兼容接口的余额/套餐，也支持自定义 HTTP 端点，详见 [`docs/upstream-balance.md`](./docs/upstream-balance.md)。
 - **日志与计价**：支持分时段、分上下文长度阶梯计价，CNY / USD 双币种（汇率可手动改或从 ECB / Frankfurter 拉取），价格表可导入导出 JSON / XML；日志按 30 天分区存 PostgreSQL，不自动删，空间不够时在后台手动删旧分区。
 

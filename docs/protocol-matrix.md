@@ -131,7 +131,8 @@ user turn），且位于末尾或后面紧跟 assistant。不满足时回退到�
 | `thinking_style: effort_only` | 删除 `thinking` 块，只留思考强度 | Kimi K3 |
 | `thinking_style: fixed` | 思考恒开，强制 `thinking{type: enabled}` | GLM-5.3 |
 | `thinking_style: extended` + `thinking_budget` | Anthropic 旧形状 `thinking{type: enabled, budget_tokens}` | 旧版扩展思考 |
-| `thinking_style: adaptive` | Anthropic 新形状 `thinking{type: adaptive}` | Claude Opus 5.x |
+| `thinking_style: adaptive` | 思考块统一改为 `thinking{type: adaptive}`（含 `disabled`），并删除 `effort=none` | MiniMax-M4 / M3.1（恒开思考） |
+| `thinking_style: adaptive_keep_disabled` | 思考块改为 adaptive，但保留 `disabled` | MiniMax-M3（可关闭思考） |
 | `thinking_style: none` | 删除全部思考参数 | 不支持思考的渠道 |
 | `effort_field: <点路径>` | 思考强度改投到渠道字段（默认按协议规范落点） | 私有 `reasoning_effort` 变体 |
 | `strip: [<点路径>…]` | 剔除渠道不接受的字段 | Gemini 3.6+ 采样参数 |
@@ -156,9 +157,15 @@ user turn），且位于末尾或后面紧跟 assistant。不满足时回退到�
 |------|----------|------|------|
 | 阿里云百炼 / Token Plan | `qwen*` / `qwq*` / `qvq*` | `enable_thinking` | Qwen 系用私有布尔开关，不认 `thinking{type}` |
 | 月之暗面 Kimi | `kimi-k3*` | `effort_only` | K3 只收顶层 `reasoning_effort`；K2.x 保留 `thinking{type}` |
+| MiniMax / Token Plan | `minimax-m4*` / `minimax-m3.1*` | `adaptive` | 恒开思考，只接受 adaptive；Anthropic 的 enabled 形状需归一 |
+| MiniMax / Token Plan | `minimax-m3*` | `adaptive_keep_disabled` | M3 可关闭思考，disabled 保留，enabled 归一为 adaptive |
 | 智谱 GLM | `glm-5.3*` | `fixed` | GLM-5.3 思考恒开 |
 | OpenAI | `o1*` / `o3*` / `o4*` / `gpt-5*` | `max_completion_tokens` | 新推理模型 Chat 端点不接受 `max_tokens` 字段名 |
 | OpenRouter | 全部 Chat 模型 | `reasoning_object` | 规范形状为 `reasoning{effort,...}` |
+
+MiniMax 预设另声明 `max_tokens_field: max_completion_tokens`（Chat 端点已弃用
+`max_tokens`）。思考块只在 Chat/Anthropic 目标上归一；Responses 的请求 schema 没有
+`thinking` 字段，不写入，思考强度仍走 `reasoning.effort`（`none` 会被删除）。
 
 `enable_thinking` 只在调用方出现 `thinking` 或思考强度时写值，不会对未表达思考意图的
 请求凭空补 `true`；非 Qwen 模型走百炼兼容根时不会被注入该私有字段。

@@ -26,7 +26,10 @@ pub struct ParamStyle {
     /// - `effort_only`：只发思考强度，删除 `thinking`（如 Kimi K3）
     /// - `fixed`：思考恒开，写 `thinking: {type: "enabled"}`
     /// - `extended`：Anthropic 旧形状 `thinking: {type: "enabled", budget_tokens: N}`
-    /// - `adaptive`：Anthropic 新形状 `thinking: {type: "adaptive"}`
+    /// - `adaptive`：无条件写 `{type: "adaptive"}`（含 `disabled` 归一），
+    ///   并删除 `effort=none`（恒开思考渠道不接受关闭）
+    /// - `adaptive_keep_disabled`：思考块改为 adaptive，但保留 `disabled`
+    ///   （可关闭思考的模型，如 MiniMax-M3）
     /// - `none`：删除一切思考参数（含 Gemini `thinkingConfig`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_style: Option<String>,
@@ -328,27 +331,77 @@ fn apply_thinking_style(body: &mut Value, protocol: Protocol, kind: &str, style:
                 set_path(body, "reasoning", Value::Object(reasoning));
             }
         }
-        "fixed" | "extended" | "adaptive" if protocol != Protocol::Gemini => {
+        "adaptive" => {
+            // 恒开思考的渠道不接受 effort=none（会 400）；可关闭模型忽略该值，
+            // 一并删除以保持请求合法（Responses 也走 reasoning.effort）。
+            drop_effort_none(body, style);
+            // Responses 的请求 schema 没有 thinking 字段，只处理 Chat/Anthropic。
+            if !matches!(protocol, Protocol::OpenaiChat | Protocol::Anthropic) {
+                return;
+            }
+            remove_path(body, "enable_thinking");
+            // enabled / disabled / adaptive / 其它形状统一为 adaptive，
+            // 同时丢弃 Anthropic 的 budget_tokens。
+            set_path(body, "thinking", serde_json::json!({ "type": "adaptive" }));
+        }
+        "adaptive_keep_disabled" => {
+            drop_effort_none(body, style);
+            if !matches!(protocol, Protocol::OpenaiChat | Protocol::Anthropic) {
+                return;
+            }
+            remove_path(body, "enable_thinking");
+            match body.get("thinking") {
+                // 未表达思考意图时不注入，保留模型默认值（M3 默认关闭）。
+                None => {}
+                Some(t)
+                    if t.get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v.eq_ignore_ascii_case("disabled")) =>
+                {
+                    // 可关闭思考的模型保留 disabled，避免把用户主动关闭改成开启。
+                    set_path(body, "thinking", serde_json::json!({ "type": "disabled" }));
+                }
+                Some(_) => {
+                    // enabled / adaptive / 其它形状统一为 MiniMax 接受的 adaptive。
+                    set_path(body, "thinking", serde_json::json!({ "type": "adaptive" }));
+                }
+            }
+        }
+        "fixed" | "extended" if matches!(protocol, Protocol::OpenaiChat | Protocol::Anthropic) => {
             let mut t = Map::new();
-            match kind {
-                "adaptive" => {
-                    t.insert("type".into(), Value::String("adaptive".into()));
+            if kind == "extended" {
+                t.insert("type".into(), Value::String("enabled".into()));
+                if let Some(b) = style.thinking_budget {
+                    t.insert("budget_tokens".into(), Value::from(b));
                 }
-                "extended" => {
-                    t.insert("type".into(), Value::String("enabled".into()));
-                    if let Some(b) = style.thinking_budget {
-                        t.insert("budget_tokens".into(), Value::from(b));
-                    }
-                }
-                _ => {
-                    t.insert("type".into(), Value::String("enabled".into()));
-                }
+            } else {
+                t.insert("type".into(), Value::String("enabled".into()));
             }
             remove_path(body, "enable_thinking");
             set_path(body, "thinking", Value::Object(t));
         }
         // "thinking" 与其它未知值：保留协议层输出
         _ => {}
+    }
+}
+
+/// 删除 `effort=none`：恒开思考渠道把它视为非法关闭，可关闭模型也会忽略它。
+/// 同时检查渠道自定义的 `effort_field`，避免改投后漏删。
+fn drop_effort_none(body: &mut Value, style: &ParamStyle) {
+    let mut paths: Vec<&str> = style
+        .effort_field
+        .as_deref()
+        .filter(|p| !p.is_empty())
+        .into_iter()
+        .collect();
+    paths.extend(EFFORT_PATHS);
+    for path in paths {
+        let is_none = get_path(body, path)
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.eq_ignore_ascii_case("none"));
+        if is_none {
+            remove_path(body, path);
+        }
     }
 }
 
@@ -610,13 +663,84 @@ mod tests {
 
     #[test]
     fn adaptive_and_extended_shapes() {
+        // 原有语义：adaptive 无条件写入（恒开思考渠道）。
         let mut body = json!({"model":"m"});
         apply(
             &mut body,
             Protocol::Anthropic,
             &style(json!({"thinking_style":"adaptive"})),
         );
-        assert_eq!(body["thinking"]["type"], json!("adaptive"));
+        assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+
+        // Anthropic enabled + budget → MiniMax 接受的 adaptive，budget 丢弃。
+        let mut body = json!({
+            "model":"m",
+            "thinking":{"type":"enabled","budget_tokens":32000}
+        });
+        apply(
+            &mut body,
+            Protocol::Anthropic,
+            &style(json!({"thinking_style":"adaptive"})),
+        );
+        assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+
+        // 恒开渠道：disabled 与 effort=none 都要改成合法形状。
+        let mut body = json!({
+            "model":"m",
+            "thinking":{"type":"disabled"},
+            "reasoning_effort":"none"
+        });
+        apply(
+            &mut body,
+            Protocol::OpenaiChat,
+            &style(json!({"thinking_style":"adaptive"})),
+        );
+        assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+        assert!(body.get("reasoning_effort").is_none());
+
+        // 可关闭模型：保留 disabled，只把 enabled 改成 adaptive。
+        let mut disabled = json!({"model":"m","thinking":{"type":"disabled"}});
+        apply(
+            &mut disabled,
+            Protocol::Anthropic,
+            &style(json!({"thinking_style":"adaptive_keep_disabled"})),
+        );
+        assert_eq!(disabled["thinking"], json!({"type":"disabled"}));
+
+        let mut enabled = json!({
+            "model":"m",
+            "thinking":{"type":"enabled","budget_tokens":8000}
+        });
+        apply(
+            &mut enabled,
+            Protocol::Anthropic,
+            &style(json!({"thinking_style":"adaptive_keep_disabled"})),
+        );
+        assert_eq!(enabled["thinking"], json!({"type":"adaptive"}));
+
+        let mut absent = json!({"model":"m"});
+        apply(
+            &mut absent,
+            Protocol::Anthropic,
+            &style(json!({"thinking_style":"adaptive_keep_disabled"})),
+        );
+        assert!(absent.get("thinking").is_none());
+
+        // Responses 没有 thinking 字段，不写入；但 reasoning.effort=none 仍要删除。
+        let mut responses = json!({
+            "model":"m",
+            "thinking":{"type":"enabled"},
+            "reasoning":{"effort":"none"}
+        });
+        apply(
+            &mut responses,
+            Protocol::OpenaiResponses,
+            &style(json!({"thinking_style":"adaptive"})),
+        );
+        assert_eq!(
+            responses,
+            json!({"model":"m","thinking":{"type":"enabled"}})
+        );
 
         let mut body = json!({"model":"m"});
         apply(

@@ -259,7 +259,7 @@ export interface UpstreamExtra {
 
 /** 上游渠道参数整形声明（extra.params） */
 export interface ParamStyle {
-  /** 思考参数形状：thinking / enable_thinking / effort_only / fixed / extended / adaptive / reasoning_object / none */
+  /** 思考参数形状：thinking / enable_thinking / effort_only / fixed / extended / adaptive / adaptive_keep_disabled / reasoning_object / none */
   thinking_style?: string | null
   /** 思考强度的落点（点路径，缺省按协议规范落点） */
   effort_field?: string | null

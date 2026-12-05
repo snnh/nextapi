@@ -100,7 +100,7 @@ src/
 │                    # Dashscope 同步 multimodal-generation/Dashscope 异步 text2image+tasks；size 映射）
 │                    # + tasks（media_tasks poller 轮询计费闭环 + /v1/images/tasks/{id} 归属校验查询）
 │                    # + resolve（图片引用解析/data-URL）+ download（远程图下载，netguard 防护）
-├── presets.rs       # 供应商预设（16 个内置预设：含 OpenAI/Anthropic/Google 三家官方 +
+├── presets.rs       # 供应商预设（18 个内置预设：含 OpenAI/Anthropic/Google 三家官方 +
 │                    # devin OAuth 免 Key；一键接入 provision 写入 extra.params 渠道参数声明
 │                    # + Preset.auth_kind（api_key/oauth）+ media_base_url /
 │                     # protocol_base_urls / models_path / params 处理；含百度/腾讯/阿里 Token Plan 专属根地址；

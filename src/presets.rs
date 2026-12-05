@@ -97,8 +97,20 @@ pub struct ProvisionTarget {
     pub extra: serde_json::Value,
 }
 
-/// 全部预设（16 个）
-static PRESETS: [Preset; 16] = [
+/// MiniMax 渠道参数：Chat 端点已弃用 `max_tokens`，统一改投
+/// `max_completion_tokens`；M4/M3.1 强制思考，只接受 adaptive，
+/// M3 可关闭思考但同样只接受 disabled/adaptive。
+const MINIMAX_PARAMS: &str = r#"{
+    "max_tokens_field": "max_completion_tokens",
+    "by_model": {
+        "minimax-m4*": {"thinking_style": "adaptive"},
+        "minimax-m3.1*": {"thinking_style": "adaptive"},
+        "minimax-m3*": {"thinking_style": "adaptive_keep_disabled"}
+    }
+}"#;
+
+/// 全部预设（18 个）
+static PRESETS: [Preset; 18] = [
     Preset {
         name: "dashscope",
         display_name: "阿里云百炼 DashScope",
@@ -445,6 +457,40 @@ static PRESETS: [Preset; 16] = [
             "DeepSeek 官方：原生支持 Chat、Responses 与 Anthropic 三协议。",
     },
     Preset {
+        name: "minimax",
+        display_name: "MiniMax",
+        kind: "minimax",
+        auth_kind: "api_key",
+        base_url: "https://api.minimax.cn/v1",
+        // 官方三协议：Chat/Responses 同根；Anthropic 独立根 /anthropic（+ /v1/messages）
+        protocols: &["openai_chat", "openai_responses", "anthropic"],
+        media_base_url: None,
+        protocol_base_urls: Some(&[("anthropic", "https://api.minimax.cn/anthropic/v1")]),
+        models_path: None,
+        params: Some(MINIMAX_PARAMS),
+        workspace_domain: None,
+        unified_domain: None,
+        description:
+            "MiniMax 官方按量计费 API：支持 Chat、Responses 与 Anthropic；自动适配 M3/M4 思考参数与 max_completion_tokens。",
+    },
+    Preset {
+        name: "minimax_tokenplan",
+        display_name: "MiniMax Token Plan",
+        kind: "minimax",
+        auth_kind: "api_key",
+        // Token Plan 与按量计费共用 API 根，仅 Key（sk-cp-）与额度体系不同。
+        base_url: "https://api.minimax.cn/v1",
+        protocols: &["openai_chat", "openai_responses", "anthropic"],
+        media_base_url: None,
+        protocol_base_urls: Some(&[("anthropic", "https://api.minimax.cn/anthropic/v1")]),
+        models_path: None,
+        params: Some(MINIMAX_PARAMS),
+        workspace_domain: None,
+        unified_domain: None,
+        description:
+            "MiniMax Token Plan：订阅 Key（sk-cp- 开头）与按量计费 Key 不通用；支持 Chat、Responses 与 Anthropic，受 5 小时/周额度窗口限制。",
+    },
+    Preset {
         name: "devin",
         display_name: "Devin（OAuth 授权）",
         kind: "devin",
@@ -464,7 +510,7 @@ static PRESETS: [Preset; 16] = [
     },
 ];
 
-/// 全部预设（16 个）。
+/// 全部预设（18 个）。
 pub fn presets() -> &'static [Preset] {
     &PRESETS
 }
@@ -830,13 +876,13 @@ mod tests {
     #[test]
     fn presets_complete() {
         let ps = presets();
-        assert_eq!(ps.len(), 16, "应有 16 个预设");
+        assert_eq!(ps.len(), 18, "应有 18 个预设");
 
         // name 唯一
         let mut names: Vec<&str> = ps.iter().map(|p| p.name).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 16, "预设 name 必须唯一");
+        assert_eq!(names.len(), 18, "预设 name 必须唯一");
 
         // protocols 全在白名单内
         const WHITELIST: &[&str] = &[
@@ -1021,6 +1067,26 @@ mod tests {
             &[("anthropic", "https://open.bigmodel.cn/api/anthropic/v1")];
         assert_eq!(zhipu.protocol_base_urls, Some(zhipu_anthropic));
 
+        // MiniMax：按量计费与 Token Plan 共用 API 根，Key 不通用
+        for name in ["minimax", "minimax_tokenplan"] {
+            let mm = find(name).unwrap();
+            assert_eq!(mm.base_url, "https://api.minimax.cn/v1");
+            assert_eq!(
+                mm.protocols,
+                &["openai_chat", "openai_responses", "anthropic"]
+            );
+            let anthropic_root: &[(&str, &str)] =
+                &[("anthropic", "https://api.minimax.cn/anthropic/v1")];
+            assert_eq!(mm.protocol_base_urls, Some(anthropic_root));
+            assert!(mm.media_base_url.is_none());
+            assert!(mm.workspace_domain.is_none());
+            assert!(mm.unified_domain.is_none());
+        }
+        assert!(find("minimax_tokenplan")
+            .unwrap()
+            .description
+            .contains("sk-cp-"));
+
         // 三家官方预设：端点与协议
         let openai = find("openai").unwrap();
         assert_eq!(openai.base_url, "https://api.openai.com/v1");
@@ -1129,14 +1195,14 @@ mod tests {
         assert!(validate_provision_key("\t\n").is_err());
     }
 
-    /// Token Plan 三预设（千帆 / 腾讯 / 阿里）：预设 → extra → 实际请求 URL 组合（防回归）。
+    /// Token Plan 预设（千帆 / 腾讯 / 阿里 / MiniMax）：预设 → extra → 实际请求 URL 组合（防回归）。
     #[test]
     fn tokenplan_presets_urls_compose_correctly() {
         use crate::protocol::ir::Protocol;
         use crate::upstream::endpoint_path;
 
         // (预设名, chat 完整 URL, anthropic 完整 URL, models URL)
-        let cases: [(&str, &str, &str, &str); 3] = [
+        let cases: [(&str, &str, &str, &str); 5] = [
             (
                 "qianfan_tokenplan",
                 "https://qianfan.baidubce.com/v2/tokenplan/personal/chat/completions",
@@ -1154,6 +1220,18 @@ mod tests {
                 "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
                 "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1/messages",
                 "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models",
+            ),
+            (
+                "minimax",
+                "https://api.minimax.cn/v1/chat/completions",
+                "https://api.minimax.cn/anthropic/v1/messages",
+                "https://api.minimax.cn/v1/models",
+            ),
+            (
+                "minimax_tokenplan",
+                "https://api.minimax.cn/v1/chat/completions",
+                "https://api.minimax.cn/anthropic/v1/messages",
+                "https://api.minimax.cn/v1/models",
             ),
         ];
         for (name, chat_exp, anthropic_exp, models_exp) in cases {
@@ -1364,6 +1442,68 @@ mod tests {
                 .and_then(|r| r.thinking_style.as_deref()),
             Some("effort_only")
         );
+        // MiniMax M4/M3.1 恒开思考只接受 adaptive；M3 可关闭，保留 disabled；
+        // Chat 端点统一改投 max_completion_tokens。
+        for name in ["minimax", "minimax_tokenplan"] {
+            let mm = make_upstream(
+                provision_target(find(name).unwrap(), DomainChoice::Default)
+                    .unwrap()
+                    .extra,
+            );
+            let ps = mm.param_style();
+            assert_eq!(
+                ps.max_tokens_field.as_deref(),
+                Some("max_completion_tokens"),
+                "预设 `{name}` 应改投 max_completion_tokens"
+            );
+            assert_eq!(
+                ps.by_model
+                    .get("minimax-m4*")
+                    .and_then(|r| r.thinking_style.as_deref()),
+                Some("adaptive"),
+                "预设 `{name}` 的 M4 应使用 adaptive"
+            );
+            assert_eq!(
+                ps.by_model
+                    .get("minimax-m3.1*")
+                    .and_then(|r| r.thinking_style.as_deref()),
+                Some("adaptive"),
+                "预设 `{name}` 的 M3.1 应使用 adaptive"
+            );
+            assert_eq!(
+                ps.by_model
+                    .get("minimax-m3*")
+                    .and_then(|r| r.thinking_style.as_deref()),
+                Some("adaptive_keep_disabled"),
+                "预设 `{name}` 的 M3 应保留 disabled"
+            );
+        }
+        // MiniMax 的模型规则要真正命中：M3.1 不能被 M3 的可关闭规则覆盖，
+        // 且 max_tokens 改投、effort=none 删除要在同一请求里一起生效。
+        let st: crate::upstream::params::ParamStyle = serde_json::from_str(MINIMAX_PARAMS).unwrap();
+        for (model, disabled, expected) in [
+            ("MiniMax-M4", true, "adaptive"),
+            ("MiniMax-M3.1-Flash", true, "adaptive"),
+            ("MiniMax-M3", false, "adaptive"),
+            ("MiniMax-M3", true, "disabled"),
+        ] {
+            let mut body = json!({
+                "model": model,
+                "max_tokens": 256,
+                "thinking": {"type": if disabled { "disabled" } else { "enabled" }},
+                "reasoning_effort": "none"
+            });
+            crate::upstream::params::apply_for_model(
+                &mut body,
+                crate::protocol::ir::Protocol::OpenaiChat,
+                &st,
+                model,
+            );
+            assert_eq!(body["thinking"]["type"], json!(expected), "{model}");
+            assert_eq!(body["max_completion_tokens"], json!(256), "{model}");
+            assert!(body.get("max_tokens").is_none(), "{model}");
+            assert!(body.get("reasoning_effort").is_none(), "{model}");
+        }
         // OpenRouter 收敛到 reasoning 对象
         let or = make_upstream(
             provision_target(find("openrouter").unwrap(), DomainChoice::Default)

@@ -741,7 +741,8 @@
                 <el-option label="仅强度 effort（如 Kimi K3）" value="effort_only" />
                 <el-option label="固定开启（如 GLM-5.3）" value="fixed" />
                 <el-option label="budget_tokens（旧版扩展思考）" value="extended" />
-                <el-option label="adaptive（Claude Opus 5.x）" value="adaptive" />
+                <el-option label="adaptive（MiniMax M4/M3.1；恒开思考）" value="adaptive" />
+                <el-option label="adaptive + 保留 disabled（MiniMax M3）" value="adaptive_keep_disabled" />
                 <el-option label="reasoning 对象（OpenRouter）" value="reasoning_object" />
                 <el-option label="全部移除（不支持思考）" value="none" />
               </el-select>

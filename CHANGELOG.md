@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **MiniMax / MiniMax Token Plan 预设**：新增两个内置上游预设，均支持 OpenAI Chat、
+  OpenAI Responses 与 Anthropic 三种协议。Chat 端点自动把已弃用的 `max_tokens`
+  改投 `max_completion_tokens`；M4/M3.1 的思考块统一归一为 `adaptive`（Anthropic 的
+  `enabled` 形状不兼容），M3 保留 `disabled` 以支持关闭思考，`effort=none` 自动删除。
+  Token Plan 预设使用订阅 Key（`sk-cp-` 开头），与按量计费 Key 不通用。
+
 ## [0.6.2] - 2026-12-02
 
 ### Added
