@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **MiniMax Token Plan 额度探测**：新增 `minimax` 余额适配器，读取
+  `/v1/token_plan/remains` 的 5 小时 / 周窗口；Token Plan 预设自动启用，按量计费
+  预设显式关闭，避免普通 API Key 误探测。
+- **上游类型选项补全**：编辑界面的「类型」下拉加入 `minimax` 与 `google`，
+  与内置预设的 `kind` 对齐。
+
 ## [0.6.3] - 2026-12-04
 
 ### Added

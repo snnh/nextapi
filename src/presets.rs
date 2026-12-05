@@ -32,6 +32,9 @@ pub struct Preset {
     /// 渠道参数整形声明（JSON 字符串，provision 时写入 upstreams.extra.params）：
     /// 同一协议下各渠道对思考/采样参数的接受形状不同，按官方文档逐渠道声明覆盖。
     pub params: Option<&'static str>,
+    /// 预设默认额度查询适配器（provision 时写入 upstreams.extra.balance.adapter）。
+    /// `Some("off")` 显式关闭；`Some("minimax")` 启用对应适配器；`None` 不写。
+    pub balance_adapter: Option<&'static str>,
     /// 业务空间专属域名（阿里云百炼：{WorkspaceId}.{region}.maas.aliyuncs.com）。
     /// 接入时可传 workspace_id + region 走专属域名；缺省仍用上面的共享域名。
     pub workspace_domain: Option<WorkspaceDomain>,
@@ -135,6 +138,7 @@ static PRESETS: [Preset; 18] = [
         params: Some(
             r#"{"by_model":{"qwen*":{"thinking_style":"enable_thinking"},"qwq*":{"thinking_style":"enable_thinking"},"qvq*":{"thinking_style":"enable_thinking"}}}"#,
         ),
+        balance_adapter: None,
         // 业务空间专属域名（推荐）：共享域名 dashscope.aliyuncs.com 自 2026-09-30 起停止新特性
         workspace_domain: Some(WorkspaceDomain {
             base_url: "https://{workspaceId}.{region}.maas.aliyuncs.com/compatible-mode/v1",
@@ -198,6 +202,7 @@ static PRESETS: [Preset; 18] = [
         protocol_base_urls: Some(&[("anthropic", "https://qianfan.baidubce.com/anthropic/v1")]),
         models_path: None,
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -219,6 +224,7 @@ static PRESETS: [Preset; 18] = [
         // 模型列表在 /v1/models（/models 不存在，若不覆盖探测与模型拉取会 404）
         models_path: Some("/v1/models"),
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -238,6 +244,7 @@ static PRESETS: [Preset; 18] = [
         // K3 用顶层 reasoning_effort（low/high/max，默认 max），K2.x 用 thinking{type}；
         // 只对 K3 去掉 thinking 块，K2.x 保持协议层原样。
         params: Some(r#"{"by_model":{"kimi-k3*":{"thinking_style":"effort_only"}}}"#),
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -256,6 +263,7 @@ static PRESETS: [Preset; 18] = [
         models_path: None,
         // 思考统一 thinking{type: enabled|disabled|adaptive}，深度用 reasoning_effort，原样透传
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -276,6 +284,7 @@ static PRESETS: [Preset; 18] = [
         )]),
         models_path: None,
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -299,6 +308,7 @@ static PRESETS: [Preset; 18] = [
             "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1",
         )]),
         models_path: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -317,6 +327,7 @@ static PRESETS: [Preset; 18] = [
         models_path: None,
         // GLM-5.3 思考恒开，不向客户端暴露关闭能力。
         params: Some(r#"{"by_model":{"glm-5.3*":{"thinking_style":"fixed"}}}"#),
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description: "智谱 GLM：支持 OpenAI 兼容与 Anthropic 协议；GLM-5.3 固定开启思考。",
@@ -334,6 +345,7 @@ static PRESETS: [Preset; 18] = [
         models_path: None,
         // 思考为 Responses 原生 thinking{type} + reasoning.effort（none..max 七档），原样透传
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -354,6 +366,7 @@ static PRESETS: [Preset; 18] = [
         params: Some(
             r#"{"by_model":{"o1*":{"max_tokens_field":"max_completion_tokens"},"o3*":{"max_tokens_field":"max_completion_tokens"},"o4*":{"max_tokens_field":"max_completion_tokens"},"gpt-5*":{"max_tokens_field":"max_completion_tokens"}}}"#,
         ),
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -371,6 +384,7 @@ static PRESETS: [Preset; 18] = [
         models_path: None,
         // thinking{type: adaptive|enabled|disabled} 与 output_config.effort 由客户端形状决定
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -389,6 +403,7 @@ static PRESETS: [Preset; 18] = [
         models_path: None,
         // thinkingConfig（thinkingLevel/includeThoughts）原样透传；3.6+ 的采样参数由协议层按模型版本剔除
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -408,6 +423,7 @@ static PRESETS: [Preset; 18] = [
         // OpenRouter 规范形状为 reasoning{effort,max_tokens,exclude}；
         // 把通用的 reasoning_effort 收敛进 reasoning 对象。
         params: Some(r#"{"thinking_style":"reasoning_object"}"#),
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -434,6 +450,7 @@ static PRESETS: [Preset; 18] = [
         ]),
         models_path: None,
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -451,6 +468,7 @@ static PRESETS: [Preset; 18] = [
         protocol_base_urls: Some(&[("anthropic", "https://api.deepseek.com/anthropic/v1")]),
         models_path: None,
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -468,6 +486,8 @@ static PRESETS: [Preset; 18] = [
         protocol_base_urls: Some(&[("anthropic", "https://api.minimax.cn/anthropic/v1")]),
         models_path: None,
         params: Some(MINIMAX_PARAMS),
+        // 按量计费 Key 没有公开余额接口，显式关闭额度探测。
+        balance_adapter: Some("off"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -485,6 +505,8 @@ static PRESETS: [Preset; 18] = [
         protocol_base_urls: Some(&[("anthropic", "https://api.minimax.cn/anthropic/v1")]),
         models_path: None,
         params: Some(MINIMAX_PARAMS),
+        // Token Plan 订阅 Key 可查询 5 小时 / 周窗口额度。
+        balance_adapter: Some("minimax"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -503,6 +525,7 @@ static PRESETS: [Preset; 18] = [
         protocol_base_urls: None,
         models_path: None,
         params: None,
+        balance_adapter: None,
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -607,6 +630,12 @@ pub fn provision_target(
             }
             Err(e) => tracing::warn!("预设 `{}` 的 params 声明非法: {e}", preset.name),
         }
+    }
+    if let Some(adapter) = preset.balance_adapter {
+        extra.insert(
+            "balance".to_string(),
+            serde_json::json!({ "adapter": adapter }),
+        );
     }
     Ok(ProvisionTarget {
         base_url,
@@ -1478,6 +1507,15 @@ mod tests {
                 "预设 `{name}` 的 M3 应保留 disabled"
             );
         }
+        // 额度探测：Token Plan 自动启用 MiniMax 适配器；按量计费显式关闭。
+        let tp_extra = provision_target(find("minimax_tokenplan").unwrap(), DomainChoice::Default)
+            .unwrap()
+            .extra;
+        assert_eq!(tp_extra["balance"]["adapter"], "minimax");
+        let api_extra = provision_target(find("minimax").unwrap(), DomainChoice::Default)
+            .unwrap()
+            .extra;
+        assert_eq!(api_extra["balance"]["adapter"], "off");
         // MiniMax 的模型规则要真正命中：M3.1 不能被 M3 的可关闭规则覆盖，
         // 且 max_tokens 改投、effort=none 删除要在同一请求里一起生效。
         let st: crate::upstream::params::ParamStyle = serde_json::from_str(MINIMAX_PARAMS).unwrap();

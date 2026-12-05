@@ -285,6 +285,7 @@ export type BalanceAdapterId =
   | 'openrouter'
   | 'zenmux'
   | 'zhipu'
+  | 'minimax'
   | 'openai_billing'
   | 'custom'
 
@@ -504,6 +505,8 @@ export interface Preset {
   media_base_url: string | null
   /** 分协议 base_url 覆盖（多根供应商，如 DeepSeek 的 Anthropic 根） */
   protocol_base_urls?: Record<string, string>
+  /** 接入时写入 extra.balance.adapter 的默认额度适配器；off 表示显式关闭 */
+  balance_adapter?: string | null
   /** 业务空间专属域名模板（阿里云百炼；缺省表示该预设不支持） */
   workspace_domain?: WorkspaceDomain
   /** 统一接入域名（缺省表示该预设不支持） */

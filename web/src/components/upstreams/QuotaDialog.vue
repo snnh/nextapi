@@ -40,7 +40,7 @@
           <span>更新：{{ capturedAt }}</span>
         </div>
 
-        <!-- 通用余额/额度（DeepSeek/Kimi/OpenRouter/Zenmux/智谱/OpenAI billing/自定义） -->
+        <!-- 通用余额/额度（DeepSeek/Kimi/OpenRouter/Zenmux/智谱/MiniMax/OpenAI billing/自定义） -->
         <template v-if="quota.kind === 'balance'">
           <div v-if="quota.balances?.length" class="balance-cards">
             <div
@@ -221,6 +221,8 @@ const probeHint = computed(() => {
       return '这两个上游需要 Management Key；普通推理 Key 会返回 403。'
     case 'zhipu':
       return '智谱额度接口为实验性契约（GLM Coding Plan）；失败只提示，不影响上游。'
+    case 'minimax':
+      return '读取 MiniMax Token Plan 的 5 小时/周额度；仅订阅 Key（sk-cp-）可用，按量计费 Key 会报错。'
     case 'openai_billing':
       return '按 OpenAI billing 兼容语义读取：hard_limit_usd 为美元，total_usage 按分。'
     case 'custom':

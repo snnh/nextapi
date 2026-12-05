@@ -329,7 +329,7 @@
         <p><b>默认参数。</b>超时 <span class="mono">300000 ms</span>、熔断阈值 <span class="mono">5</span> 次；媒体地址留空时使用 Base URL。启用状态可直接在列表中切换。</p>
         <p><b>自动禁用（熔断）。</b>默认关闭，需在系统设置打开「上游自动禁用」（<span class="mono">gateway.auto_disable_upstreams</span>）。开启后连续失败达到阈值会自动禁用并冷却，恢复后自动启用；单个上游也可关闭「自动禁用」。</p>
         <p><b>凭证失效。</b>上游返回鉴权失败时，网关会临时跳过该上游，并在列表中标注「凭证失效」。重新授权或更新 API Key 后即可恢复。</p>
-        <p><b>余额 / 额度。</b>只读展示上游账户余额，不影响网关计费。DeepSeek / Kimi 可复用推理 Key；OpenRouter / Zenmux 需另填 Management Key。自定义端点支持同源相对路径或公网 HTTPS，凭证加密保存、不回传明文。</p>
+        <p><b>余额 / 额度。</b>只读展示上游账户余额，不影响网关计费。DeepSeek / Kimi 可复用推理 Key；OpenRouter / Zenmux 需另填 Management Key；MiniMax Token Plan 使用订阅 Key（sk-cp-）。自定义端点支持同源相对路径或公网 HTTPS，凭证加密保存、不回传明文。</p>
       </div>
       <template #footer>
         <el-button type="primary" @click="helpVisible = false">知道了</el-button>
@@ -721,6 +721,8 @@ const KIND_LABEL: Record<string, string> = {
   codex: 'Codex OAuth',
   anthropic: 'Anthropic',
   gemini: 'Gemini',
+  google: 'Google Gemini',
+  minimax: 'MiniMax',
   devin: 'Devin',
   openai_compatible: 'OpenAI 兼容',
 }

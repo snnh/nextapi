@@ -12,9 +12,10 @@ NextAPI 支持查询上游供应商的账户余额或套餐额度，并在管理
 | `zenmux` | `/api/v1/management/payg/balance` | Management Key | 普通推理 Key 会 403 |
 | `openai_billing` | `/dashboard/billing/subscription` + `/usage` | 推理 Key 或独立 Key | 面向 OneAPI/NewAPI 等兼容中转站；官方 OpenAI billing 已废弃 |
 | `zhipu` | `/api/monitor/usage/quota/limit` | 推理 Key（裸 `Authorization`） | 实验性契约，面向 GLM Coding Plan；失败只提示，不影响渠道 |
+| `minimax` | `/v1/token_plan/remains` | Token Plan 订阅 Key（`sk-cp-`） | 5 小时 / 周窗口；按量计费 API Key 不支持 |
 | `custom` | 自定义 GET URL | 独立 Key / 推理 Key / 匿名 | 金额 + 币种必填，可选总额/已用/重置 |
 
-`auto`（默认）只识别 `kind` 为 `deepseek` / `kimi` / `moonshot` / `openrouter` / `zenmux` / `zhipu` 的渠道。OpenAI billing 与自定义端点需要在渠道表单中显式选择，避免对所有 OpenAI 兼容渠道误探测。
+`auto`（默认）只识别 `kind` 为 `deepseek` / `kimi` / `moonshot` / `openrouter` / `zenmux` / `zhipu` 的渠道。MiniMax 按 Key 类型区分，不走 auto 猜测：Token Plan 预设显式写入 `adapter: "minimax"`，按量计费预设显式写入 `adapter: "off"`，避免用普通 API Key 误探测。OpenAI billing 与自定义端点需要在渠道表单中显式选择。
 
 ## 配置
 
@@ -111,7 +112,7 @@ codex / devin 的旧快照结构保持不变；渠道列表与弹窗按 `kind` �
 ## 前端
 
 - 渠道表单新增「余额/额度」分组：适配器、自定义端点、字段映射、查询凭证。
-- 「额度」弹窗扩展为「余额/额度」，展示金额卡片、进度窗口、明细与快照时间。
+- 「额度」弹窗扩展为「余额/额度」，展示金额卡片、进度窗口、明细与快照时间；MiniMax Token Plan 展示 5 小时与周窗口。
 - 渠道列表显示最近快照摘要：金额优先、多币种并列；无金额时显示窗口百分比；超过 24 小时灰显。
 
 ## 安全与限制
@@ -120,4 +121,4 @@ codex / devin 的旧快照结构保持不变；渠道列表与弹窗按 `kind` �
 - 响应体限制 256 KB，请求超时 10 秒；凭证不进入日志或 API 响应。
 - 自定义端点只支持 GET，不支持任意 Header 或请求体；复杂场景请使用兼容的查询网关。
 - 智谱接口为实验性契约，可能随上游变更失效。
-- 本功能不包含 Token Plan 云 API（腾讯 SecretId/SecretKey、阿里 AccessKey、百度 IAM）以及 Anthropic；这些需要单独的凭证模型，后续再评估。
+- 本功能不包含腾讯云 / 阿里云 / 百度智能云的 Token Plan 云 API（需要 SecretId/SecretKey、AccessKey 或 IAM 凭证）以及 Anthropic；这些需要单独的凭证模型，后续再评估。

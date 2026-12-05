@@ -366,11 +366,12 @@
             <el-option label="OpenRouter 余额（Management Key）" value="openrouter" />
             <el-option label="Zenmux 余额（Management Key）" value="zenmux" />
             <el-option label="智谱 GLM 套餐额度（实验性）" value="zhipu" />
+            <el-option label="MiniMax Token Plan 额度" value="minimax" />
             <el-option label="OpenAI billing 兼容" value="openai_billing" />
             <el-option label="自定义端点" value="custom" />
           </el-select>
           <div class="hint">
-            自动仅识别 DeepSeek / Kimi / OpenRouter / Zenmux / 智谱；OpenAI billing 与自定义需手动选择。
+            自动仅识别 DeepSeek / Kimi / OpenRouter / Zenmux / 智谱；MiniMax Token Plan 由预设自动选择，OpenAI billing 与自定义需手动选择。MiniMax 仅 Token Plan 订阅 Key（sk-cp-）可用。
           </div>
         </el-form-item>
 
@@ -894,6 +895,8 @@ const MODEL_TAG: Record<UpstreamModelItem['status'], 'success' | 'info' | 'warni
 /** kind 下拉选项的补充说明（仅常见项，未列出的不显示） */
 const KIND_HINTS: Record<string, string> = {
   openai_compatible: 'OpenAI 兼容接口（多数国产 / 聚合渠道）',
+  google: 'Google Gemini 官方',
+  minimax: 'MiniMax（含 Token Plan 订阅 Key）',
   codex: 'ChatGPT Codex OAuth 渠道（粘贴 auth.json）',
   devin: 'Devin OAuth 渠道（CLI PKCE 授权 → Responses 接口）',
   custom: '自定义类型标识',

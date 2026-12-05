@@ -27,7 +27,7 @@ const REQUEST_TIMEOUT_SECS: u64 = 10;
 /// `extra.balance` 配置。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct BalanceConfig {
-    /// auto / off / deepseek / kimi / openrouter / zenmux / zhipu / openai_billing / custom
+    /// auto / off / deepseek / kimi / openrouter / zenmux / zhipu / minimax / openai_billing / custom
     #[serde(default)]
     pub adapter: Option<String>,
     /// custom：相对路径或公网 HTTPS 绝对 URL
@@ -64,6 +64,7 @@ pub enum BalanceAdapter {
     OpenRouter,
     Zenmux,
     Zhipu,
+    Minimax,
     OpenaiBilling,
     Custom,
 }
@@ -76,6 +77,7 @@ impl BalanceAdapter {
             Self::OpenRouter => "openrouter",
             Self::Zenmux => "zenmux",
             Self::Zhipu => "zhipu",
+            Self::Minimax => "minimax",
             Self::OpenaiBilling => "openai_billing",
             Self::Custom => "custom",
         }
@@ -88,6 +90,7 @@ impl BalanceAdapter {
             "openrouter" => Some(Self::OpenRouter),
             "zenmux" => Some(Self::Zenmux),
             "zhipu" => Some(Self::Zhipu),
+            "minimax" => Some(Self::Minimax),
             "openai_billing" => Some(Self::OpenaiBilling),
             "custom" => Some(Self::Custom),
             _ => None,
@@ -311,6 +314,10 @@ pub async fn probe(
             let body = fetch_ok(&client, &request.url, &request.headers).await?;
             parse_zhipu(&body)
         }
+        BalanceAdapter::Minimax => {
+            let body = fetch_ok(&client, &request.url, &request.headers).await?;
+            parse_minimax(&body)
+        }
         BalanceAdapter::OpenaiBilling => probe_openai_billing(&client, up, &request).await,
         BalanceAdapter::Custom => {
             let body = fetch_ok(&client, &request.url, &request.headers).await?;
@@ -364,6 +371,11 @@ fn build_request(
                 HeaderValue::from_static("en-US,en"),
             );
             format!("{}/api/monitor/usage/quota/limit", origin(&up.base_url)?)
+        }
+        BalanceAdapter::Minimax => {
+            insert_auth(&mut headers, "Authorization", &bearer())?;
+            // Token Plan 额度接口与推理根同源（预设为 /v1），保留代理路径前缀。
+            join_base(&up.base_url, "token_plan/remains")?
         }
         BalanceAdapter::OpenaiBilling => {
             insert_auth(&mut headers, "Authorization", &bearer())?;
@@ -839,6 +851,110 @@ pub fn parse_zhipu(body: &serde_json::Value) -> Result<serde_json::Value, String
     ))
 }
 
+/// MiniMax Token Plan `/v1/token_plan/remains`（5 小时 + 周窗口）。
+///
+/// `current_interval_usage_count` / `current_weekly_usage_count` 虽然名为
+/// usage，实际表示**剩余量**，不能直接当作已用；优先使用官方返回的
+/// `*_remaining_percent`，缺失时按 `(total - remaining) / total` 计算。
+pub fn parse_minimax(body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if let Some(base) = body.get("base_resp") {
+        let code = base
+            .get("status_code")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        if code != 0 {
+            let msg = base
+                .get("status_msg")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown error");
+            return Err(format!("MiniMax: {msg}（{code}）"));
+        }
+    }
+    if let Some(code) = body
+        .get("code")
+        .and_then(|v| v.as_i64())
+        .filter(|c| *c != 0)
+    {
+        let msg = body
+            .get("message")
+            .or_else(|| body.get("msg"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown error");
+        return Err(format!("MiniMax: {msg}（{code}）"));
+    }
+
+    let data = body.get("data").filter(|v| v.is_object()).unwrap_or(body);
+    let items: Vec<&serde_json::Value> = data
+        .get("model_remains")
+        .and_then(|v| v.as_array())
+        .or_else(|| body.get("model_remains").and_then(|v| v.as_array()))
+        .map(|a| a.iter().collect())
+        .unwrap_or_else(|| vec![data]);
+
+    let mut windows = Vec::new();
+    for item in items {
+        let model = item
+            .get("model_name")
+            .and_then(|v| v.as_str())
+            .or_else(|| item.get("model").and_then(|v| v.as_str()))
+            .unwrap_or("Token Plan");
+        for (key, label, total_key, remain_key, pct_key, reset_key, alt_reset_key) in [
+            (
+                "5h",
+                "5 小时",
+                "current_interval_total_count",
+                "current_interval_usage_count",
+                "current_interval_remaining_percent",
+                "current_interval_reset_time",
+                Some("end_time"),
+            ),
+            (
+                "weekly",
+                "每周",
+                "current_weekly_total_count",
+                "current_weekly_usage_count",
+                "current_weekly_remaining_percent",
+                "current_weekly_reset_time",
+                Some("weekly_end_time"),
+            ),
+        ] {
+            let total = item.get(total_key).and_then(pct);
+            let remaining = item.get(remain_key).and_then(pct);
+            let remaining_pct = item.get(pct_key).and_then(pct);
+            let used_percent = match (remaining_pct, total, remaining) {
+                (Some(r), _, _) => 100.0 - r,
+                (None, Some(t), Some(r)) if t > 0.0 => (t - r) / t * 100.0,
+                _ => continue,
+            };
+            let used_percent = used_percent.clamp(0.0, 100.0);
+            let reset_at = item
+                .get(reset_key)
+                .and_then(reset_seconds)
+                .or_else(|| {
+                    alt_reset_key
+                        .and_then(|k| item.get(k))
+                        .and_then(reset_seconds)
+                })
+                .filter(|ts| *ts > 0);
+            windows.push(serde_json::json!({
+                "name": format!("{model}:{key}"),
+                "label": format!("{model} · {label}"),
+                "used_percent": used_percent,
+                "remaining_percent": (100.0 - used_percent).clamp(0.0, 100.0),
+                "reset_at": reset_at,
+            }));
+        }
+    }
+
+    if windows.is_empty() {
+        return Err("MiniMax 未返回 Token Plan 额度（可能不是订阅 Key）".into());
+    }
+    Ok(snapshot(
+        BalanceAdapter::Minimax,
+        serde_json::json!({ "windows": windows }),
+    ))
+}
+
 /// OpenAI billing 兼容：`hard_limit_usd`（美元） - `total_usage`（分）。
 pub fn parse_openai_billing(
     subscription: &serde_json::Value,
@@ -971,6 +1087,11 @@ mod tests {
         );
         assert_eq!(resolve_adapter(&up("zenmux")), Some(BalanceAdapter::Zenmux));
         assert_eq!(resolve_adapter(&up("zhipu")), Some(BalanceAdapter::Zhipu));
+        // MiniMax 按 Key 类型区分：仅 Token Plan 预设显式启用；auto 不猜测。
+        assert_eq!(resolve_adapter(&up("minimax")), None);
+        let mut mm = up("minimax");
+        mm.extra = serde_json::json!({"balance":{"adapter":"minimax"}});
+        assert_eq!(resolve_adapter(&mm), Some(BalanceAdapter::Minimax));
         assert_eq!(resolve_adapter(&up("openai")), None);
         let mut u = up("openai");
         u.extra = serde_json::json!({"balance":{"adapter":"openai_billing"}});
@@ -1040,6 +1161,53 @@ mod tests {
         assert_eq!(s["windows"][0]["name"], "5h");
         assert_eq!(s["windows"][1]["name"], "weekly");
         assert_eq!(s["windows"][0]["remaining_percent"], 77.0);
+    }
+
+    #[test]
+    fn minimax_windows_use_remaining_count_semantics() {
+        let body = serde_json::json!({
+            "base_resp": {"status_code": 0, "status_msg": ""},
+            "model_remains": [{
+                "model_name": "MiniMax-M3",
+                "current_interval_total_count": 1500,
+                "current_interval_usage_count": 1444,
+                "current_interval_reset_time": 1712345678000i64,
+                "current_weekly_total_count": 10000,
+                "current_weekly_usage_count": 9000,
+                "weekly_end_time": 1712345678000i64
+            }]
+        });
+        let s = parse_minimax(&body).unwrap();
+        assert_eq!(s["adapter"], "minimax");
+        let windows = s["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 2);
+        // usage_count=1444 是剩余量，已用 = (1500-1444)/1500 ≈ 3.73%
+        let used = windows[0]["used_percent"].as_f64().unwrap();
+        assert!((used - 3.7333).abs() < 0.01);
+        assert_eq!(windows[0]["reset_at"], 1712345678i64);
+        assert_eq!(windows[1]["used_percent"], 10.0);
+        assert_eq!(windows[1]["reset_at"], 1712345678i64);
+    }
+
+    #[test]
+    fn minimax_percent_shape_and_business_error() {
+        let body = serde_json::json!({
+            "data": {"model_remains": [{
+                "model_name": "MiniMax-M3.1-Flash",
+                "current_interval_total_count": 100,
+                "current_interval_usage_count": 99,
+                "current_interval_remaining_percent": 99
+            }]}
+        });
+        let s = parse_minimax(&body).unwrap();
+        assert_eq!(s["windows"][0]["used_percent"], 1.0);
+        assert_eq!(s["windows"][0]["remaining_percent"], 99.0);
+
+        let err = parse_minimax(&serde_json::json!({
+            "base_resp": {"status_code": 1004, "status_msg": "invalid api key"}
+        }))
+        .unwrap_err();
+        assert!(err.contains("invalid api key"));
     }
 
     #[test]
