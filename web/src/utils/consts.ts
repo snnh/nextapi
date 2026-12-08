@@ -126,6 +126,7 @@ export const RANGE_PRESET_LABELS: Record<string, string> = {
   '7d': '近 7 天',
   '30d': '近 30 天',
   '90d': '近 90 天',
+  '1y': '近一年',
   all: '全部时间',
   custom: '自定义区间',
 }

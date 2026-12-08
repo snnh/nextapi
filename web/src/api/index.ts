@@ -230,6 +230,8 @@ function clean<T extends Record<string, unknown>>(q: T): Record<string, string |
 export interface LogListQuery {
   from_ts?: string
   to_ts?: string
+  /** 显式全量：后端忽略下界并跳过 366 天限制 */
+  all?: boolean
   key_id?: string
   upstream_id?: string
   model?: string

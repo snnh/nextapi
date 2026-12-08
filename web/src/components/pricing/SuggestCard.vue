@@ -51,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { MagicStick } from '@element-plus/icons-vue'
 import { pricingApi } from '@/api'
 import { UNIT_LABEL } from '@/utils/consts'
@@ -86,6 +86,11 @@ watch(
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  if (timer) clearTimeout(timer)
+  timer = null
+})
 
 // 请求序号：300ms 防抖之外仍可能先发慢返回覆盖后发结果（发布审阅前端 M2）
 let loadSeq = 0

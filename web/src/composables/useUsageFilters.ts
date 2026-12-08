@@ -9,18 +9,20 @@
 // 共享键（两段都能筛）：时间区间、模型、密钥、上游、结果、流式、降级。
 // 段内专属：统计的币种/分组维度/指标，日志的 request_id/精确状态码/分页。
 // ============================================================================
-import { computed, effectScope, ref, watch, type EffectScope } from 'vue'
+import { computed, effectScope, nextTick, ref, watch, type EffectScope } from 'vue'
 import dayjs from 'dayjs'
 import { useRoute, useRouter } from 'vue-router'
 import { todayRange } from '@/utils/format'
 
-export type RangePreset = 'today' | '7d' | '30d' | '90d' | 'all' | 'custom'
+export type RangePreset = 'today' | '7d' | '30d' | '90d' | '1y' | 'all' | 'custom'
+type RollingPreset = Exclude<RangePreset, 'all' | 'custom'>
 export type TriState = '' | 'true' | 'false'
 
 /** 两段共用的筛选键（URL query 名） */
 export const SHARED_FILTER_KEYS = [
   'from_ts',
   'to_ts',
+  'range_preset',
   'model',
   'key_id',
   'upstream_id',
@@ -52,12 +54,49 @@ export const TIME_SHORTCUTS = [
   { text: '近 7 天', value: () => [dayjs().subtract(7, 'day').toDate(), dayjs().toDate()] },
   { text: '近 30 天', value: () => [dayjs().subtract(30, 'day').toDate(), dayjs().toDate()] },
   { text: '近 90 天', value: () => [dayjs().subtract(90, 'day').toDate(), dayjs().toDate()] },
+  { text: '近一年', value: () => [dayjs().subtract(365, 'day').toDate(), dayjs().toDate()] },
 ]
 
 /** 默认时间范围：今天 00:00 ~ 现在 */
 function defaultRange(): [Date, Date] {
   const [s, e] = todayRange()
   return [new Date(s), new Date(e)]
+}
+
+/** 滚动区间预设：结束时间应随当前时间推进，而不是停在切换预设的那一刻。 */
+const ROLLING_PRESETS: readonly RollingPreset[] = ['today', '7d', '30d', '90d', '1y']
+
+function isRollingPreset(preset: RangePreset): preset is RollingPreset {
+  return (ROLLING_PRESETS as readonly string[]).includes(preset)
+}
+
+/** 按预设计算当前应有的区间（结束时间恒为 now）。 */
+function presetRange(preset: RollingPreset): [Date, Date] {
+  const now = dayjs()
+  if (preset === 'today') {
+    return [now.startOf('day').toDate(), now.toDate()]
+  }
+  const days = preset === '7d' ? 7 : preset === '30d' ? 30 : preset === '90d' ? 90 : 365
+  return [now.subtract(days, 'day').toDate(), now.toDate()]
+}
+
+/**
+ * 日期选择器快捷项（「今天 / 近 7 天…」）会直接写 range，不会调用 applyPreset。
+ * 若选中的区间与某个滚动预设一致，恢复其滚动语义；否则才是 custom。
+ * 2 分钟容差用于吸收日期控件对秒的截断。
+ */
+function matchRollingPreset(value: [Date, Date] | null): RangePreset | null {
+  if (!value) return null
+  for (const preset of ROLLING_PRESETS) {
+    const [start, end] = presetRange(preset)
+    if (
+      Math.abs(value[0].getTime() - start.getTime()) <= 120_000 &&
+      Math.abs(value[1].getTime() - end.getTime()) <= 120_000
+    ) {
+      return preset
+    }
+  }
+  return null
 }
 
 // —— 模块级单例状态 ——
@@ -71,6 +110,8 @@ const streamOpt = ref<TriState>('')
 const degradedOpt = ref<TriState>('')
 /** 由预设改动引起的区间变化不反推为 custom */
 let programmaticRange = false
+/** 手动推进滚动区间时，抑制 range watcher 再排一次广播（调用方已自行重载）。 */
+let skipNextRangeWatch = false
 /** 共享筛选变化的广播计数（两段据此各自重载） */
 const sharedTick = ref(0)
 /** 「重置」计数：两段据此清空各自的段内筛选（request_id / 维度等） */
@@ -88,20 +129,47 @@ function applyPreset(v: string | number | boolean | undefined) {
   if (preset === 'custom') return
   programmaticRange = true
   if (preset === 'all') range.value = null
-  else if (preset === 'today') range.value = [dayjs().startOf('day').toDate(), dayjs().toDate()]
-  else {
-    const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90
-    range.value = [dayjs().subtract(days, 'day').toDate(), dayjs().toDate()]
-  }
-  void Promise.resolve().then(() => {
+  else range.value = presetRange(preset)
+  void nextTick(() => {
     programmaticRange = false
   })
+}
+
+/**
+ * 把当前滚动预设的区间推进到 now（today/7d/30d/90d/1y）。
+ *
+ * - 返回 true 表示区间确实发生变化，调用方通常需要重载；
+ * - `broadcast=true`（默认）由共享 watcher 防抖广播；
+ * - `broadcast=false` 供「刷新」按钮使用：调用方紧接着自己加载，避免 400ms 后重复请求。
+ * - custom/all 不动；页面不可见时不要调用（由页面定时器判断）。
+ */
+function refreshRollingRange(broadcast = true): boolean {
+  const preset = rangePreset.value
+  if (!isRollingPreset(preset) || !range.value) return false
+  const next = presetRange(preset)
+  const prev = range.value
+  // 60s 定时器可能在同一毫秒附近触发；没有必要为亚秒级推进重复查询。
+  if (
+    Math.abs(next[1].getTime() - prev[1].getTime()) < 1_000 &&
+    Math.abs(next[0].getTime() - prev[0].getTime()) < 1_000
+  ) {
+    return false
+  }
+  programmaticRange = true
+  if (!broadcast) skipNextRangeWatch = true
+  range.value = next
+  void nextTick(() => {
+    programmaticRange = false
+    skipNextRangeWatch = false
+  })
+  return true
 }
 
 watch(
   range,
   () => {
-    if (!programmaticRange) rangePreset.value = 'custom'
+    if (programmaticRange) return
+    rangePreset.value = matchRollingPreset(range.value) ?? 'custom'
   },
   { deep: true },
 )
@@ -112,6 +180,8 @@ function sharedQuery(): Record<string, string> {
   if (range.value) {
     q.from_ts = dayjs(range.value[0]).toISOString()
     q.to_ts = dayjs(range.value[1]).toISOString()
+    // 保存「今日/近 N 天」的滚动语义；若只存日期，刷新后会被当成 custom 并冻结结束时间。
+    if (isRollingPreset(rangePreset.value)) q.range_preset = rangePreset.value
   } else {
     // 全部时间：区间为空，用显式标记，刷新/分享后仍能还原
     q.all = '1'
@@ -169,12 +239,18 @@ export function useUsageFilters() {
     }
     const from = qv('from_ts')
     const to = qv('to_ts')
-    if (from && to) {
+    const preset = qv('range_preset')
+    if (isRollingPreset(preset as RangePreset)) {
+      // URL 显式记录滚动预设：刷新/分享后仍按当前时间推进，不冻结在分享时的结束时间。
+      rangePreset.value = preset as RangePreset
+      range.value = presetRange(preset as RollingPreset)
+    } else if (from && to) {
       const d1 = new Date(from)
       const d2 = new Date(to)
       if (!Number.isNaN(d1.getTime()) && !Number.isNaN(d2.getTime())) {
         range.value = [d1, d2]
-        rangePreset.value = 'custom'
+        // 兼容旧链接：若日期正好是某个滚动预设，恢复滚动语义。
+        rangePreset.value = matchRollingPreset(range.value) ?? 'custom'
       }
     } else if (qv('all') === '1') {
       range.value = null
@@ -197,7 +273,16 @@ export function useUsageFilters() {
     filterScope.run(() => {
       watch(
         [range, rangePreset, model, keyId, upstreamId, statusGroup, streamOpt, degradedOpt],
-        () => {
+        (next, prev) => {
+          if (skipNextRangeWatch) {
+            skipNextRangeWatch = false
+            // 只吞掉程序化推进 range 这一次；若同一 flush 内用户又改了其它
+            // 筛选条件，仍要广播，否则会少一次自动刷新。
+            const onlyRangeChanged =
+              next[0] !== prev[0] &&
+              next.slice(1).every((v, i) => v === prev[i + 1])
+            if (onlyRangeChanged) return
+          }
           if (tickTimer) clearTimeout(tickTimer)
           tickTimer = setTimeout(() => {
             tickTimer = null
@@ -244,6 +329,7 @@ export function useUsageFilters() {
     streamOpt,
     degradedOpt,
     applyPreset,
+    refreshRollingRange,
     resetSharedFilters,
     syncUrl,
     activeCount,

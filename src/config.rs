@@ -3,8 +3,7 @@
 //! 约定：
 //! - `hot`（热加载项）：gateway / fx_auto_fetch / price_import / media_download /
 //!   proxy / update_check / media_poller —— 文件变化即生效；
-//! - `seed`（种子项）：admin / upstreams / model_routes / price_rules / fx_rates /
-//!   proxies —— 仅首次初始化写入 DB；
+//! - `seed`（种子项）：admin / fx_rates / proxies —— 仅首次初始化写入 DB；
 //! - 启动类参数：server.listen / database.url / server.admin_jwt_secret，
 //!   优先级 env > UI > YAML（见 settings.rs）；
 //! - `NEXTAPI_SECRET_KEY` 为唯一 env-only 例外，不落 DB/YAML。
@@ -48,12 +47,6 @@ pub struct ConfigFile {
     pub database: DatabaseCfg,
     pub gateway: GatewayCfg,
     pub admin: AdminCfg,
-    /// seed 类：上游（M3 起结构化，M1 透传保留）
-    pub upstreams: Vec<serde_yaml::Value>,
-    /// seed 类：模型路由
-    pub model_routes: Vec<serde_yaml::Value>,
-    /// seed 类：价格规则
-    pub price_rules: Vec<serde_yaml::Value>,
     /// seed 类：手动汇率
     pub fx_rates: Vec<FxRateSeed>,
     pub fx_auto_fetch: FxAutoFetchCfg,
@@ -78,6 +71,13 @@ pub struct ServerCfg {
     /// 可信反向代理 CIDR/裸 IP；为空或 TCP 对端不在列表内时不信任
     /// X-Forwarded-For/X-Real-IP（M15：按 ConnectInfo 对端判定）。
     pub trusted_proxies: Vec<String>,
+    /// 允许跨域访问 API 的来源（精确匹配，如 `https://console.example.com`）。
+    /// 为空表示不启用 CORS（默认同源部署）。可用环境变量
+    /// `NEXTAPI_CORS_ORIGINS`（逗号分隔）追加。
+    pub cors_origins: Vec<String>,
+    /// 管理会话 Cookie 的 SameSite 策略：strict（默认）/ lax / none。
+    /// 跨站前端使用 none，且必须配合 HTTPS；也可用 `NEXTAPI_COOKIE_SAME_SITE` 覆盖。
+    pub cookie_same_site: String,
 }
 
 impl Default for ServerCfg {
@@ -87,6 +87,8 @@ impl Default for ServerCfg {
             admin_jwt_secret: String::new(),
             debug: false,
             trusted_proxies: Vec::new(),
+            cors_origins: Vec::new(),
+            cookie_same_site: "strict".into(),
         }
     }
 }
@@ -248,7 +250,6 @@ pub struct FxAutoFetchCfg {
     pub base: String,
     pub symbols: Vec<String>,
     pub refresh_interval_minutes: u64,
-    pub cache_ttl_minutes: u64,
     pub timeout_secs: u64,
     pub use_proxy: bool,
     /// 空 + use_proxy=true → 跟随 proxy.default_proxy_id
@@ -263,7 +264,6 @@ impl Default for FxAutoFetchCfg {
             base: "USD".into(),
             symbols: vec!["CNY".into()],
             refresh_interval_minutes: 60,
-            cache_ttl_minutes: 60,
             timeout_secs: 10,
             use_proxy: false,
             proxy_id: String::new(),
@@ -507,6 +507,35 @@ pub fn hot_flat(hot: &HotConfig) -> Vec<(String, serde_json::Value)> {
     out
 }
 
+/// 归一化 Cookie SameSite 策略：仅 strict/lax/none 有效，其它值回落 strict。
+pub fn normalize_cookie_same_site(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "none" => "none".into(),
+        "lax" => "lax".into(),
+        _ => "strict".into(),
+    }
+}
+
+/// 合并 YAML 与 env 的 CORS 来源：去空白、去重；`*` 与空项跳过
+/// （带 Cookie 的 CORS 不允许通配来源）。
+pub fn merge_cors_origins(yaml: &[String], env: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in yaml
+        .iter()
+        .map(String::as_str)
+        .chain(env.into_iter().flat_map(|s| s.split(',')))
+    {
+        let origin = raw.trim();
+        if origin.is_empty() || origin == "*" {
+            continue;
+        }
+        if !out.iter().any(|v| v == origin) {
+            out.push(origin.to_string());
+        }
+    }
+    out
+}
+
 /// 单请求体上限字节数（1–1024 MiB，越界钳制；默认 100 MiB 与旧行为一致）。
 pub fn body_limit_bytes(max_body_mb: u64) -> usize {
     (max_body_mb.clamp(1, 1024) as usize) * 1024 * 1024
@@ -605,15 +634,6 @@ pub fn mask_config_json(v: &mut serde_json::Value) {
         for k in ["password_hash", "initial_password"] {
             if let Some(p) = admin.get_mut(k) {
                 mask_string_field(p);
-            }
-        }
-    }
-    if let Some(ups) = v.get_mut("upstreams").and_then(|u| u.as_array_mut()) {
-        for item in ups.iter_mut() {
-            if let Some(o) = item.as_object_mut() {
-                if let Some(api) = o.get_mut("api_key") {
-                    mask_string_field(api);
-                }
             }
         }
     }
@@ -824,7 +844,6 @@ mod tests {
             "server": { "listen": "0.0.0.0:3220", "admin_jwt_secret": "s3cret", "debug": false },
             "database": { "url": "postgres://user:pw@db/nextapi" },
             "admin": { "username": "admin", "initial_password": "init123", "password_hash": "$argon2$..." },
-            "upstreams": [{ "name": "u1", "api_key": "sk-aaa" }],
             "proxies": [
                 { "name": "p1", "password": "pw1" },
                 { "name": "p2", "password": "" }
@@ -836,10 +855,29 @@ mod tests {
         assert_eq!(v["database"]["url"], "***");
         assert_eq!(v["admin"]["initial_password"], "***");
         assert_eq!(v["admin"]["password_hash"], "***");
-        assert_eq!(v["upstreams"][0]["api_key"], "***");
         assert_eq!(v["proxies"][0]["password"], "***");
         assert_eq!(v["proxies"][1]["password"], ""); // 空字符串保持原样
         assert_eq!(v["server"]["listen"], "0.0.0.0:3220"); // 非敏感字段不受影响
+    }
+
+    #[test]
+    fn example_config_parses() {
+        let cfg: ConfigFile = serde_yaml::from_str(include_str!("../config.example.yaml"))
+            .expect("config.example.yaml 必须能解析");
+        assert_eq!(cfg.server.cookie_same_site, "strict");
+        assert!(cfg.server.cors_origins.is_empty());
+    }
+
+    #[test]
+    fn cors_and_cookie_config_normalization() {
+        assert_eq!(normalize_cookie_same_site("NONE"), "none");
+        assert_eq!(normalize_cookie_same_site(" lax "), "lax");
+        assert_eq!(normalize_cookie_same_site("weird"), "strict");
+        let got = merge_cors_origins(
+            &["https://a.example".into(), " https://a.example ".into()],
+            Some("https://b.example,*, ,https://a.example"),
+        );
+        assert_eq!(got, vec!["https://a.example", "https://b.example"]);
     }
 
     #[tokio::test]

@@ -66,7 +66,7 @@ NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+
 - **日志与计价**：支持分时段、分上下文长度阶梯计价，CNY / USD 双币种（汇率可手动改或从 ECB / Frankfurter 拉取），价格表可导入导出 JSON / XML；日志按 30 天分区存 PostgreSQL，不自动删，空间不够时在后台手动删旧分区。
 
 **安全与运维**
-- **Key 与限流**：网关 Key 按 SHA-256 存库，可单独限制 RPM、TPM、Token 和金额上限；后台登录支持防爆破限速、HttpOnly Cookie 和 TOTP 二次验证。
+- **Key 与限流**：网关 Key 按 SHA-256 存库，可单独限制 RPM、TPM、Token 和金额上限（TPM 为 60 秒近似滑窗：按 `max_tokens` 预占、实际 usage 回填）；后台登录支持防爆破限速、HttpOnly Cookie 和 TOTP 二次验证。
 - **可观测**：带管理员 JWT 鉴权的 Prometheus `/metrics`、审计日志、日志 CSV 导出、按 Key 临时开启的脱敏抓包调试。
 
 ## 部署
@@ -124,6 +124,14 @@ docker run -d --name nextapi --restart unless-stopped \
 | Gemini | `POST /v1beta/models/{model}:generateContent` | `x-goog-api-key: sk-...` |
 | 模型列表 | `GET /v1/models` | 上述任一 |
 | 图片生成 | `POST /v1/images/generations`、`GET /v1/images/tasks/{id}` | 上述任一 |
+| 按 Key 名单直连上游 | `POST /v1/upstream/{name}` | 上述任一 |
+
+`/v1/upstream/{name}` 需要先在「密钥 → 透传授权」打开开关并填入上游名；请求体协议按结构推断
+（Chat / Responses / Anthropic / Gemini），`model` 原样发给上游，不查模型路由。Gemini 用
+`?model=` 指定路径模型；其它协议 body 缺 model 时也会用该参数补入。body 结构有歧义时可用
+`?protocol=anthropic` 等显式指定。codex / devin
+渠道有专用 OAuth/Connect 形态，不走此入口。直连请求仍计入 Key 的模型白名单、RPM/TPM、配额、
+日志与指标。
 
 **OpenAI**
 
@@ -161,7 +169,7 @@ curl http://localhost:3220/v1beta/models/gemini-1.5-pro:generateContent \
 
 - **运行参数（`hot`）**：支持文件热重载；在后台 UI 里改过的项以后台为准，不会被文件覆盖。
 - **启动参数（`server.*`、`database.url`）**：需重启生效，优先级 `环境变量 > UI > YAML`。
-- **种子数据（`seed`）**：只在空库首次启动时导入，之后全以后台为准。
+- **种子数据（`seed`）**：`admin` / `proxies` / `fx_rates` 只在空库首次启动时导入，之后全以后台为准；上游、路由与价格在后台维护。
 - **`NEXTAPI_SECRET_KEY`**：只认环境变量。
 
 ### 常用环境变量
@@ -173,6 +181,8 @@ curl http://localhost:3220/v1beta/models/gemini-1.5-pro:generateContent \
 | `NEXTAPI_LISTEN` / `DATABASE_URL` | 覆盖监听地址和数据库连接串 |
 | `NEXTAPI_ADMIN_INITIAL_PASSWORD` | 指定初始管理员密码；不填则随机生成写入文件 |
 | `NEXTAPI_INITIAL_PASSWORD_FILE` | 初始密码文件路径（Docker 默认 `/data/initial-admin-password.txt`） |
+| `NEXTAPI_CORS_ORIGINS` | 跨域控制台来源（逗号分隔）；默认同源，跨域还需 `cookie_same_site: none` |
+| `NEXTAPI_COOKIE_SAME_SITE` | 管理会话 Cookie 策略：`strict`（默认）/ `lax` / `none` |
 
 ## 运行说明
 

@@ -25,6 +25,8 @@ use crate::stats::{self, StatsFilter};
 struct StatsQuery {
     from_ts: Option<String>,
     to_ts: Option<String>,
+    /// 显式全量：忽略下界（从 epoch 起）并跳过 366 天跨度限制
+    all: Option<String>,
     key_id: Option<String>,
     upstream_id: Option<String>,
     model: Option<String>,
@@ -62,7 +64,8 @@ where
     match tokio::time::timeout(STATS_QUERY_TIMEOUT, fut).await {
         Ok(r) => r,
         Err(_) => Err(ApiError::internal(
-            "统计查询超时（30s），请缩小时间范围或降低维度".to_string(),
+            "统计查询超时（30s），请缩小时间范围或降低维度；全部时间建议按年/月分批查看"
+                .to_string(),
         )),
     }
 }
@@ -168,9 +171,15 @@ fn validate_order_by(o: Option<&str>) -> ApiResult<&'static str> {
 /// 解析查询参数为 StatsFilter（from_ts/to_ts 缺省 = billing_timezone 当天 00:00 → 现在）。
 fn build_stats_filter(q: &StatsQuery, tz: &str) -> ApiResult<StatsFilter> {
     let now = Utc::now();
-    let from_ts = match q.from_ts.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => parse_rfc3339(s)?,
-        None => crate::limit::window_start("daily", tz, now),
+    let all = matches!(q.all.as_deref(), Some("1") | Some("true"));
+    let from_ts = if all {
+        // 全量查询没有下界；epoch 早于任何业务数据，索引仍可正常使用。
+        DateTime::from_timestamp(0, 0).unwrap_or_else(Utc::now)
+    } else {
+        match q.from_ts.as_deref().filter(|s| !s.is_empty()) {
+            Some(s) => parse_rfc3339(s)?,
+            None => crate::limit::window_start("daily", tz, now),
+        }
     };
     let to_ts = match q.to_ts.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => parse_rfc3339(s)?,
@@ -181,8 +190,9 @@ fn build_stats_filter(q: &StatsQuery, tz: &str) -> ApiResult<StatsFilter> {
         return Err(ApiError::bad_request("from_ts 不能晚于 to_ts"));
     }
     // 与 /api/logs 对齐的跨度上限（review P5）：dimension 非 model 时回退明细扫描，
-    // 无上限的长区间可能扫全部分区明细，消耗无限数据库资源。
-    if to_ts.signed_duration_since(from_ts) > chrono::Duration::days(366) {
+    // 无上限的长区间可能扫全部分区明细，消耗无限数据库资源；all 由统计超时与
+    // 汇总源兜底，不套用 366 天限制。
+    if !all && to_ts.signed_duration_since(from_ts) > chrono::Duration::days(366) {
         return Err(ApiError::bad_request("统计查询时间跨度不能超过 366 天"));
     }
     let key_id = q
@@ -385,6 +395,18 @@ mod tests {
             resolve_currency_value(Some("EUR"), "CNY"),
             Err(ApiError::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn build_stats_filter_all_skips_span_cap() {
+        let q = StatsQuery {
+            all: Some("1".into()),
+            to_ts: Some("2030-01-01T00:00:00Z".into()),
+            ..Default::default()
+        };
+        let f = build_stats_filter(&q, "Asia/Shanghai").unwrap();
+        assert_eq!(f.from_ts, DateTime::from_timestamp(0, 0).unwrap());
+        assert!(f.to_ts > f.from_ts);
     }
 
     #[test]

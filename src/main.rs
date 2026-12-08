@@ -3,7 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
-use axum::{extract::DefaultBodyLimit, middleware, routing::get, Router};
+use axum::{
+    extract::DefaultBodyLimit,
+    http::{HeaderValue, Method},
+    middleware,
+    routing::get,
+    Router,
+};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{error, info, warn};
 
 mod admin;
@@ -122,6 +129,13 @@ async fn main() -> anyhow::Result<()> {
     db::migrate(&pool).await?;
     info!("数据库迁移完成");
     seed::seed_if_needed(&pool, &cfg, &crypto).await?;
+    // 重启后内存凭证守卫为空，旧的落库 auth_state 只代表上一进程的隔离状态；
+    // 清掉可避免后台误报「凭证失效」，下次真实请求会重新判定。
+    match upstream::cred::clear_all_stored(&pool).await {
+        Ok(n) if n > 0 => info!(count = n, "已清理重启前遗留的凭证失效快照"),
+        Ok(_) => {}
+        Err(e) => warn!("清理凭证失效快照失败（不影响启动）: {e}"),
+    }
 
     // 4. 设置引擎：hot 参数 UI > YAML 合并，原子替换生效配置
     let hot = Arc::new(ArcSwap::from_pointee(cfg.hot()));
@@ -212,6 +226,26 @@ async fn main() -> anyhow::Result<()> {
         gw.fx_stale_max_minutes,
     );
 
+    // CORS / Cookie SameSite 是启动类参数（需重启生效）。允许来源为空时完全
+    // 不挂 CORS 层，保持默认同源部署；显式配置后才处理预检与跨域响应头。
+    let cors_origins = config::merge_cors_origins(
+        &cfg.server.cors_origins,
+        std::env::var("NEXTAPI_CORS_ORIGINS").ok().as_deref(),
+    );
+    let cors_layer = build_cors_layer(&cors_origins)?;
+    let cookie_same_site = config::normalize_cookie_same_site(
+        std::env::var("NEXTAPI_COOKIE_SAME_SITE")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .as_deref()
+            .unwrap_or(&cfg.server.cookie_same_site),
+    );
+    if cookie_same_site == "none" {
+        warn!(
+            "Cookie SameSite=None：浏览器要求 HTTPS；请确认反向代理已正确设置 X-Forwarded-Proto 且 server.trusted_proxies 包含代理地址"
+        );
+    }
+
     let state = Arc::new(AppState {
         db: pool.clone(),
         hot,
@@ -231,6 +265,7 @@ async fn main() -> anyhow::Result<()> {
         quota_last: std::sync::Mutex::new(std::collections::HashMap::new()),
         file_config: std::sync::RwLock::new(cfg.clone()),
         config_path: config_path.clone().into(),
+        cookie_same_site,
         crypto,
         jwt: auth::JwtService::new(jwt_secret),
         metrics,
@@ -317,33 +352,45 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    // M5：fx 自动刷新（enabled 且 refresh_interval_minutes>0 才启动；interval=0 仅手动 refresh）。
-    // 每 interval 分钟按代理矩阵构建 client → billing::fx::fetch_and_store；失败 warn 且保留旧值（降级链）。
+    // M5：fx 自动刷新（常驻监督循环）。
+    // 每轮重读 hot 配置：enabled=false 或 interval=0 时暂停；重新打开后无需重启进程。
+    // 每 interval 分钟按代理矩阵构建 client → billing::fx::fetch_and_store；失败 warn 且保留旧值。
     {
-        let hot = state.hot.load();
-        let fx_cfg = hot.fx_auto_fetch.clone();
-        drop(hot);
-        let interval_minutes = fx_cfg.refresh_interval_minutes;
-        if fx_cfg.enabled && interval_minutes > 0 {
-            let state_fx = state.clone();
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(interval_minutes * 60)).await;
-                    let cfg = state_fx.hot.load().fx_auto_fetch.clone();
-                    let client = match build_fx_client(&state_fx, &cfg).await {
-                        Ok(c) => c,
-                        Err(e) => {
-                            warn!("fx 自动刷新 client 构建失败（保留旧值）: {e}");
-                            continue;
-                        }
-                    };
-                    if let Err(e) = billing::fx::fetch_and_store(&state_fx.db, &client, &cfg).await
-                    {
-                        warn!("fx 自动刷新失败（保留旧值）: {e}");
+        let state_fx = state.clone();
+        tokio::spawn(async move {
+            let mut last_fetch = Some(std::time::Instant::now());
+            loop {
+                let cfg = state_fx.hot.load().fx_auto_fetch.clone();
+                let interval_minutes = cfg.refresh_interval_minutes;
+                if !cfg.enabled || interval_minutes == 0 {
+                    // 暂停期间清空计时；重新开启后立即拉取一次，而不是再等一个完整周期。
+                    last_fetch = None;
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    continue;
+                }
+                let due = Duration::from_secs(interval_minutes.saturating_mul(60));
+                if let Some(last) = last_fetch {
+                    let elapsed = last.elapsed();
+                    if elapsed < due {
+                        // 分片睡眠，配置变更最多 30s 内被重新读取。
+                        tokio::time::sleep((due - elapsed).min(Duration::from_secs(30))).await;
+                        continue;
                     }
                 }
-            });
-        }
+                let client = match build_fx_client(&state_fx, &cfg).await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        warn!("fx 自动刷新 client 构建失败（保留旧值）: {e}");
+                        last_fetch = Some(std::time::Instant::now());
+                        continue;
+                    }
+                };
+                if let Err(e) = billing::fx::fetch_and_store(&state_fx.db, &client, &cfg).await {
+                    warn!("fx 自动刷新失败（保留旧值）: {e}");
+                }
+                last_fetch = Some(std::time::Instant::now());
+            }
+        });
     }
 
     // 渠道模型自动同步（model_sync='auto' 的上游定时对账托管路由）。
@@ -353,14 +400,11 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(admin::model_sync::run_model_sync_task(state_ms));
     }
 
-    // M6：媒体任务轮询（图片异步任务闭环计费）。media_poller.interval_secs=0 时不启动
-    // （poller 内部也会在读到 0 时自行退出，此处显式判断避免空转任务）。
+    // M6：媒体任务轮询（图片异步任务闭环计费）。常驻启动：interval_secs=0 时
+    // 内部每 30s 重读配置，改回 >0 后自动恢复，无需重启进程。
     {
-        let interval_secs = state.hot.load().media_poller.interval_secs;
-        if interval_secs > 0 {
-            let state_poller = state.clone();
-            tokio::spawn(media::tasks::run_media_poller(state_poller));
-        }
+        let state_poller = state.clone();
+        tokio::spawn(media::tasks::run_media_poller(state_poller));
     }
 
     // M8：定时更新检查（内部按 update_check.enabled/interval_hours/repo 条件执行）。
@@ -405,7 +449,7 @@ async fn main() -> anyhow::Result<()> {
     let log_sink_for_close = state.log_sink.clone();
     // 请求体上限（启动时固化：DefaultBodyLimit 是静态层，改动需重启）
     let max_body_mb = state.hot.load().gateway.max_body_mb.clamp(1, 1024);
-    let app = Router::new()
+    let mut app = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         // /metrics 纳入管理员鉴权（发布审阅运维 P1-4：公开暴露上游名/Key 前缀
@@ -443,8 +487,11 @@ async fn main() -> anyhow::Result<()> {
             shape_payload_too_large(resp, max_body_mb)
         }))
         // 安全响应头置于最外层：连 413 塑形与静态资源响应也统一带上。
-        .layer(middleware::from_fn(security::headers))
-        .with_state(state);
+        .layer(middleware::from_fn(security::headers));
+    if let Some(cors) = cors_layer {
+        app = app.layer(cors);
+    }
+    let app = app.with_state(state);
 
     let addr: SocketAddr = listen
         .parse()
@@ -541,6 +588,36 @@ async fn build_fx_client(
     let url = fx_fetch_url(cfg);
     let pinned = crate::netguard::check_outbound_url(&url).await?;
     crate::netguard::onetime_client_via_matrix(state, cfg.use_proxy, &cfg.proxy_id, &url, &pinned)
+}
+
+/// 构造 CORS 层：空来源返回 None（同源部署不增加响应头）。跨域来源必须精确
+/// 匹配；带 Cookie 的请求不允许通配来源。
+fn build_cors_layer(origins: &[String]) -> anyhow::Result<Option<CorsLayer>> {
+    if origins.is_empty() {
+        return Ok(None);
+    }
+    let mut parsed = Vec::with_capacity(origins.len());
+    for origin in origins {
+        let value = HeaderValue::from_str(origin)
+            .map_err(|e| anyhow::anyhow!("CORS 来源非法 `{origin}`: {e}"))?;
+        parsed.push(value);
+    }
+    Ok(Some(
+        CorsLayer::new()
+            .allow_origin(AllowOrigin::list(parsed))
+            .allow_methods([
+                Method::GET,
+                Method::HEAD,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
+            .allow_headers(tower_http::cors::Any)
+            .allow_credentials(true)
+            .max_age(Duration::from_secs(600)),
+    ))
 }
 
 async fn healthz() -> axum::Json<serde_json::Value> {

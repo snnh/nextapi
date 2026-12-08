@@ -247,7 +247,7 @@
 
 <script setup lang="ts">
 // 统计报表页（M8 §4.8）：汇总卡 + 趋势图 + 维度明细 + CSV 导出
-import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
@@ -291,6 +291,7 @@ const {
   statusGroup,
   streamOpt,
   degradedOpt,
+  refreshRollingRange,
   syncUrl,
   tick,
   resetNonce,
@@ -598,6 +599,8 @@ function restoreFromQuery() {
 
 /** URL 同步：共享键由 useUsageFilters 合并写入，这里只写统计段专属键 */
 function syncUrlOnly() {
+  // 统计专属参数变化（币种/维度/排序）也可能在页面停留较久后才发生，写 URL 前推进滚动区间。
+  refreshRollingRange(false)
   syncUrl({
     dimension: dimension.value || undefined,
     currency: currency.value,
@@ -623,6 +626,8 @@ function buildBaseQuery(): StatsQuery {
   if (range.value) {
     q.from_ts = dayjs(range.value[0]).toISOString()
     q.to_ts = dayjs(range.value[1]).toISOString()
+  } else {
+    q.all = true
   }
   if (model.value) q.model = model.value
   if (keyId.value) q.key_id = keyId.value
@@ -648,6 +653,8 @@ let rankSeq = 0
 // 主查询与「模型排行」彻底解耦：排行恒走明细源（长区间可能慢/503），
 // 若与主查询同批 await，会让已返回的 summary/series 被整页 loading 遮罩拖住不渲染。
 async function loadMain() {
+  // 滚动区间（今日/近 N 天）在每次查询前推进到 now，避免页面打开久了仍查旧结束时间。
+  refreshRollingRange(false)
   const my = ++reqSeq
   loading.value = true
   try {
@@ -673,6 +680,7 @@ async function loadMain() {
 
 /** 模型排行：独立加载态与独立竞态序号；失败清空旧行（避免表头排序/区间与表内数据不符） */
 async function loadRank() {
+  refreshRollingRange(false)
   const my = ++rankSeq
   rankLoading.value = true
   try {
@@ -697,6 +705,8 @@ async function loadRank() {
 
 /** 并发触发两路查询，互不阻塞（各自维护 loading 与错误态） */
 function loadData() {
+  // 先推进滚动区间，再写 URL 与发起查询，避免 URL 记录旧结束时间。
+  refreshRollingRange(false)
   syncUrlOnly()
   void loadMain()
   void loadRank()
@@ -755,6 +765,13 @@ onMounted(() => {
   // 选项由顶部筛选条统一加载并提示失败，这里只保证名称映射可用
   ensureLoaded().catch(() => {})
   loadData()
+})
+
+onBeforeUnmount(() => {
+  if (autoTimer) clearTimeout(autoTimer)
+  if (rankTimer) clearTimeout(rankTimer)
+  autoTimer = null
+  rankTimer = null
 })
 
 function fmtBucket(bucket: string): string {
@@ -1020,6 +1037,7 @@ function statsCsvFilename(): string {
 }
 
 async function exportCsv() {
+  refreshRollingRange(false)
   exporting.value = true
   try {
     const header = [

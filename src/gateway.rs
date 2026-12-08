@@ -6,7 +6,7 @@
 
 use axum::{
     body::Body,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -15,6 +15,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures::Stream;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -331,6 +332,8 @@ struct TeeLogCtx {
     debug_req: Option<(serde_json::Value, bool)>,
     retry_count: i32,
     entry_protocol: Protocol,
+    /// TPM 预占句柄；流结束/断开时结算或释放。
+    tpm: Option<limit::TpmReservation>,
 }
 
 /// 包装 Body 的收集流：透传 chunk，结束时（含 Err）按入口协议提取 usage 并记账。
@@ -481,6 +484,9 @@ fn finalize_stream(stream: &mut TeeStream) {
 
         // 全量 token 口径（含缓存读/写）：与 /api/stats、usage_hourly、配额保持一致
         let total = crate::upstream::usage::total_tokens(&usage);
+        if let Some(tpm) = ctx.tpm {
+            tpm.settle(total.max(0) as u64);
+        }
         if total > 0 {
             ctx.state
                 .metrics
@@ -504,6 +510,7 @@ fn tee_log_stream(
     params_meta: serde_json::Value,
     debug_req: Option<(serde_json::Value, bool)>,
     retry_count: i32,
+    tpm: Option<limit::TpmReservation>,
 ) -> Body {
     let stream = TeeStream {
         inner: inner.into_data_stream(),
@@ -517,6 +524,7 @@ fn tee_log_stream(
             debug_req,
             retry_count,
             entry_protocol,
+            tpm,
         }),
         done: false,
         finalized: false,
@@ -1576,11 +1584,20 @@ async fn run_gateway(
         }
         return resp;
     }
-    if let Err(e) = limit::tpm_precheck(&key, max_tokens) {
-        let msg = e.to_string();
-        log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
-        return error_resp(entry_protocol, &request_id, e.status().as_u16(), &msg);
-    }
+    // TPM：按 max_tokens 预占，拿到实际 usage 后结算；失败/断开由句柄 Drop 释放。
+    let mut tpm_guard = match state.limiter.check_tpm(&key, max_tokens) {
+        Ok(g) => g,
+        Err(e) => {
+            let msg = e.to_string();
+            log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
+            let mut resp = error_resp(entry_protocol, &request_id, e.status().as_u16(), &msg);
+            if e.status().as_u16() == 429 {
+                resp.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            }
+            return resp;
+        }
+    };
     // M10.5：限流通过后读取窗口余量，成功响应附 X-RateLimit-* 头
     let rl_status = state
         .limiter
@@ -2147,6 +2164,11 @@ async fn run_gateway(
                     ev.latency_ms = Some(start.elapsed().as_millis() as i32);
                     ev.retry_count = retry_count;
                     ev.degraded = outcome.degraded;
+                    // 上游已消耗的 token 即使响应转换失败也应计入 TPM；流式路径在 finalize 结算。
+                    let total = crate::upstream::usage::total_tokens(&usage);
+                    if let Some(tpm) = tpm_guard.take() {
+                        tpm.settle(total.max(0) as u64);
+                    }
                     if outcome.status == 200 {
                         ev.status = 200;
                         ev.prompt_tokens = usage.prompt_tokens;
@@ -2158,7 +2180,6 @@ async fn run_gateway(
                             "usage": usage.raw.clone().unwrap_or(serde_json::Value::Null),
                         }));
                         // 全量 token 口径（含缓存读/写）
-                        let total = crate::upstream::usage::total_tokens(&usage);
                         if total > 0 {
                             state
                                 .metrics
@@ -2258,6 +2279,7 @@ async fn run_gateway(
                         params_meta.clone(),
                         debug_req.clone(),
                         retry_count,
+                        tpm_guard.take(),
                     );
                     let mut resp = stream_rsp(&request_id, teed, outbound.req_degraded.as_deref());
                     apply_upstream_response_headers(&mut resp, &upstream_headers);
@@ -2512,7 +2534,7 @@ async fn openai_responses_compact(
         return error_resp(entry_protocol, &request_id, 403, "禁止访问");
     }
 
-    // 5. 限流 + 配额（compact 无 max_tokens 语义，跳过 tpm_precheck）
+    // 5. 限流 + TPM + 配额（compact 无 max_tokens 语义，按窗口已用量预检）
     if let Err(e) = state
         .limiter
         .check_rpm(&key, gateway_cfg.default_rate_limit_rpm)
@@ -2526,6 +2548,20 @@ async fn openai_responses_compact(
         }
         return resp;
     }
+    // compact 没有 max_tokens 语义：仍按窗口已有 TPM 用量拦截，完成后按实际 usage 回填。
+    let mut tpm_guard = match state.limiter.check_tpm(&key, None) {
+        Ok(g) => g,
+        Err(e) => {
+            let msg = e.to_string();
+            log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
+            let mut resp = error_resp(entry_protocol, &request_id, e.status().as_u16(), &msg);
+            if e.status().as_u16() == 429 {
+                resp.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            }
+            return resp;
+        }
+    };
     let rl_status = state
         .limiter
         .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
@@ -2820,6 +2856,9 @@ async fn openai_responses_compact(
                     }));
                     // 全量 token 口径（含缓存读/写）
                     let total = crate::upstream::usage::total_tokens(&usage);
+                    if let Some(tpm) = tpm_guard.take() {
+                        tpm.settle(total.max(0) as u64);
+                    }
                     if total > 0 {
                         state
                             .metrics
@@ -2869,6 +2908,7 @@ async fn openai_responses_compact(
                         params_meta.clone(),
                         debug_req.clone(),
                         retry_count,
+                        tpm_guard.take(),
                     );
                     let mut resp = stream_rsp(&request_id, teed, None);
                     apply_upstream_response_headers(&mut resp, &upstream_headers);
@@ -2971,6 +3011,531 @@ fn image_metrics_labels(key: &ApiKeyRow, upstream: &str) -> RequestLabels {
         key_prefix: key.prefix.clone(),
         upstream: upstream.to_string(),
         protocol: "openai_image".to_string(),
+    }
+}
+
+/// `/v1/upstream/{name}` 查询参数：Gemini 没有 body.model，需从 query 指模型。
+#[derive(Debug, Default, Deserialize)]
+struct UpstreamPassthroughQuery {
+    model: Option<String>,
+    stream: Option<bool>,
+    /// 可选显式协议（openai_chat/openai_responses/anthropic/gemini）；
+    /// 省略时按 body 结构推断，给无 anthropic-version 头的 Anthropic 调用留逃生口。
+    protocol: Option<String>,
+}
+
+/// 从请求体推断直连上游协议。按结构判断，避免要求调用方额外传协议头：
+/// - `contents` / `generationConfig` → Gemini
+/// - `input` / `instructions` → Responses
+/// - 顶层 `system` 或 `anthropic-version` 头 → Anthropic
+/// - 其余按 OpenAI Chat
+fn infer_passthrough_protocol(body: &serde_json::Value, headers: &HeaderMap) -> Protocol {
+    if body.get("contents").is_some() || body.get("generationConfig").is_some() {
+        Protocol::Gemini
+    } else if body.get("input").is_some() || body.get("instructions").is_some() {
+        Protocol::OpenaiResponses
+    } else if body.get("system").is_some()
+        || body.get("thinking").is_some()
+        || body.get("stop_sequences").is_some()
+        || headers.contains_key("anthropic-version")
+        || body
+            .get("messages")
+            .and_then(|v| v.as_array())
+            .is_some_and(|msgs| {
+                msgs.iter().any(|m| {
+                    m.get("content")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|parts| {
+                            parts.iter().any(|p| {
+                                matches!(
+                                    p.get("type").and_then(|t| t.as_str()),
+                                    Some("tool_use")
+                                        | Some("tool_result")
+                                        | Some("thinking")
+                                        | Some("redacted_thinking")
+                                )
+                            })
+                        })
+                })
+            })
+    {
+        Protocol::Anthropic
+    } else {
+        Protocol::OpenaiChat
+    }
+}
+
+/// Key 是否被授权直连某上游：开关必须打开，且名单必须显式包含该名字。
+fn passthrough_allowed(key: &ApiKeyRow, name: &str) -> bool {
+    key.allow_upstream_passthrough
+        && key
+            .passthrough_upstreams
+            .as_ref()
+            .is_some_and(|list| list.iter().any(|n| n == name))
+}
+
+fn entry_for_protocol(p: Protocol) -> Entry {
+    match p {
+        Protocol::OpenaiChat => Entry::OpenaiChat,
+        Protocol::OpenaiResponses => Entry::OpenaiResponses,
+        Protocol::Anthropic => Entry::Anthropic,
+        Protocol::Gemini => Entry::Gemini,
+    }
+}
+
+/// POST /v1/upstream/{name}：按 Key 名单直连指定上游。
+///
+/// - 不做 model_routes 匹配/逐候选故障转移；`model` 原样发往上游；
+/// - 协议由 body 结构推断（有歧义时可用 `?protocol=` 显式指定；Gemini 可用 `?model=` 指定路径模型），并要求上游声明支持；
+/// - 仍执行 Key 的模型白名单、RPM/TPM、配额、熔断/凭证失效隔离、日志与指标记账；
+/// - codex/devin 渠道有专用 OAuth/Connect 形态，不走此通用 JSON 直连入口。
+async fn upstream_passthrough(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    Query(query): Query<UpstreamPassthroughQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request_id = Uuid::new_v4().to_string();
+    let start = Instant::now();
+    let key = match authenticate_gateway_key(&state, &headers) {
+        Ok(k) => k,
+        Err(resp) => return *resp,
+    };
+    let name = name.trim().to_string();
+    if !passthrough_allowed(&key, &name) {
+        return error_resp(
+            Protocol::OpenaiChat,
+            &request_id,
+            403,
+            "该 Key 未授权直连此上游",
+        );
+    }
+    let snap = state.cache.snapshot();
+    let Some(upstream_id) = snap.upstream_ids.get(&name).copied() else {
+        return error_resp(Protocol::OpenaiChat, &request_id, 404, "上游不存在");
+    };
+    let Some(upstream) = snap.upstreams.get(&upstream_id).cloned() else {
+        return error_resp(Protocol::OpenaiChat, &request_id, 404, "上游不存在");
+    };
+
+    // 先解析 body 才能推断协议与模型；解析失败也按 OpenAI 形状返回。
+    let body_value: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return error_resp(
+                Protocol::OpenaiChat,
+                &request_id,
+                400,
+                "请求体不是合法 JSON",
+            )
+        }
+    };
+    let protocol = match query
+        .protocol
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => match raw.parse::<Protocol>() {
+            Ok(p) => p,
+            Err(e) => return error_resp(Protocol::OpenaiChat, &request_id, 400, &e),
+        },
+        None => infer_passthrough_protocol(&body_value, &headers),
+    };
+    let model = body_value
+        .get("model")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            query
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    let Some(model) = model else {
+        return error_resp(
+            protocol,
+            &request_id,
+            400,
+            "直连请求缺少 model（Gemini 可用 ?model= 指定）",
+        );
+    };
+    let stream = query
+        .stream
+        .or_else(|| body_value.get("stream").and_then(|v| v.as_bool()))
+        .unwrap_or(false);
+
+    let params_meta = crate::upstream::usage::request_params_meta(protocol, &body_value);
+    let mut tmpl = LogEvent {
+        request_id: request_id.clone(),
+        ts: chrono::Utc::now(),
+        key_id: Some(key.id),
+        model: model.clone(),
+        requested_model: None,
+        upstream_model: None,
+        upstream_id: Some(upstream.id),
+        protocol_in: protocol.as_str().to_string(),
+        protocol_out: protocol.as_str().to_string(),
+        convert_mode: "passthrough".into(),
+        stream,
+        status: 0,
+        error: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+        cache_write_tokens: None,
+        cache_read_tokens: None,
+        latency_ms: None,
+        retry_count: 0,
+        ttfb_ms: None,
+        degraded: false,
+        usage_raw: None,
+        debug_payload: None,
+        cost_cny: None,
+        cost_usd: None,
+        pricing_source: None,
+        price_used: None,
+        fx_snapshot: None,
+        images: None,
+        image_size: None,
+        video_seconds: None,
+        video_resolution: None,
+        video_task_type: None,
+        request_headers: crate::logging::headers::summarize_request_headers(&headers),
+    };
+    tmpl.usage_raw = Some(serde_json::json!({ "params": params_meta.clone() }));
+    let debug_req = if key.debug_active() {
+        Some(crate::logging::redact::redact_and_truncate(
+            &body,
+            crate::logging::DEBUG_MAX_BYTES,
+        ))
+    } else {
+        None
+    };
+
+    if !upstream.enabled {
+        log_fail(&state, &tmpl, start, 503, "上游已禁用", 0);
+        return error_resp(protocol, &request_id, 503, "上游已禁用");
+    }
+    if let Some(f) = state.cred_guard.blocking(&upstream.id) {
+        let msg = format!("上游凭证失效（{}）", f.code);
+        log_fail(&state, &tmpl, start, 503, &msg, 0);
+        return error_resp(protocol, &request_id, 503, &msg);
+    }
+    if !state
+        .breaker
+        .allow(&upstream, state.auto_disable_active(&upstream))
+    {
+        log_fail(&state, &tmpl, start, 503, "上游熔断中", 0);
+        return error_resp(protocol, &request_id, 503, "上游熔断中，请稍后重试");
+    }
+    if !upstream
+        .protocols
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(protocol.as_str()))
+    {
+        let msg = format!("上游 {} 未声明支持 {}", upstream.name, protocol.as_str());
+        log_fail(&state, &tmpl, start, 400, &msg, 0);
+        return error_resp(protocol, &request_id, 400, &msg);
+    }
+    if matches!(upstream.kind.as_str(), "codex" | "devin") {
+        log_fail(
+            &state,
+            &tmpl,
+            start,
+            400,
+            "codex/devin 渠道有专用 OAuth/Connect 形态，不支持通用直连",
+            0,
+        );
+        return error_resp(
+            protocol,
+            &request_id,
+            400,
+            "该上游类型不支持通用直连（codex/devin 请使用标准入口）",
+        );
+    }
+    if !key.model_allowed(&model) {
+        log_fail(&state, &tmpl, start, 403, "禁止访问", 0);
+        return error_resp(protocol, &request_id, 403, "禁止访问");
+    }
+
+    let gateway_cfg = state.hot.load().gateway.clone();
+    if let Err(e) = state
+        .limiter
+        .check_rpm(&key, gateway_cfg.default_rate_limit_rpm)
+    {
+        let msg = e.to_string();
+        log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
+        let mut resp = error_resp(protocol, &request_id, e.status().as_u16(), &msg);
+        if e.status().as_u16() == 429 {
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+        }
+        return resp;
+    }
+    let mut tpm_guard = match state
+        .limiter
+        .check_tpm(&key, extract_max_tokens(protocol, &body_value))
+    {
+        Ok(g) => g,
+        Err(e) => {
+            let msg = e.to_string();
+            log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
+            let mut resp = error_resp(protocol, &request_id, e.status().as_u16(), &msg);
+            if e.status().as_u16() == 429 {
+                resp.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            }
+            return resp;
+        }
+    };
+    let rl_status = state
+        .limiter
+        .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
+    {
+        let exceeded = match state
+            .quota_cache
+            .get(key.id, gateway_cfg.quota_check_cache_secs)
+        {
+            Some(v) => v,
+            None => match limit::check_quota(
+                &state.db,
+                &key,
+                &gateway_cfg.billing_timezone,
+                &gateway_cfg.quota_exceed_action,
+            )
+            .await
+            {
+                Ok(()) => {
+                    state.quota_cache.put(key.id, false);
+                    false
+                }
+                Err(ApiError::RateLimited) => {
+                    state.quota_cache.put(key.id, true);
+                    true
+                }
+                Err(e) => {
+                    let msg = format!("配额检查失败: {e}");
+                    log_fail(&state, &tmpl, start, 503, &msg, 0);
+                    return error_resp(protocol, &request_id, 503, "配额检查失败，请稍后重试");
+                }
+            },
+        };
+        if exceeded {
+            log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
+            return error_resp(protocol, &request_id, 429, "请求过于频繁，请稍后再试");
+        }
+    }
+
+    // 出站请求体：保留客户端 model，仅应用渠道 body 覆盖与参数整形。
+    let overrides = upstream.overrides();
+    let mut out_body = body_value.clone();
+    // Gemini 的模型在 URL 路径、流式在 query；body 里的网关侧字段不应发给上游。
+    if protocol == Protocol::Gemini {
+        if let Some(obj) = out_body.as_object_mut() {
+            obj.remove("model");
+            obj.remove("stream");
+        }
+    } else if out_body.get("model").is_none() {
+        // 非 Gemini 的 model 在 body；调用方只给 ?model= 时补进请求体，避免上游 400。
+        if let Some(obj) = out_body.as_object_mut() {
+            obj.insert("model".into(), serde_json::Value::String(model.clone()));
+        }
+    }
+    let mut req_degraded = None;
+    if protocol == Protocol::Anthropic {
+        let mut ctx = ConvCtx::new();
+        upstream::params::fold_anthropic_message_systems(
+            &mut out_body,
+            &upstream.param_style(),
+            &model,
+            &mut ctx,
+        );
+        req_degraded = ctx.degraded_header();
+    }
+    upstream::rewrite_body(&mut out_body, None, overrides.as_ref());
+    upstream::params::apply_for_model(&mut out_body, protocol, &upstream.param_style(), &model);
+    inject_stream_usage_option(&mut out_body, protocol, stream);
+
+    let url = format!(
+        "{}{}",
+        upstream.base_url_for(protocol).trim_end_matches('/'),
+        upstream::endpoint_path(protocol, &model, stream)
+    );
+    let mut req_headers = reqwest::header::HeaderMap::new();
+    req_headers.insert(
+        reqwest::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    req_headers.insert(
+        reqwest::header::ACCEPT,
+        if stream {
+            HeaderValue::from_static("text/event-stream")
+        } else {
+            HeaderValue::from_static("application/json")
+        },
+    );
+    let anthropic_ver = {
+        let hot = state.hot.load();
+        upstream
+            .anthropic_version(&hot.gateway.anthropic_version)
+            .to_string()
+    };
+    upstream::apply_auth(
+        &mut req_headers,
+        protocol,
+        upstream.api_key_plain.as_deref(),
+        Some(&anthropic_ver),
+    );
+    upstream::apply_client_feature_headers(
+        &mut req_headers,
+        &headers,
+        protocol,
+        upstream.forward_anthropic_beta(),
+        upstream.forward_openai_beta(),
+    );
+    upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
+
+    let client = {
+        let mut lists: Vec<Vec<String>> = vec![state.hot.load().proxy.no_proxy.clone()];
+        let eff_proxy_id = if upstream.use_proxy {
+            upstream
+                .proxy_id
+                .or_else(|| Uuid::parse_str(&state.hot.load().proxy.default_proxy_id).ok())
+        } else {
+            None
+        };
+        if let Some(pid) = eff_proxy_id {
+            if let Some(p) = snap.proxies.get(&pid) {
+                lists.push(p.no_proxy.clone());
+            }
+        }
+        if upstream.use_proxy && upstream::no_proxy_match(&lists, &url) {
+            state.client_pools.direct_client()
+        } else {
+            let default_proxy_id = state.hot.load().proxy.default_proxy_id.clone();
+            state
+                .client_pools
+                .client_for(&upstream, &snap, &default_proxy_id)
+        }
+    };
+    let stream_timeout_ms: i32 = {
+        let secs = state.hot.load().gateway.stream_timeout_secs;
+        if secs == 0 {
+            0
+        } else {
+            (secs.saturating_mul(1000)).min(i32::MAX as u64) as i32
+        }
+    };
+    let entry = entry_for_protocol(protocol);
+    let lbl = metrics_labels(&key, entry, &upstream.name);
+    let exec_res = exec_http(
+        &client,
+        &url,
+        req_headers,
+        &out_body,
+        stream,
+        upstream.timeout_ms,
+        stream_timeout_ms,
+        false,
+        None,
+    )
+    .await;
+
+    match exec_res {
+        Ok(ExecOutcome::Json {
+            body: json,
+            headers: upstream_headers,
+        }) => {
+            state.breaker.on_success(&state.db, &upstream).await;
+            state.clear_auth_failure(upstream.id);
+            let usage = crate::upstream::usage::extract_json_usage(protocol, &json);
+            let total = crate::upstream::usage::total_tokens(&usage).max(0) as u64;
+            if let Some(tpm) = tpm_guard.take() {
+                tpm.settle(total);
+            }
+            let mut ev = tmpl.clone();
+            ev.status = 200;
+            ev.degraded = req_degraded.is_some();
+            ev.latency_ms = Some(start.elapsed().as_millis() as i32);
+            ev.prompt_tokens = usage.prompt_tokens;
+            ev.completion_tokens = usage.completion_tokens;
+            ev.cache_write_tokens = usage.cache_write_tokens;
+            ev.cache_read_tokens = usage.cache_read_tokens;
+            ev.usage_raw = Some(serde_json::json!({
+                "params": params_meta,
+                "usage": usage.raw.clone().unwrap_or(serde_json::Value::Null),
+            }));
+            if let Some(payload) =
+                debug_payload(&debug_req, || serde_json::to_vec(&json).unwrap_or_default())
+            {
+                ev.debug_payload = Some(payload);
+            }
+            state.log_sink.log(ev);
+            if total > 0 {
+                state
+                    .metrics
+                    .gateway_tokens
+                    .get_or_create(&lbl)
+                    .inc_by(total);
+            }
+            let mut resp = json_rsp(StatusCode::OK, &request_id, req_degraded.as_deref(), json);
+            apply_upstream_response_headers(&mut resp, &upstream_headers);
+            add_ratelimit_headers(&mut resp, rl_status);
+            record(&state.metrics, &lbl, start, false, resp)
+        }
+        Ok(ExecOutcome::Stream {
+            source,
+            headers: upstream_headers,
+        }) => {
+            state.breaker.on_success(&state.db, &upstream).await;
+            state.clear_auth_failure(upstream.id);
+            let sbody = Body::from_stream(upstream::sse_passthrough_stream(source, model.clone()));
+            let mut ev = tmpl.clone();
+            ev.status = 200;
+            ev.degraded = req_degraded.is_some();
+            let collect = Arc::new(Mutex::new(StreamCollect {
+                text: String::new(),
+                ttfb_ms: None,
+            }));
+            let teed = tee_log_stream(
+                sbody,
+                state.clone(),
+                ev,
+                collect,
+                start,
+                protocol,
+                lbl.clone(),
+                params_meta,
+                debug_req,
+                0,
+                tpm_guard.take(),
+            );
+            let mut resp = stream_rsp(&request_id, teed, req_degraded.as_deref());
+            apply_upstream_response_headers(&mut resp, &upstream_headers);
+            add_ratelimit_headers(&mut resp, rl_status);
+            record(&state.metrics, &lbl, start, false, resp)
+        }
+        Err(e) => {
+            note_auth_failure(&state, &upstream, &e);
+            if breaker_counts_failure(&e) {
+                state
+                    .breaker
+                    .on_failure(&state.db, &upstream, state.auto_disable_active(&upstream))
+                    .await;
+            }
+            let fail = Fail::Upstream(e);
+            let (status, jbody) = entry_error(protocol, &fail);
+            let msg = fail_message(&fail);
+            log_fail(&state, &tmpl, start, status, &msg, 0);
+            let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            let resp = json_rsp(code, &request_id, None, jbody);
+            record(&state.metrics, &lbl, start, true, resp)
+        }
     }
 }
 
@@ -3701,6 +4266,7 @@ async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
 /// - GET  /v1/models                  → 网关可用模型列表（OpenAI 格式）
 /// - POST /v1beta/models/{*action}    → Gemini（action 形如 "model:generateContent"
 ///   或 "model:streamGenerateContent"，手动解析冒号）
+/// - POST /v1/upstream/{name}         → 按 Key 名单直连指定上游（协议由 body 推断）
 /// - POST /v1/images/generations      → 图片生成（统一 OpenAI 语义，契约 m6 §4）
 /// - GET  /v1/images/tasks/{task_id}  → 异步图片任务查询（M6-C）
 /// - POST /v1/videos/generations      → 视频占位（501，v1.18 未接入）
@@ -3731,6 +4297,8 @@ fn routes() -> Router<Arc<AppState>> {
         .route("/v1/responses/compact", post(openai_responses_compact))
         // 单数拼写兼容（与官方路径 /v1/responses/compact 同 handler）
         .route("/v1/response/compact", post(openai_responses_compact))
+        // 按 Key 名单直连指定上游（协议由 body 推断）
+        .route("/v1/upstream/{name}", post(upstream_passthrough))
         .route("/v1/messages", post(anthropic))
         .route("/v1/models", get(list_models))
         .route("/v1beta/models/{*action}", post(gemini))
@@ -4654,5 +5222,75 @@ mod tests {
         assert_eq!(ob.body["stream"], json!(true));
         // 目标 openai 系 → 注入 stream_options.include_usage
         assert_eq!(ob.body["stream_options"]["include_usage"], json!(true));
+    }
+
+    #[test]
+    fn infer_passthrough_protocol_shapes() {
+        let h = HeaderMap::new();
+        assert_eq!(
+            infer_passthrough_protocol(&json!({"messages": []}), &h),
+            Protocol::OpenaiChat
+        );
+        assert_eq!(
+            infer_passthrough_protocol(&json!({"input": "hi"}), &h),
+            Protocol::OpenaiResponses
+        );
+        assert_eq!(
+            infer_passthrough_protocol(&json!({"system": "s", "messages": []}), &h),
+            Protocol::Anthropic
+        );
+        assert_eq!(
+            infer_passthrough_protocol(
+                &json!({"messages": [{"role": "assistant", "content": [
+                    {"type": "tool_use", "id": "t", "name": "f", "input": {}}
+                ]}]}),
+                &h
+            ),
+            Protocol::Anthropic
+        );
+        assert_eq!(
+            infer_passthrough_protocol(&json!({"contents": []}), &h),
+            Protocol::Gemini
+        );
+        let mut ah = HeaderMap::new();
+        ah.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
+        assert_eq!(
+            infer_passthrough_protocol(&json!({"messages": []}), &ah),
+            Protocol::Anthropic
+        );
+    }
+
+    fn test_key_for_passthrough() -> ApiKeyRow {
+        ApiKeyRow {
+            id: Uuid::new_v4(),
+            name: "test".into(),
+            key_hash: "hash".into(),
+            prefix: "sk-nx-".into(),
+            enabled: true,
+            models: None,
+            rpm: None,
+            tpm: None,
+            quota_limit: None,
+            quota_unit: None,
+            quota_window: None,
+            allow_upstream_passthrough: false,
+            passthrough_upstreams: None,
+            debug_enabled: false,
+            debug_expires_at: None,
+            expires_at: None,
+            created_at: Utc::now(),
+            last_used_at: None,
+        }
+    }
+
+    #[test]
+    fn passthrough_allowed_requires_switch_and_exact_name() {
+        let mut k = test_key_for_passthrough();
+        assert!(!passthrough_allowed(&k, "foo"));
+        k.allow_upstream_passthrough = true;
+        assert!(!passthrough_allowed(&k, "foo"));
+        k.passthrough_upstreams = Some(vec!["foo".into()]);
+        assert!(passthrough_allowed(&k, "foo"));
+        assert!(!passthrough_allowed(&k, "bar"));
     }
 }

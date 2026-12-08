@@ -132,9 +132,10 @@ curl -N https://nextapi.example.com/v1/chat/completions \
   续期后 `systemctl reload nginx` 即可，无需重启 NextAPI。
 - 在 NextAPI 侧无需特殊配置：网关只接收代理转发来的 HTTP，且按 `X-Forwarded-Proto`
   等头感知外部协议（见 §5）。管理后台会话使用 HttpOnly Cookie；代理必须传递
-  `X-Forwarded-Proto: https`，后端据此给 Cookie 加 `Secure`（缺失时仍可用，但不会标记 Secure）。
+  `X-Forwarded-Proto: https`，且代理地址必须在 `server.trusted_proxies` 内，后端才据此给
+  Cookie 加 `Secure`（未配置可信代理时不采信该头，登录仍可用但不会标记 Secure）。
   脚本/CLI 仍可使用 `Authorization: Bearer`。浏览器 Cookie 认证的写请求由前端自动带
-  `X-Requested-With: XMLHttpRequest`，与 `SameSite=Strict` 一起防 CSRF。
+  `X-Requested-With: XMLHttpRequest`，与默认 `SameSite=Strict` 一起防 CSRF。
 
 ## 4. 健康检查
 
@@ -157,10 +158,13 @@ NextAPI（M15 起）结合真实 TCP 对端（axum `ConnectInfo<SocketAddr>`）�
 server:
   listen: "0.0.0.0:3220"
   trusted_proxies: []          # 例：["192.168.0.0/16", "10.0.0.0/8"]（支持 CIDR 与裸 IP）
+  cors_origins: []             # 跨域控制台来源；默认空 = 同源
+  cookie_same_site: "strict"   # 跨站前端改为 none（必须 HTTPS）
 ```
 
 - `trusted_proxies` 为空，或 TCP 对端不在可信网段 → 一律忽略 `X-Forwarded-For` / `X-Real-IP`
-  （直连客户端可任意伪造），审计 IP 直接使用对端 IP。
+  （直连客户端可任意伪造），审计 IP 直接使用对端 IP；`X-Forwarded-Proto` 同样不采信，
+  不会据此给 Cookie 加 `Secure`。
 - 对端命中可信网段 → 沿 `X-Forwarded-For` 链**从右向左**跳过可信代理，
   第一个不可信条目即真实客户端；全链可信则取最左条目；
   无 XFF 时回退 `X-Real-IP`（紧邻代理设置），仍无则使用对端 IP。
@@ -196,6 +200,8 @@ server:
 - 管理后台首次登录后立即修改默认管理员密码，并开启 TOTP（后台支持）。
 - 网关 Key 按最小权限分配模型白名单；日志不落 Authorization / API Key / Cookie。
 - `X-Forwarded-Proto` 用于展示/诊断与 HSTS 判定；真正的传输安全仍由代理层 HTTPS 保证。
+- 前后端跨域部署时，在 `server.cors_origins` 精确列出控制台来源，并把
+  `server.cookie_same_site` 设为 `none`（HTTPS）；默认 `strict` 仅适合同源部署。
 
 后端对所有响应统一补以下安全头：
 

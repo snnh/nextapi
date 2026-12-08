@@ -42,6 +42,8 @@ pub struct AppState {
     /// 最近一次加载的 YAML 配置（供 /api/config 导出）
     pub file_config: std::sync::RwLock<ConfigFile>,
     pub config_path: PathBuf,
+    /// 管理会话 Cookie 的 SameSite 策略（启动时从配置固化）
+    pub cookie_same_site: String,
     pub crypto: Crypto,
     pub jwt: JwtService,
     pub metrics: Metrics,

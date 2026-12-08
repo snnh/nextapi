@@ -169,14 +169,9 @@ async fn reload_config(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// 将 yaml 值转成 json 值（用于恢复 masked 字段）。
-fn yaml_value_to_json(v: &serde_yaml::Value) -> serde_json::Value {
-    serde_json::to_value(v).unwrap_or(serde_json::Value::Null)
-}
-
 /// 恢复掩码字段：值为 "***" 时从旧 file_config 恢复原值。
 /// 覆盖：server.admin_jwt_secret、admin.password_hash、admin.initial_password、
-///       upstreams[*].api_key、proxies[*].password（数组按下标对齐）。
+///       proxies[*].password（按 name 匹配）。
 fn restore_masked_fields(value: &mut serde_json::Value, old: &ConfigFile) {
     // server.admin_jwt_secret
     if let Some(v) = value.pointer_mut("/server/admin_jwt_secret") {
@@ -201,31 +196,6 @@ fn restore_masked_fields(value: &mut serde_json::Value, old: &ConfigFile) {
                     old.admin.initial_password.clone()
                 };
                 *v = serde_json::Value::String(old_val);
-            }
-        }
-    }
-    // upstreams[*].api_key（按下标对齐，缺省保持 "***" 不还原）
-    if let Some(ups) = value.get_mut("upstreams").and_then(|u| u.as_array_mut()) {
-        for item in ups.iter_mut() {
-            let masked = item.get("api_key").and_then(|v| v.as_str()) == Some("***");
-            if masked {
-                // 按 name 匹配旧值而非下标（重排后防错配，review P2-7）
-                let name = item
-                    .get("name")
-                    .and_then(|n| n.as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                let old_val = old
-                    .upstreams
-                    .iter()
-                    .find(|it| it.get("name").and_then(|n| n.as_str()) == Some(name.as_str()))
-                    .and_then(|it| it.get("api_key"))
-                    .cloned();
-                if let Some(o) = old_val {
-                    if let Some(api) = item.get_mut("api_key") {
-                        *api = yaml_value_to_json(&o);
-                    }
-                }
             }
         }
     }

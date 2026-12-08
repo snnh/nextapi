@@ -1,8 +1,8 @@
 //! 限流与用量上限。
 //!
 //! - RPM：内存滑动窗口计数（单实例），请求进入即计数，强一致；
-//! - TPM：max_tokens/max_completion_tokens 预检（未传则跳过），完成后按实际 usage 回填
-//!   （回填在 M4 记账管道实现，本模块提供 record 接口），最终一致；
+//! - TPM：60s 滑动窗口；请求前按 max_tokens 预占，完成后按实际 usage 回填（未传
+//!   max_tokens 时无法预估，只能按窗口已用量拦截；回填后后续请求立即生效）；
 //! - 用量上限：基于 quota_usage 独立计数器（最终一致），判定结果缓存 1–5s（可配），
 //!   超限动作 block（429）/ warn（仅告警）。
 
@@ -10,20 +10,116 @@ use chrono::{DateTime, Datelike, TimeZone, Utc};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::entities::ApiKeyRow;
 use crate::error::ApiError;
 
-/// RPM 滑动窗口长度（秒）。
+/// RPM / TPM 滑动窗口长度（秒）。
 const RPM_WINDOW: Duration = Duration::from_secs(60);
+/// TPM 窗口独立命名，避免把 RPM 的窗口语义混用；当前同为 60s。
+const TPM_WINDOW: Duration = Duration::from_secs(60);
+
+/// TPM 预留条目的全局序号（每个 Key 的队列内唯一）。
+static NEXT_TPM_ENTRY_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 一条 TPM 记账：tokens=0 表示「已占位但尚未拿到实际用量」。
+#[derive(Debug, Clone, Copy)]
+struct TpmEntry {
+    id: u64,
+    at: Instant,
+    tokens: u64,
+}
+
+/// TPM 滑窗存储（Arc 共享给预留句柄，句柄可在流式记账任务里独立结算）。
+#[derive(Default)]
+struct TpmLimiter {
+    buckets: Arc<Mutex<HashMap<Uuid, VecDeque<TpmEntry>>>>,
+}
+
+/// TPM 预留句柄：请求开始前占位，完成后按实际 usage 结算。
+///
+/// - 未结算就 drop（请求失败/客户端断开/上游异常）→ 自动移除占位，不污染窗口；
+/// - 结算传入 0 → 保留一条 0 记录，避免同一请求被重复计入；
+/// - 预留条目过期后再结算 → 按当前时间重新插入实际用量。
+pub struct TpmReservation {
+    buckets: Option<Arc<Mutex<HashMap<Uuid, VecDeque<TpmEntry>>>>>,
+    key_id: Uuid,
+    id: u64,
+    active: bool,
+}
+
+impl TpmReservation {
+    /// 按实际 token 数结算；consumes self，防止重复结算。
+    pub fn settle(mut self, actual_tokens: u64) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let Some(buckets) = self.buckets.take() else {
+            return;
+        };
+        let now = Instant::now();
+        let mut map = buckets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(queue) = map.get_mut(&self.key_id) {
+            prune_tpm(queue, now);
+            if let Some(entry) = queue.iter_mut().find(|e| e.id == self.id) {
+                entry.tokens = actual_tokens;
+                return;
+            }
+        }
+        if actual_tokens > 0 {
+            map.entry(self.key_id).or_default().push_back(TpmEntry {
+                id: self.id,
+                at: now,
+                tokens: actual_tokens,
+            });
+        }
+    }
+}
+
+impl Drop for TpmReservation {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let Some(buckets) = self.buckets.take() else {
+            return;
+        };
+        let mut map = buckets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(queue) = map.get_mut(&self.key_id) {
+            queue.retain(|e| e.id != self.id);
+        }
+    }
+}
+
+/// 剔除 TPM 窗口外的条目并返回窗口内 token 总数。
+fn prune_tpm(queue: &mut VecDeque<TpmEntry>, now: Instant) -> u64 {
+    while let Some(entry) = queue.front() {
+        if now.duration_since(entry.at) > TPM_WINDOW {
+            queue.pop_front();
+        } else {
+            break;
+        }
+    }
+    queue
+        .iter()
+        .fold(0u64, |sum, e| sum.saturating_add(e.tokens))
+}
 
 /// RPM 滑动窗口限流器（内存，单实例）。
 #[derive(Default)]
 pub struct RateLimiter {
     windows: Mutex<HashMap<Uuid, VecDeque<Instant>>>,
+    tpm: TpmLimiter,
 }
 
 impl RateLimiter {
@@ -85,9 +181,64 @@ impl RateLimiter {
         Some((limit, limit.saturating_sub(used)))
     }
 
+    /// TPM 检查并预占额度。
+    ///
+    /// - key.tpm 未配置/<=0：不限制，返回 None；
+    /// - 预估量取请求 max_tokens（未传按 0 计），超出单请求上限或窗口余量 → RateLimited；
+    /// - 返回句柄必须持有到拿到实际 usage 后 `settle`；失败路径直接 drop 即释放占位。
+    /// - 未传 max_tokens 时无法预判输出长度，只能按窗口已有用量拦截；完成后按实际
+    ///   usage 回填，后续请求会立即看到该用量。
+    pub fn check_tpm(
+        &self,
+        key: &ApiKeyRow,
+        estimate_tokens: Option<u64>,
+    ) -> Result<Option<TpmReservation>, ApiError> {
+        let Some(limit) = key.tpm else {
+            return Ok(None);
+        };
+        if limit <= 0 {
+            return Ok(None);
+        }
+        let limit = limit as u64;
+        let estimate = estimate_tokens.unwrap_or(0);
+        if estimate > limit {
+            return Err(ApiError::RateLimited);
+        }
+        let now = Instant::now();
+        let mut buckets = self
+            .tpm
+            .buckets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let queue = buckets.entry(key.id).or_default();
+        let used = prune_tpm(queue, now);
+        // 已用满时即使本次没有预估（未传 max_tokens）也不能再放行；
+        // 否则会在窗口内继续累加实际用量。
+        if used >= limit || used.saturating_add(estimate) > limit {
+            return Err(ApiError::RateLimited);
+        }
+        let id = NEXT_TPM_ENTRY_ID.fetch_add(1, Ordering::Relaxed);
+        queue.push_back(TpmEntry {
+            id,
+            at: now,
+            tokens: estimate,
+        });
+        Ok(Some(TpmReservation {
+            buckets: Some(self.tpm.buckets.clone()),
+            key_id: key.id,
+            id,
+            active: true,
+        }))
+    }
+
     /// 移除某 Key 的滑动窗口（删除 Key 时调用，防残留，review P3）。
     pub fn remove_key(&self, key_id: Uuid) {
         self.windows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&key_id);
+        self.tpm
+            .buckets
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&key_id);
@@ -119,23 +270,6 @@ pub fn window_allow(
     }
     queue.push_back(now);
     true
-}
-
-/// TPM 预检：请求未传 max_tokens 时跳过；max_tokens 超上限时直接拒绝。
-/// （精确的窗口内累计判定在 M4 记账回填后生效，M3 仅做单次请求上限截断。）
-pub fn tpm_precheck(key: &ApiKeyRow, max_tokens: Option<u64>) -> Result<(), ApiError> {
-    if let Some(t) = key.tpm {
-        // tpm <= 0 视为不限
-        if t <= 0 {
-            return Ok(());
-        }
-        if let Some(m) = max_tokens {
-            if m > t as u64 {
-                return Err(ApiError::RateLimited);
-            }
-        }
-    }
-    Ok(())
 }
 
 /// 用量上限检查（quota_usage 计数器，最终一致 + 结果缓存）。
@@ -357,6 +491,43 @@ mod tests {
         assert_eq!(lim.rpm_status(&k2, 100), Some((100, 100)));
     }
 
+    /// TPM：预占、拒绝、drop 释放、settle 回填；未传 max_tokens 时按已用量拦截。
+    #[test]
+    fn tpm_reserve_settle_and_release() {
+        let lim = RateLimiter::new();
+        let k = mk_key(None, Some(100));
+        // 未配置/关闭 → 不限制
+        assert!(lim
+            .check_tpm(&mk_key(None, None), Some(1))
+            .unwrap()
+            .is_none());
+        assert!(lim
+            .check_tpm(&mk_key(None, Some(0)), Some(1))
+            .unwrap()
+            .is_none());
+        // 单请求预估超上限 → 拒绝
+        assert!(lim.check_tpm(&k, Some(101)).is_err());
+
+        // 80 预占；30 被拒；drop 后释放
+        let guard = lim.check_tpm(&k, Some(80)).unwrap();
+        assert!(lim.check_tpm(&k, Some(30)).is_err());
+        drop(guard);
+        assert!(lim.check_tpm(&k, Some(80)).is_ok());
+
+        // 未传 max_tokens：先放行，完成后按实际 usage 回填
+        let lim2 = RateLimiter::new();
+        let k2 = mk_key(None, Some(100));
+        let guard = lim2.check_tpm(&k2, None).unwrap().unwrap();
+        guard.settle(70);
+        assert!(lim2.check_tpm(&k2, Some(40)).is_err());
+        assert!(lim2.check_tpm(&k2, Some(30)).is_ok());
+
+        // 已用满时，无 max_tokens 的请求也不能再放行。
+        let guard = lim2.check_tpm(&k2, Some(30)).unwrap().unwrap();
+        guard.settle(30);
+        assert!(lim2.check_tpm(&k2, None).is_err());
+    }
+
     // ---- 滑窗 window_allow ----
 
     #[test]
@@ -470,45 +641,34 @@ mod tests {
         ));
     }
 
-    // ---- tpm_precheck ----
+    // ---- TPM 预检 ----
 
     #[test]
     fn tpm_precheck_branches() {
-        // tpm Some(100)，max Some(200) → 拒
-        assert!(matches!(
-            tpm_precheck(&mk_key(Some(1), Some(100)), Some(200)),
-            Err(ApiError::RateLimited)
-        ));
+        let lim = RateLimiter::new();
+        let k = mk_key(Some(1), Some(100));
+        // max > tpm → 拒
+        assert!(lim.check_tpm(&k, Some(200)).is_err());
         // max == tpm → 放行（边界，m > t 才拒）
-        assert!(matches!(
-            tpm_precheck(&mk_key(Some(1), Some(100)), Some(100)),
-            Ok(())
-        ));
+        assert!(lim.check_tpm(&k, Some(100)).unwrap().is_some());
         // max < tpm → 放行
-        assert!(matches!(
-            tpm_precheck(&mk_key(Some(1), Some(100)), Some(99)),
-            Ok(())
-        ));
-        // max 未传 → 放行
-        assert!(matches!(
-            tpm_precheck(&mk_key(Some(1), Some(100)), None),
-            Ok(())
-        ));
-        // tpm 未配置 → 放行
-        assert!(matches!(
-            tpm_precheck(&mk_key(Some(1), None), Some(9999)),
-            Ok(())
-        ));
-        // tpm Some(0) → 不限放行
-        assert!(matches!(
-            tpm_precheck(&mk_key(Some(1), Some(0)), Some(9999)),
-            Ok(())
-        ));
-        // tpm Some(负) → 不限放行
-        assert!(matches!(
-            tpm_precheck(&mk_key(Some(1), Some(-5)), Some(9999)),
-            Ok(())
-        ));
+        assert!(lim.check_tpm(&k, Some(99)).unwrap().is_some());
+        // max 未传 → 放行（后续按实际 usage 回填）
+        assert!(lim.check_tpm(&k, None).unwrap().is_some());
+        // tpm 未配置 → 不限
+        assert!(lim
+            .check_tpm(&mk_key(Some(1), None), Some(9999))
+            .unwrap()
+            .is_none());
+        // tpm Some(0) / 负数 → 不限
+        assert!(lim
+            .check_tpm(&mk_key(Some(1), Some(0)), Some(9999))
+            .unwrap()
+            .is_none());
+        assert!(lim
+            .check_tpm(&mk_key(Some(1), Some(-5)), Some(9999))
+            .unwrap()
+            .is_none());
     }
 
     // ---- window_start ----

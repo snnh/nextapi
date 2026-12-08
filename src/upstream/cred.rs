@@ -154,6 +154,20 @@ pub async fn store(db: &sqlx::PgPool, id: Uuid, failure: &AuthFailure) -> Result
     .map(|_| ())
 }
 
+/// 启动时清理所有落库的凭证失效快照。
+///
+/// 内存守卫是请求路径的真实闸门，重启后为空；如果保留旧 `auth_state`，后台会
+/// 把已不再隔离的上游显示成「凭证失效」。清理后下一次真实请求会重新判定并写入。
+pub async fn clear_all_stored(db: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE upstreams SET extra = coalesce(extra, '{}'::jsonb) - 'auth_state' \
+         WHERE extra ? 'auth_state'",
+    )
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
+}
+
 /// 清除 `upstreams.extra.auth_state`（凭证已更新 / 请求或探测成功）。
 pub async fn clear_stored(db: &sqlx::PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(

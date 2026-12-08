@@ -101,6 +101,11 @@ impl SettingsEngine {
             .await?;
         }
 
+        // 已删除的历史配置键：清掉 UI 行，避免 /api/settings 外的地方残留死配置。
+        sqlx::query("DELETE FROM system_settings WHERE key = 'fx_auto_fetch.cache_ttl_minutes'")
+            .execute(&pool)
+            .await?;
+
         // 2. 确保 3 个启动类键存在（source=file、需重启；admin_jwt_secret 略敏感 → 落库前加密）
         for key in crate::config::RESTART_REQUIRED_KEYS {
             let value = startup_yaml_value(cfg, key).unwrap_or_default();
@@ -606,6 +611,8 @@ mod tests {
                 admin_jwt_secret: "s3cret".into(),
                 debug: false,
                 trusted_proxies: vec![],
+                cors_origins: vec![],
+                cookie_same_site: "strict".into(),
             },
             database: crate::config::DatabaseCfg {
                 url: "postgres://u:p@h/db".into(),

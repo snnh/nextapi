@@ -1,6 +1,6 @@
 //! 单管理员认证：用户名/密码（argon2）→ JWT 会话；登录防爆破限速。
 //!
-//! 浏览器会话使用 HttpOnly + SameSite=Strict Cookie（前端不可读取 token）；
+//! 浏览器会话使用 HttpOnly Cookie（默认 SameSite=Strict，可配置跨站 none）；
 //! 脚本/CLI 仍可使用 `Authorization: Bearer`。Cookie 认证的非安全方法必须带
 //! `X-Requested-With: XMLHttpRequest`，与 SameSite 一起防 CSRF。
 //!
@@ -42,7 +42,7 @@ use crate::state::AppState;
 /// 登录 JWT 有效期上限（分钟）：30 天（下限 1 分钟）。
 pub const MAX_LOGIN_EXPIRE_MINUTES: u64 = 43200;
 
-/// 管理会话 Cookie 名。HttpOnly 防止 XSS 读取 JWT；SameSite=Strict 阻止跨站携带。
+/// 管理会话 Cookie 名。HttpOnly 防止 XSS 读取 JWT；SameSite 默认 Strict 阻止跨站携带。
 const SESSION_COOKIE: &str = "nextapi_admin";
 /// Cookie 认证下，非安全方法必须携带该请求头（配合 SameSite 防 CSRF）。
 const CSRF_HEADER: &str = "x-requested-with";
@@ -327,7 +327,12 @@ async fn login(
     // 初始密码文件只在首次引导时需要；成功登录后立即删除，避免明文长期留盘。
     crate::seed::remove_initial_password_file();
     // 浏览器会话走 HttpOnly Cookie；token 仍返回给需要 Bearer 的脚本/CLI 兼容使用。
-    let cookie = session_cookie(&token, ttl_secs, request_is_https(&headers));
+    let cookie = session_cookie(
+        &token,
+        ttl_secs,
+        request_is_https(&headers, peer_ip, &trusted_proxies),
+        &state.cookie_same_site,
+    );
     Ok(json_with_cookie(
         serde_json::json!({ "token": token, "username": body.username, "expires_in": ttl_secs }),
         cookie,
@@ -363,7 +368,7 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiRe
     .await;
     Ok(json_with_cookie(
         serde_json::json!({ "ok": true }),
-        clear_session_cookie(),
+        clear_session_cookie(&state.cookie_same_site),
     ))
 }
 
@@ -428,7 +433,7 @@ async fn change_password(
     // 改密已递增 session_version；顺手清除浏览器 Cookie，避免前端残留失效会话。
     Ok(json_with_cookie(
         serde_json::json!({ "ok": true }),
-        clear_session_cookie(),
+        clear_session_cookie(&state.cookie_same_site),
     ))
 }
 
@@ -572,7 +577,7 @@ async fn totp_enable(
     .await?;
     Ok(json_with_cookie(
         serde_json::json!({ "ok": true }),
-        clear_session_cookie(),
+        clear_session_cookie(&state.cookie_same_site),
     ))
 }
 
@@ -642,7 +647,7 @@ async fn totp_disable(
     .await?;
     Ok(json_with_cookie(
         serde_json::json!({ "ok": true }),
-        clear_session_cookie(),
+        clear_session_cookie(&state.cookie_same_site),
     ))
 }
 
@@ -1001,7 +1006,13 @@ pub async fn require_cookie_csrf(req: Request, next: Next) -> Result<Response, A
 /// 判断当前请求是否经 HTTPS（反向代理常用 X-Forwarded-Proto / Forwarded）。
 /// 仅用于决定是否给 Cookie 加 Secure：误判为 https 只会导致 HTTP 下会话不可用，
 /// 不会把会话发到明文链路；反向代理应正确设置该头。
-fn request_is_https(headers: &HeaderMap) -> bool {
+fn request_is_https(headers: &HeaderMap, peer: Option<IpAddr>, trusted_proxies: &[String]) -> bool {
+    // 只有 TCP 对端命中 trusted_proxies 时才采信转发协议头；直连客户端可以
+    // 伪造 X-Forwarded-Proto，不能据此决定 Secure（M15 与客户端 IP 同语义）。
+    let nets = parse_trusted_nets(trusted_proxies);
+    if !peer.is_some_and(|ip| ip_in_trusted(&ip, &nets)) {
+        return false;
+    }
     if headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
@@ -1030,20 +1041,37 @@ fn request_is_https(headers: &HeaderMap) -> bool {
         .unwrap_or(false)
 }
 
-fn session_cookie(token: &str, ttl_secs: u64, secure: bool) -> HeaderValue {
+fn session_cookie(token: &str, ttl_secs: u64, secure: bool, same_site: &str) -> HeaderValue {
+    let same_site = crate::config::normalize_cookie_same_site(same_site);
+    let secure = secure || same_site == "none";
+    let label = match same_site.as_str() {
+        "none" => "None",
+        "lax" => "Lax",
+        _ => "Strict",
+    };
     let mut value =
-        format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={ttl_secs}");
+        format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite={label}; Max-Age={ttl_secs}");
     if secure {
         value.push_str("; Secure");
     }
     HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
-fn clear_session_cookie() -> HeaderValue {
-    HeaderValue::from_static(
-        "nextapi_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; \
-         Expires=Thu, 01 Jan 1970 00:00:00 GMT",
-    )
+fn clear_session_cookie(same_site: &str) -> HeaderValue {
+    let same_site = crate::config::normalize_cookie_same_site(same_site);
+    let label = match same_site.as_str() {
+        "none" => "None",
+        "lax" => "Lax",
+        _ => "Strict",
+    };
+    let mut value = format!(
+        "nextapi_admin=; Path=/; HttpOnly; SameSite={label}; Max-Age=0; \
+         Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+    );
+    if same_site == "none" {
+        value.push_str("; Secure");
+    }
+    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
 /// 把 JSON 响应与 Set-Cookie 合并（登录设置会话 / 登出与改密清理会话）。
@@ -1519,20 +1547,32 @@ mod tests {
         assert!(!csrf_header_ok(&h));
         h.insert(CSRF_HEADER, "XMLHttpRequest".parse().unwrap());
         assert!(csrf_header_ok(&h));
-        assert!(!request_is_https(&h));
+        let peer: IpAddr = "10.0.0.2".parse().unwrap();
+        let trusted = vec!["10.0.0.0/8".to_string()];
+        assert!(!request_is_https(&h, Some(peer), &trusted));
 
         h.insert("x-forwarded-proto", "https".parse().unwrap());
-        assert!(request_is_https(&h));
-        let cookie = session_cookie("tok", 60, true);
+        // 直连客户端伪造转发头不采信；仅可信代理对端才采信。
+        assert!(!request_is_https(
+            &h,
+            Some("203.0.113.9".parse().unwrap()),
+            &trusted
+        ));
+        assert!(request_is_https(&h, Some(peer), &trusted));
+        let cookie = session_cookie("tok", 60, true, "strict");
         let text = cookie.to_str().unwrap();
         assert!(text.contains("HttpOnly"));
         assert!(text.contains("SameSite=Strict"));
         assert!(text.contains("Secure"));
-        assert!(!session_cookie("tok", 60, false)
+        assert!(!session_cookie("tok", 60, false, "strict")
             .to_str()
             .unwrap()
             .contains("Secure"));
-        let clear = clear_session_cookie();
+        let none = session_cookie("tok", 60, false, "none");
+        let none = none.to_str().unwrap();
+        assert!(none.contains("SameSite=None"));
+        assert!(none.contains("Secure"));
+        let clear = clear_session_cookie("strict");
         let clear = clear.to_str().unwrap();
         assert!(clear.contains("Max-Age=0"));
         assert!(!clear.contains('\\'));

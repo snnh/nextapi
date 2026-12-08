@@ -20,6 +20,7 @@
           <el-option label="近 7 天" value="7d" />
           <el-option label="近 30 天" value="30d" />
           <el-option label="近 90 天" value="90d" />
+          <el-option label="近一年" value="1y" />
           <el-option label="全部时间" value="all" />
           <el-option label="自定义" value="custom" />
         </el-select>
@@ -105,7 +106,11 @@
 
       <p class="filter-hint">
         <el-icon><InfoFilled /></el-icon>
-        修改后自动刷新，两段共用；统计维度 / 币种与 request_id 在各段内单独设置。
+        修改后自动刷新，两段共用；今日范围每分钟自动更新；统计维度 / 币种与 request_id 在各段内单独设置。
+      </p>
+      <p v-if="allTime" class="filter-warning">
+        <el-icon><WarningFilled /></el-icon>
+        全部时间会扫描明细数据；数据量大时统计/日志可能 30 秒超时，建议先缩小范围或分批导出。
       </p>
     </div>
   </el-card>
@@ -114,7 +119,7 @@
 <script setup lang="ts">
 // 用量页全局筛选条：用量统计与请求日志共用同一份条件，避免同一页面出现两套筛选。
 import { computed, onMounted, ref } from 'vue'
-import { ArrowDown, InfoFilled } from '@element-plus/icons-vue'
+import { ArrowDown, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { errMsg } from '@/api/http'
 import type { ApiKeyRow } from '@/api/types'
@@ -133,6 +138,7 @@ const {
   streamOpt,
   degradedOpt,
   applyPreset,
+  refreshRollingRange,
   resetSharedFilters,
   activeCount,
   bump,
@@ -142,12 +148,15 @@ const { isMobile } = useBreakpoint()
 
 const open = ref(false)
 const presetLabel = computed(() => RANGE_PRESET_LABELS[rangePreset.value] ?? '自定义区间')
+const allTime = computed(() => rangePreset.value === 'all')
 
 function keyLabel(k: ApiKeyRow): string {
   return `${k.name || '(未命名)'} · ${k.prefix}`
 }
 
 function refresh() {
+  // 手动刷新先推进滚动区间，再立即广播；broadcast=false 避免 400ms 后重复请求。
+  refreshRollingRange(false)
   bump()
 }
 
@@ -165,7 +174,8 @@ onMounted(() => {
 .usage-filter-bar {
   margin-bottom: var(--nx-space-4);
 }
-.filter-hint {
+.filter-hint,
+.filter-warning {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -174,9 +184,16 @@ onMounted(() => {
   font-size: var(--nx-font-caption);
   line-height: 1.5;
 }
+.filter-warning {
+  color: var(--nx-warning);
+}
 @media (max-width: 839px) {
   .filter-hint {
     display: none;
+  }
+  .filter-warning {
+    margin-top: 8px;
+    font-size: 12px;
   }
   /* 收起时只是一行摘要 + 两个按钮，内边距再收紧一档 */
   .usage-filter-bar :deep(.el-card__body) {

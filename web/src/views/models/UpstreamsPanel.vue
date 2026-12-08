@@ -341,7 +341,7 @@
       v-model="wizardVisible"
       :presets="presets"
       :initial-preset="wizardPreset"
-      @saved="loadUpstreams"
+      @saved="onUpstreamSaved"
       @goto-routes="goConfigureRoutes"
     />
 
@@ -416,7 +416,7 @@
       ref="formDialogRef"
       :proxies="proxies"
       :presets="presets"
-      @saved="loadUpstreams"
+      @saved="onUpstreamSaved"
     />
   </div>
 </template>
@@ -444,6 +444,7 @@ import StatusTag from '@/components/common/StatusTag.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
+import { invalidateUsageOptions } from '@/composables/useUsageOptions'
 import { MODEL_TAB_COPY } from './modelCopy'
 
 const DISABLED_BY_LABELS: Record<string, string> = {
@@ -486,6 +487,11 @@ async function loadUpstreams() {
   } finally {
     pageLoading.value = false
   }
+}
+
+function onUpstreamSaved() {
+  invalidateUsageOptions()
+  loadUpstreams()
 }
 
 async function loadProxies() {
@@ -684,6 +690,7 @@ async function removeUpstream(row: UpstreamOut) {
   try {
     await upstreamApi.remove(row.id)
     ElMessage.success('已删除')
+    invalidateUsageOptions()
     loadUpstreams()
   } catch (e) {
     ElMessage.error(errMsg(e))

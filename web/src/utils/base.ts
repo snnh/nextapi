@@ -26,6 +26,8 @@ export function appBase(): string {
  * 否则会拼成 `/api/api/...` 导致全站 404（v0.3.0 线上回归的根因，0.3.1 修复）。
  *
  * 构建期可用 `VITE_API_BASE` 覆盖（如跨域部署：填完整前缀 `https://api.example.com`）。
+ * 跨域部署还必须在服务端 `server.cors_origins` 精确列入该来源，并把
+ * `server.cookie_same_site` 设为 `none`（HTTPS）；默认配置仅支持同源部署。
  */
 export function apiBase(): string {
   const env = import.meta.env.VITE_API_BASE

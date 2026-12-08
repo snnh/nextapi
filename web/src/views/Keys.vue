@@ -451,6 +451,7 @@
                 :controls="false"
                 placeholder="留空不限"
               />
+              <div class="form-hint">0 或留空 = 不限；编辑时清空输入可移除限制。</div>
             </el-form-item>
             <el-form-item label="TPM 限制">
               <el-input-number
@@ -462,6 +463,10 @@
                 :controls="false"
                 placeholder="留空不限"
               />
+              <div class="form-hint">
+                0 或留空 = 不限；60 秒滑动窗口，近似限额：请求前按 max_tokens 预留，完成后按实际
+                用量结算；未传 max_tokens 时只能按窗口内已完成用量拦截。编辑时清空输入可移除限制。
+              </div>
             </el-form-item>
           </div>
         </section>
@@ -522,7 +527,9 @@
               <el-form-item label="允许上游透传">
                 <div class="switch-line">
                   <el-switch v-model="form.allow_upstream_passthrough" />
-                  <span class="form-hint">开启后可按下方名单调用 /v1/upstream/{name}</span>
+                  <span class="form-hint">
+                    开启后可按下方名单调用 /v1/upstream/{name}；协议按请求体自动识别
+                  </span>
                 </div>
               </el-form-item>
 
@@ -596,6 +603,7 @@ import CopyText from '@/components/common/CopyText.vue'
 import { usePageHeader } from '@/composables/usePageHeader'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
+import { invalidateUsageOptions } from '@/composables/useUsageOptions'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
@@ -948,6 +956,7 @@ async function removeKey(row: ApiKeyRow) {
   try {
     await keyApi.remove(row.id)
     ElMessage.success('已删除')
+    invalidateUsageOptions()
     loadKeys()
   } catch (e) {
     ElMessage.error(errMsg(e))
@@ -968,6 +977,7 @@ async function rotateKey(row: ApiKeyRow) {
     const resp = await keyApi.rotate(row.id)
     secretKey.value = resp.key
     isEdit.value = false
+    invalidateUsageOptions()
     editingRow.value = null
     dialogVisible.value = true
     ElMessage.success('密钥已轮换')
@@ -1121,12 +1131,14 @@ async function submit() {
     const body = buildBody()
     if (isEdit.value && editingRow.value) {
       await keyApi.update(editingRow.value.id, body)
+      invalidateUsageOptions()
       ElMessage.success('密钥已更新')
       disarm()
       dialogVisible.value = false
     } else {
       const resp = await keyApi.create(body)
       secretKey.value = resp.key
+      invalidateUsageOptions()
       ElMessage.success('密钥已创建')
     }
     loadKeys()

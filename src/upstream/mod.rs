@@ -565,6 +565,58 @@ fn header_value_str(value: &serde_json::Value) -> String {
     }
 }
 
+/// 非流式上游响应体上限：防止异常/恶意上游用超大 JSON 打爆内存。
+/// 请求侧已有 `gateway.max_body_mb`；响应侧独立取固定上限，超过即按 BodyRead 失败。
+const MAX_NONSTREAM_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+/// 非 2xx 错误体只需展示片段；单独限制 2KB，避免错误响应本身消耗 64MiB。
+const MAX_ERROR_BODY_BYTES: usize = 2048;
+
+/// 读取错误响应体前缀：最多 2KB，不因上游声明超大 Content-Length 而失败。
+async fn read_error_body(resp: reqwest::Response) -> Result<Vec<u8>, UpstreamError> {
+    let mut stream = resp.bytes_stream();
+    let mut out = Vec::with_capacity(MAX_ERROR_BODY_BYTES);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| UpstreamError::BodyRead(e.to_string()))?;
+        let remain = MAX_ERROR_BODY_BYTES.saturating_sub(out.len());
+        if remain == 0 {
+            break;
+        }
+        let take = remain.min(chunk.len());
+        out.extend_from_slice(&chunk[..take]);
+        if out.len() >= MAX_ERROR_BODY_BYTES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// 读取非流式响应体，边读边计数，绝不先 `bytes()` 全量读入。
+async fn read_body_limited(resp: reqwest::Response) -> Result<Vec<u8>, UpstreamError> {
+    if let Some(len) = resp.content_length() {
+        if len > MAX_NONSTREAM_RESPONSE_BYTES as u64 {
+            return Err(UpstreamError::BodyRead(format!(
+                "上游响应体超过上限 {} MiB（Content-Length={}）",
+                MAX_NONSTREAM_RESPONSE_BYTES / (1024 * 1024),
+                len
+            )));
+        }
+    }
+    let mut stream = resp.bytes_stream();
+    let mut out: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| UpstreamError::BodyRead(e.to_string()))?;
+        if out.len().saturating_add(chunk.len()) > MAX_NONSTREAM_RESPONSE_BYTES {
+            return Err(UpstreamError::BodyRead(format!(
+                "上游响应体超过上限 {} MiB",
+                MAX_NONSTREAM_RESPONSE_BYTES / (1024 * 1024)
+            )));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
 /// 非流式上游调用：返回 (status, body JSON)。非 2xx → Err(Status)。
 pub async fn execute_nonstream(
     client: &reqwest::Client,
@@ -589,10 +641,11 @@ pub async fn execute_nonstream_with_headers(
     let resp = post_json(client, url, headers, body, timeout_ms).await?;
     let status = resp.status();
     let resp_headers = resp.headers().clone();
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| UpstreamError::BodyRead(e.to_string()))?;
+    let bytes = if status.is_success() {
+        read_body_limited(resp).await?
+    } else {
+        read_error_body(resp).await?
+    };
     if !status.is_success() {
         return Err(UpstreamError::Status(
             status.as_u16(),
@@ -646,10 +699,7 @@ pub async fn execute_stream_capture(
         cb(resp.headers());
     }
     if !status.is_success() {
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| UpstreamError::BodyRead(e.to_string()))?;
+        let bytes = read_error_body(resp).await?;
         return Err(UpstreamError::Status(
             status.as_u16(),
             truncate_text(&bytes, 2048),

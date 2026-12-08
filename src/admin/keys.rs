@@ -17,7 +17,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use rand::RngExt;
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -32,6 +32,17 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/", get(list_keys).post(create_key))
         .route("/{id}", put(update_key).delete(delete_key))
         .route("/{id}/rotate", post(rotate_key))
+}
+
+/// 把「字段存在」与「字段值为 null」区分开：用于更新接口的显式清空语义。
+/// `serde` 默认把 `Option<Option<T>>` 的 null 解析成外层 None，无法区分
+/// 「没传」与「传了 null」；这里在字段存在时统一包成 Some(...)。
+fn deserialize_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 /// 创建 Key 请求体。
@@ -70,27 +81,27 @@ struct UpdateKeyReq {
     name: Option<String>,
     #[serde(default)]
     enabled: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     models: Option<Option<Vec<String>>>,
-    #[serde(default)]
-    rpm: Option<i32>,
-    #[serde(default)]
-    tpm: Option<i32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
+    rpm: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    tpm: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
     quota_limit: Option<Option<Decimal>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     quota_unit: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     quota_window: Option<Option<String>>,
     #[serde(default)]
     allow_upstream_passthrough: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     passthrough_upstreams: Option<Option<Vec<String>>>,
     #[serde(default)]
     debug_enabled: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     debug_expires_at: Option<Option<DateTime<Utc>>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     expires_at: Option<Option<DateTime<Utc>>>,
 }
 
@@ -203,8 +214,8 @@ async fn update_key(
     let name = body.name.unwrap_or(existing.name.clone());
     let enabled = body.enabled.unwrap_or(existing.enabled);
     let models = body.models.unwrap_or_else(|| existing.models.clone());
-    let rpm = body.rpm.or(existing.rpm);
-    let tpm = body.tpm.or(existing.tpm);
+    let rpm = body.rpm.unwrap_or(existing.rpm);
+    let tpm = body.tpm.unwrap_or(existing.tpm);
     let quota_limit = body.quota_limit.unwrap_or(existing.quota_limit);
     let quota_unit = body.quota_unit.unwrap_or(existing.quota_unit.clone());
     let quota_window = body.quota_window.unwrap_or(existing.quota_window.clone());
@@ -524,6 +535,29 @@ mod tests {
             sha256_hex("sk-nx-abc"),
             "44745406c81c5fa8a6936b80dfe5fbf805f0432968148edc224d648de496afed".to_string()
         );
+    }
+
+    #[test]
+    fn update_key_distinguishes_missing_and_null() {
+        let missing: UpdateKeyReq = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(missing.rpm.is_none());
+        assert!(missing.models.is_none());
+
+        let nulls: UpdateKeyReq = serde_json::from_value(serde_json::json!({
+            "rpm": null, "tpm": null, "models": null
+        }))
+        .unwrap();
+        assert_eq!(nulls.rpm, Some(None));
+        assert_eq!(nulls.tpm, Some(None));
+        assert_eq!(nulls.models, Some(None));
+
+        let values: UpdateKeyReq = serde_json::from_value(serde_json::json!({
+            "rpm": 12, "tpm": 345, "models": ["gpt-*"]
+        }))
+        .unwrap();
+        assert_eq!(values.rpm, Some(Some(12)));
+        assert_eq!(values.tpm, Some(Some(345)));
+        assert_eq!(values.models, Some(Some(vec!["gpt-*".into()])));
     }
 
     #[test]

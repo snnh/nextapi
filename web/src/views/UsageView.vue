@@ -37,14 +37,19 @@ import UsageFilterBar from '@/views/usage/UsageFilterBar.vue'
 import { useLazySection } from '@/composables/useLazySection'
 import { usePageHeader } from '@/composables/usePageHeader'
 import { useRoute } from 'vue-router'
+import { useUsageFilters } from '@/composables/useUsageFilters'
 
 const overviewRef = ref<InstanceType<typeof OverviewSection> | null>(null)
 const logsRef = ref<InstanceType<typeof LogsSection> | null>(null)
 const logsAnchor = ref<HTMLElement | null>(null)
 const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnchor)
 const route = useRoute()
+const { rangePreset, refreshRollingRange } = useUsageFilters()
 
 const refreshing = ref(false)
+/** 今日视图的滚动刷新间隔；只在页面可见且预设为 today 时执行。 */
+const AUTO_REFRESH_MS = 60_000
+let autoRefreshTimer: number | undefined
 
 const USAGE_HELP = '按时间范围查看请求量、Token、成本与延迟；页面底部可直接排查具体请求。'
 const { setHeader, clearHeader } = usePageHeader()
@@ -58,6 +63,26 @@ onMounted(async () => {
     await nextTick()
     document.getElementById('usage-logs')?.scrollIntoView({ block: 'start' })
   }
+  // 「今日」是滚动区间：页面可见时每分钟推进结束时间并触发两段重载。
+  // 7d/30d/90d/1y 不自动刷新，避免宽区间统计频繁扫描；手动刷新仍会推进区间。
+  autoRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && rangePreset.value === 'today') {
+      refreshRollingRange()
+    }
+  }, AUTO_REFRESH_MS)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+function onVisibilityChange() {
+  // 从后台切回时立即补一次；隐藏期间不发请求。
+  if (document.visibilityState === 'visible' && rangePreset.value === 'today') {
+    refreshRollingRange()
+  }
+}
+
+onUnmounted(() => {
+  if (autoRefreshTimer) window.clearInterval(autoRefreshTimer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
 /** 排行钻取：条件已由共享筛选带入，这里只负责展开日志段并滚过去 */
@@ -70,6 +95,8 @@ async function scrollToLogs() {
 /** 刷新全部：展开日志段并同时重载两段数据（无需二次确认） */
 async function refreshAll() {
   refreshing.value = true
+  // 手动刷新也要把「今日/近 N 天」的结束时间推进到当前，避免一直停在切换预设的时刻。
+  refreshRollingRange(false)
   forceLogsReady()
   await nextTick()
   try {

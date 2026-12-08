@@ -11,8 +11,9 @@
 #   hot    —— 热加载运行参数：改文件即热生效，但「UI 保存值优先」。
 #             UI 里改过的键（system_settings.source=ui）不会被文件重载覆盖；
 #             文件变化只更新 source=file 的键。
-#   seed   —— 种子业务实体：仅「首次初始化」写入 DB（app_meta.seeded_at 标记，
-#             不靠"表空才写入"）。之后再改本文件不会改动 DB，请到管理后台修改。
+#   seed   —— 种子业务实体：admin / proxies / fx_rates 仅在「首次初始化」写入 DB
+#             （app_meta.seeded_at 标记，不靠"表空才写入"）。之后再改本文件不会改动 DB，
+#             上游 / 路由 / 价格请到管理后台维护。
 #   derived —— 由 hot/seed 派生或 DB 覆盖，不单独重载。
 #
 # 【优先级】
@@ -33,6 +34,10 @@ server:
   debug: false                    # 调试模式：放宽启动检查。仅本地开发使用。
   trusted_proxies: []              # 可信反向代理 CIDR/裸 IP；为空或 TCP 对端不在列表内时
                                    # 不信任 X-Forwarded-For/X-Real-IP，审计直接用对端 IP。
+  cors_origins: []                 # 允许跨域访问 API 的来源（精确匹配，如 https://console.example.com）。
+                                   # 为空=同源部署；可用 NEXTAPI_CORS_ORIGINS（逗号分隔）追加。
+  cookie_same_site: "strict"       # strict | lax | none。跨站前端用 none，必须 HTTPS；
+                                   # 可用 NEXTAPI_COOKIE_SAME_SITE 覆盖。
 
 database:
   # 数据库连接串。启动类参数，env DATABASE_URL > UI > YAML。
@@ -95,69 +100,6 @@ admin:
                                   # 环境变量 NEXTAPI_ADMIN_INITIAL_PASSWORD 亦可提供
   password_hash: ""               # argon2 哈希；非空则忽略 initial_password
 
-# -----------------------------------------------------------------------------
-# seed 类：上游（仅首次初始化写入 DB；之后请到管理后台维护）
-# -----------------------------------------------------------------------------
-# upstreams:
-#   - name: dashscope                  # 唯一名称
-#     kind: openai_compatible          # openai|anthropic|gemini|aliyun|baidu|kimi|tencent|
-#                                      #  zhipu|volcano|openrouter|zenmux|custom
-#     base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-#     api_key: "sk-xxx"                # ⚠️ 敏感字段：落库前 AES-256-GCM 加密，导出掩码
-#     protocols: [openai_chat, openai_responses]  # 该上游支持的协议
-#     enabled: true
-#     timeout_ms: 300000
-#     breaker_threshold: 5             # 连续失败阈值 → 自动禁用 + 冷却
-#     probe_model: ""                  # 半开探活用（无 /models 时）
-#     use_proxy: false                 # 是否走代理；true 且 proxy_id 为空 → 跟随 proxy.default_proxy_id
-#     proxy_id: ""                     # 指向 proxies 的 id
-#     extra:
-#       protocol_priority: [openai_chat, openai_responses]  # 目标协议优先级（per-upstream 覆盖）
-#       overrides:                     # 请求头/请求体 add/set 覆盖（未配置即原样转发）
-#         headers:
-#           set:
-#             User-Agent: nextapi
-#         body:
-#           set:
-#             temperature: 0.7
-
-# seed 类：模型路由（仅首次初始化）
-# model_routes:
-#   - model_pattern: "deepseek-chat"        # 网关模型名（支持通配符 *）
-#     upstream_id: "<upstream-uuid>"        # 目标上游 ID
-#     override_model: "deepseek-chat"       # 上游模型名覆盖（透传时重写）
-#     priority: 10                          # 数字越小优先级越高
-#     weight: 1                             # 加权轮询权重
-#     enabled: true
-#     retries: 3
-#     retry_status_codes: [429, 500, 502, 503, 504]
-#     lock_upstream: false                  # 锁定上游：失败不自动故障转移
-#     sort_order: 1                         # 同 priority 稳定排序
-
-# seed 类：价格规则（仅首次初始化；每条 = upstream_id + model_id + base_price + 有序 segments）
-# 计价键为 (upstream_id, model_id) 精确匹配；未设置价格即不计价（成本记 NULL + 未定价提示）。
-# 单位：token_in/token_out/token_cache_write/token_cache_read 每 1M；image 每张；video_second 每秒。
-# price_rules:
-#   - upstream_id: "<upstream-uuid>"    # 必填：绑定到具体供应商
-#     model_id: "deepseek-chat"         # 必填：网关模型 ID，精确匹配
-#     unit: token_in
-#     currency: CNY                     # CNY|USD，原币种存储不转换
-#     base_price: 3.0                   # 默认价；无分段命中时使用
-#     context_basis: prompt_tokens      # 上下文长度判定：prompt_tokens|total_tokens
-#     dimensions: {}                    # 图片/视频维度（{} = 无维度规则）
-#     segments:                         # 有序分段，每段直接填价；按数组顺序取第一个命中
-#       - name: peak                    # 纯分时段（工作日白天高峰）
-#         price: 3.0
-#         weekdays: [mon, tue, wed, thu, fri]
-#         windows: [["09:00", "12:00"], ["14:00", "18:00"]]
-#       - name: long_context            # 纯分上下文长度段
-#         price: 3.5
-#         min_prompt_tokens: 32769
-#       - name: default                 # 兜底段（不配任何条件）
-#         price: 1.5
-#     effective_from: 2026-01-01
-#     effective_to: null
-#     priority: 10
 
 # seed 类：手动汇率（source=manual，优先级最高；仅首次初始化写入 DB）
 # 不配时 USD↔CNY 有内置兜底 6.73（2026-09 近一月 ECB 均值取整，fx_snapshot 记
@@ -174,7 +116,6 @@ fx_auto_fetch:
   base: "USD"                      # custom 时为域名/路径（仅 https，禁止内网/回环地址）
   symbols: ["CNY"]
   refresh_interval_minutes: 60
-  cache_ttl_minutes: 60
   timeout_secs: 10
   use_proxy: false                  # 外联代理矩阵：是否走代理
   proxy_id: ""                      # 空 + use_proxy=true → 跟随 proxy.default_proxy_id

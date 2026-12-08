@@ -41,136 +41,61 @@
       </div>
     </div>
 
-    <!-- 日志快捷筛选：粘在日志段顶部，与页面顶部共用同一份条件 -->
+    <!-- 日志专属筛选：共享时间/模型/Key/上游/结果等统一在页面顶部筛选条设置。 -->
     <div class="log-quick-filters">
-      <template v-if="!isMobile">
-        <span class="quick-label">
-          筛选<span v-if="activeLogFilterCount" class="filter-count">{{ activeLogFilterCount }}</span>
-        </span>
-        <el-select
-          v-model="rangePreset"
-          class="filter-preset"
-          aria-label="时间范围"
-          @change="applyPreset"
-        >
-          <el-option label="今日" value="today" />
-          <el-option label="近 7 天" value="7d" />
-          <el-option label="近 30 天" value="30d" />
-          <el-option label="近 90 天" value="90d" />
-          <el-option label="全部时间" value="all" />
-          <el-option label="自定义（在顶部设置）" value="custom" disabled />
-        </el-select>
-        <el-input v-model="model" class="filter-input" placeholder="模型" clearable @keyup.enter="refresh" />
-        <el-select v-model="statusGroup" class="filter-select" clearable placeholder="全部结果" aria-label="结果">
-          <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-        </el-select>
-        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
-      </template>
-
-      <span class="quick-filter-trigger">
-        <el-popover
-          v-model:visible="quickMoreOpen"
-          placement="bottom-end"
-          :width="isMobile ? 300 : 360"
-          trigger="click"
-        >
-          <template #reference>
-            <el-button :icon="Filter" :title="`已启用 ${activeLogFilterCount} 条筛选`">
-              {{ isMobile ? '筛选' : '更多' }}
-              <span v-if="isMobile && activeLogFilterCount" class="filter-count">{{ activeLogFilterCount }}</span>
-            </el-button>
-          </template>
-          <div class="quick-more">
-            <template v-if="isMobile">
-              <div class="quick-more-title">筛选条件</div>
-              <el-select
-                v-model="rangePreset"
-                class="w-full"
-                aria-label="时间范围"
-                @change="applyPreset"
-              >
-                <el-option label="今日" value="today" />
-                <el-option label="近 7 天" value="7d" />
-                <el-option label="近 30 天" value="30d" />
-                <el-option label="近 90 天" value="90d" />
-                <el-option label="全部时间" value="all" />
-                <el-option label="自定义（在顶部设置）" value="custom" disabled />
-              </el-select>
-              <el-input
-                v-model="model"
-                class="w-full"
-                placeholder="模型"
-                clearable
-                @keyup.enter="applyQuickFilters"
-              />
-              <el-select
-                v-model="statusGroup"
-                class="w-full"
-                clearable
-                placeholder="全部结果"
-                aria-label="结果"
-              >
-                <el-option v-for="o in STATUS_GROUP_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-              </el-select>
-              <div class="quick-more-divider" />
-              <div class="quick-more-title">更多条件</div>
-            </template>
-            <div v-else class="quick-more-title">更多筛选</div>
-            <el-select v-model="keyId" class="w-full" filterable clearable placeholder="全部密钥" aria-label="密钥">
-              <el-option v-for="k in keys" :key="k.id" :label="keyLabel(k)" :value="k.id" />
-            </el-select>
-            <el-select v-model="upstreamId" class="w-full" filterable clearable placeholder="全部上游" aria-label="上游">
-              <el-option v-for="u in upstreams" :key="u.id" :label="u.name" :value="u.id" />
-            </el-select>
-            <div class="quick-more-row">
-              <el-select v-model="streamOpt" class="w-full" placeholder="流式：全部" aria-label="流式">
-                <el-option label="流式：全部" value="" />
-                <el-option label="流式：是" value="true" />
-                <el-option label="流式：否" value="false" />
-              </el-select>
-              <el-select v-model="degradedOpt" class="w-full" placeholder="降级：全部" aria-label="降级">
-                <el-option label="降级：全部" value="" />
-                <el-option label="降级：是" value="true" />
-                <el-option label="降级：否" value="false" />
-              </el-select>
-            </div>
-            <div class="quick-more-row">
-              <el-input
-                v-model="statusStr"
-                type="number"
-                placeholder="精确状态码"
-                clearable
-                aria-label="精确状态码"
-                @keyup.enter="applyQuickFilters"
-              />
-              <el-input
-                v-model="requestId"
-                placeholder="request_id"
-                clearable
-                aria-label="request_id"
-                @keyup.enter="applyQuickFilters"
-              />
-            </div>
-            <div class="quick-more-actions">
-              <el-button @click="resetLogFilters">重置</el-button>
-              <el-button type="primary" @click="applyQuickFilters">应用</el-button>
-            </div>
-            <p class="hint">共享条件与页面顶部联动；修改后自动刷新。</p>
-          </div>
-        </el-popover>
+      <span class="quick-label">
+        日志筛选<span v-if="activeLogFilterCount" class="filter-count">{{ activeLogFilterCount }}</span>
       </span>
-
-      <template v-if="isMobile">
-        <span class="quick-summary" :title="activeSummary">{{ activeSummary }}</span>
-        <el-button
-          class="quick-refresh"
-          circle
-          :icon="Refresh"
-          aria-label="刷新日志"
-          title="刷新日志"
-          @click="refresh"
-        />
-      </template>
+      <span class="quick-summary" :title="activeSummary">{{ activeSummary }}</span>
+      <span v-if="rangePreset === 'all'" class="quick-warning">全部时间可能超时</span>
+      <span class="spacer" />
+      <el-popover
+        v-model:visible="quickMoreOpen"
+        placement="bottom-end"
+        :width="isMobile ? 300 : 360"
+        trigger="click"
+      >
+        <template #reference>
+          <el-button :icon="Filter" :title="`已启用 ${activeLogFilterCount} 条筛选`">
+            {{ isMobile ? '筛选' : '日志条件' }}
+          </el-button>
+        </template>
+        <div class="quick-more">
+          <div class="quick-more-title">日志专属条件</div>
+          <div class="quick-more-row">
+            <el-input
+              v-model="statusStr"
+              type="number"
+              placeholder="精确状态码"
+              clearable
+              aria-label="精确状态码"
+              @keyup.enter="applyQuickFilters"
+            />
+            <el-input
+              v-model="requestId"
+              placeholder="request_id"
+              clearable
+              aria-label="request_id"
+              @keyup.enter="applyQuickFilters"
+            />
+          </div>
+          <div class="quick-more-actions">
+            <el-button @click="resetLogFilters">重置</el-button>
+            <el-button type="primary" @click="applyQuickFilters">应用</el-button>
+          </div>
+          <p class="hint">时间、模型、Key、上游、结果、流式与降级条件在页面顶部统一设置，两段共用。</p>
+        </div>
+      </el-popover>
+      <el-button
+        class="quick-refresh"
+        :circle="isMobile"
+        :icon="Refresh"
+        :aria-label="'刷新日志'"
+        :title="isMobile ? '刷新日志' : undefined"
+        @click="refresh"
+      >
+        <span v-if="!isMobile">刷新</span>
+      </el-button>
     </div>
 
     <!-- 日志表格 -->
@@ -651,8 +576,7 @@ const {
   statusGroup,
   streamOpt,
   degradedOpt,
-  applyPreset,
-  resetSharedFilters,
+  refreshRollingRange,
   syncUrl,
   activeCount,
   tick,
@@ -776,6 +700,8 @@ function buildFilterQuery(): LogListQuery {
   if (range.value) {
     q.from_ts = tsToIso(range.value[0])
     q.to_ts = tsToIso(range.value[1])
+  } else {
+    q.all = true
   }
   if (keyId.value) q.key_id = keyId.value
   if (upstreamId.value) q.upstream_id = upstreamId.value
@@ -805,6 +731,8 @@ let suppressPageEvent = false
 let loadSeq = 0
 
 async function loadLogs() {
+  // 滚动区间（今日/近 N 天）在每次查询前推进到 now；broadcast=false 由本次加载负责刷新。
+  refreshRollingRange(false)
   const seq = ++loadSeq
   loading.value = true
   try {
@@ -825,6 +753,7 @@ async function loadLogs() {
 
 /** 游标模式（M14 §5.2）：加载首页（不带 cursor），重置已加载列表 */
 async function loadCursorFirstPage() {
+  refreshRollingRange(false)
   const seq = ++loadSeq
   cursorLoading.value = true
   try {
@@ -892,6 +821,8 @@ function resetPage() {
 /** 仅「查询」动作与分页变化时把当前筛选写入 URL query */
 /** URL 同步：共享键由 useUsageFilters 合并写入，这里只附加日志段专属键 */
 function syncQueryToUrl() {
+  // 分页/筛选写入 URL 前也推进滚动区间，保证分享出去的结束时间不会停在上次操作。
+  refreshRollingRange(false)
   const f = buildFilterQuery()
   syncUrl({
     request_id: f.request_id,
@@ -917,14 +848,9 @@ function applyQuickFilters() {
 
 function resetLogFilters() {
   quickMoreOpen.value = false
-  resetSharedFilters()
   requestId.value = ''
   statusStr.value = ''
   bump()
-}
-
-function keyLabel(k: { name?: string | null; prefix: string }): string {
-  return `${k.name || '(未命名)'} · ${k.prefix}`
 }
 
 // 全局「重置」：同步清空日志专属条件（共享广播会负责重载）
@@ -1070,6 +996,7 @@ function csvFilename(): string {
 }
 
 async function exportCsv() {
+  refreshRollingRange(false)
   exporting.value = true
   try {
     const blob = await logApi.exportCsv(buildFilterQuery())
@@ -1164,7 +1091,9 @@ async function confirmCleanup() {
 }
 /** 供 /usage 页头「刷新全部」调用：兼容分页与游标两种模式 */
 function refresh() {
+  refreshRollingRange(false)
   resetPage()
+  syncQueryToUrl()
   if (cursorMode.value) loadCursorFirstPage()
   else loadLogs()
 }
@@ -1197,6 +1126,11 @@ defineExpose({ refresh })
 }
 .quick-summary {
   display: none;
+}
+.quick-warning {
+  color: var(--nx-warning);
+  font-size: var(--nx-font-small);
+  white-space: nowrap;
 }
 .quick-more-divider {
   height: 1px;

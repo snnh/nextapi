@@ -384,6 +384,11 @@ fn validate_proxy(name: &str, kind: &str, host: &str, port: u16) -> Result<(), A
             "host 不能超过 {MAX_HOST} 字符"
         )));
     }
+    if !valid_proxy_host(host.trim()) {
+        return Err(ApiError::bad_request(
+            "代理主机必须是 IP 或合法域名（不能带协议、路径、端口或空白）",
+        ));
+    }
     if !matches!(kind, "http" | "https" | "socks5") {
         return Err(ApiError::bad_request("代理类型必须为 http/https/socks5"));
     }
@@ -391,6 +396,30 @@ fn validate_proxy(name: &str, kind: &str, host: &str, port: u16) -> Result<(), A
         return Err(ApiError::bad_request("端口必须在 1..=65535"));
     }
     Ok(())
+}
+
+/// 代理主机语法：IPv4/IPv6 字面量，或由字母/数字/连字符组成的 DNS 标签。
+/// 协议、端口、路径、userinfo 与空白都必须由独立字段/端口配置，不能在 host 里夹带。
+fn valid_proxy_host(host: &str) -> bool {
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    if host.len() > 253
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+    {
+        return false;
+    }
+    true
 }
 
 /// username/no_proxy 边界校验（review P2）：防存储膨胀。
@@ -504,6 +533,12 @@ mod tests {
         assert!(validate_proxy("p", "ftp", "127.0.0.1", 8080).is_err());
         assert!(validate_proxy("p", "socks5", "127.0.0.1", 0).is_err());
         assert!(validate_proxy("p", "https", "", 80).is_err());
+        assert!(validate_proxy("p", "http", "proxy.example.com", 80).is_ok());
+        assert!(validate_proxy("p", "http", "2001:db8::1", 80).is_ok());
+        assert!(validate_proxy("p", "http", "[2001:db8::1]", 80).is_ok());
+        assert!(validate_proxy("p", "http", "http://proxy", 80).is_err());
+        assert!(validate_proxy("p", "http", "user@proxy", 80).is_err());
+        assert!(validate_proxy("p", "http", "proxy:8080", 80).is_err());
     }
 
     #[test]

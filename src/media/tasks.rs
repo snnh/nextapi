@@ -72,10 +72,11 @@ pub async fn get_image_task(
 
 /// 后台轮询：pending/processing → fetch_task_status → 完成态单事务 UPDATE + 计价 + sink.log。
 /// 每次循环从 `state.hot.load().media_poller` 重读 interval_secs；
-/// =0 时空转（不退出），重新置 >0 自动恢复（发布审阅运维 P2-1：此前置 0 永久退出）。
+/// =0 时暂停（不退出），重新置 >0 自动恢复（发布审阅运维 P2-1：此前置 0 永久退出）。
+/// 启动时无论是否为 0 都由 main 常驻拉起，避免「启动时为 0 后改 >0 也不工作」。
 pub async fn run_media_poller(state: Arc<AppState>) {
     loop {
-        // 每次从热配置重读：interval_secs=0 → 退出；并取计费时区/汇率陈旧阈值。
+        // 每次从热配置重读：interval_secs=0 → 暂停；并取计费时区/汇率陈旧阈值。
         let (interval_secs, max_age_hours, billing_tz, fx_stale) = {
             let hot = state.hot.load();
             (

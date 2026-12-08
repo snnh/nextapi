@@ -40,7 +40,7 @@ where
     match tokio::time::timeout(LOG_QUERY_TIMEOUT, fut).await {
         Ok(r) => Ok(r),
         Err(_) => Err(ApiError::internal(
-            "日志查询超时（30s），请缩小时间范围".to_string(),
+            "日志查询超时（30s），请缩小时间范围或增加筛选条件；全部时间建议分批查看".to_string(),
         )),
     }
 }
@@ -78,6 +78,8 @@ struct LogQuery {
     cursor: Option<String>,
     from_ts: Option<String>,
     to_ts: Option<String>,
+    /// 显式全量：忽略下界（从 epoch 起）并跳过 366 天跨度限制
+    all: Option<String>,
     key_id: Option<String>,
     upstream_id: Option<String>,
     model: Option<String>,
@@ -427,9 +429,15 @@ async fn cleanup_logs(
 /// 解析查询参数为过滤条件（from_ts/to_ts 缺省 = billing_timezone 当天 00:00 → 现在）。
 fn build_log_filter(q: &LogQuery, tz: &str) -> ApiResult<LogFilter> {
     let now = Utc::now();
-    let from_ts = match q.from_ts.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => parse_rfc3339(s)?,
-        None => crate::limit::window_start("daily", tz, now),
+    let all = matches!(q.all.as_deref(), Some("1") | Some("true"));
+    let from_ts = if all {
+        // 全量查询没有下界；epoch 早于任何业务数据，索引仍可正常使用。
+        DateTime::from_timestamp(0, 0).unwrap_or_else(Utc::now)
+    } else {
+        match q.from_ts.as_deref().filter(|s| !s.is_empty()) {
+            Some(s) => parse_rfc3339(s)?,
+            None => crate::limit::window_start("daily", tz, now),
+        }
     };
     let to_ts = match q.to_ts.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => parse_rfc3339(s)?,
@@ -451,8 +459,9 @@ fn build_log_filter(q: &LogQuery, tz: &str) -> ApiResult<LogFilter> {
     if to_ts <= from_ts {
         return Err(ApiError::bad_request("to_ts 必须晚于 from_ts"));
     }
-    // 限制单次查询跨度，避免日志/统计接口消耗无限数据库资源。
-    if to_ts.signed_duration_since(from_ts) > chrono::Duration::days(366) {
+    // 限制单次查询跨度，避免日志/统计接口消耗无限数据库资源；all 是显式全量，
+    // 由前端分页/导出上限与查询超时兜底，不再套用 366 天限制。
+    if !all && to_ts.signed_duration_since(from_ts) > chrono::Duration::days(366) {
         return Err(ApiError::bad_request("日志查询时间跨度不能超过 366 天"));
     }
 
@@ -806,6 +815,32 @@ mod tests {
     fn parse_uuid_invalid_is_bad_request() {
         assert!(matches!(parse_uuid("nope"), Err(ApiError::BadRequest(_))));
         assert!(parse_uuid("00000000-0000-0000-0000-000000000000").is_ok());
+    }
+
+    #[test]
+    fn log_query_accepts_all_true_and_one() {
+        use axum::extract::Query;
+        use axum::http::Uri;
+        for raw in ["/?all=true", "/?all=1"] {
+            let uri: Uri = raw.parse().unwrap();
+            let Query(q) = Query::<LogQuery>::try_from_uri(&uri).unwrap();
+            assert!(
+                matches!(q.all.as_deref(), Some("true") | Some("1")),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_log_filter_all_skips_span_cap() {
+        let q = LogQuery {
+            all: Some("1".into()),
+            to_ts: Some("2030-01-01T00:00:00Z".into()),
+            ..Default::default()
+        };
+        let f = build_log_filter(&q, "Asia/Shanghai").unwrap();
+        assert_eq!(f.from_ts, DateTime::from_timestamp(0, 0).unwrap());
+        assert!(f.to_ts > f.from_ts);
     }
 
     #[test]

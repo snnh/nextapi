@@ -304,14 +304,6 @@ export const SETTING_FIELDS: Record<string, SettingField> = {
     default: 60,
     help: '自动拉取间隔（分钟）。',
   },
-  'fx_auto_fetch.cache_ttl_minutes': {
-    label: '缓存有效期',
-    type: 'number',
-    min: 0,
-    unit: '分钟',
-    default: 60,
-    help: '汇率缓存 TTL（分钟）。',
-  },
   'fx_auto_fetch.timeout_secs': {
     label: '请求超时',
     type: 'number',
