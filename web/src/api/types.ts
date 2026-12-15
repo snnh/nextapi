@@ -288,11 +288,21 @@ export type BalanceAdapterId =
   | 'zhipu'
   | 'minimax'
   | 'openai_billing'
+  | 'aliyun'
+  | 'aliyun_tokenplan'
+  | 'baidu'
+  | 'tencent'
+  | 'tencent_tokenplan'
+  | 'volcengine'
   | 'custom'
 
 /** 上游余额/额度查询配置（extra.balance） */
 export interface BalanceConfig {
   adapter?: BalanceAdapterId | null
+  /** 云厂商 AccessKey ID / SecretId（非敏感；Secret 走 balance_key_enc） */
+  access_key_id?: string | null
+  /** 云厂商地域（腾讯云 Token Plan，默认 ap-guangzhou） */
+  region?: string | null
   /** custom：相对路径或公网 HTTPS 绝对 URL */
   url?: string | null
   /** custom：鉴权 Header 名（空 = 匿名） */

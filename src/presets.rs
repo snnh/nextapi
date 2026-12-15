@@ -138,7 +138,7 @@ static PRESETS: [Preset; 18] = [
         params: Some(
             r#"{"by_model":{"qwen*":{"thinking_style":"enable_thinking"},"qwq*":{"thinking_style":"enable_thinking"},"qvq*":{"thinking_style":"enable_thinking"}}}"#,
         ),
-        balance_adapter: None,
+        balance_adapter: Some("aliyun"),
         // 业务空间专属域名（推荐）：共享域名 dashscope.aliyuncs.com 自 2026-09-30 起停止新特性
         workspace_domain: Some(WorkspaceDomain {
             base_url: "https://{workspaceId}.{region}.maas.aliyuncs.com/compatible-mode/v1",
@@ -202,7 +202,7 @@ static PRESETS: [Preset; 18] = [
         protocol_base_urls: Some(&[("anthropic", "https://qianfan.baidubce.com/anthropic/v1")]),
         models_path: None,
         params: None,
-        balance_adapter: None,
+        balance_adapter: Some("baidu"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -224,7 +224,7 @@ static PRESETS: [Preset; 18] = [
         // 模型列表在 /v1/models（/models 不存在，若不覆盖探测与模型拉取会 404）
         models_path: Some("/v1/models"),
         params: None,
-        balance_adapter: None,
+        balance_adapter: Some("baidu"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -263,7 +263,7 @@ static PRESETS: [Preset; 18] = [
         models_path: None,
         // 思考统一 thinking{type: enabled|disabled|adaptive}，深度用 reasoning_effort，原样透传
         params: None,
-        balance_adapter: None,
+        balance_adapter: Some("tencent"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -284,7 +284,7 @@ static PRESETS: [Preset; 18] = [
         )]),
         models_path: None,
         params: None,
-        balance_adapter: None,
+        balance_adapter: Some("tencent_tokenplan"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -308,7 +308,7 @@ static PRESETS: [Preset; 18] = [
             "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1",
         )]),
         models_path: None,
-        balance_adapter: None,
+        balance_adapter: Some("aliyun_tokenplan"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -345,7 +345,7 @@ static PRESETS: [Preset; 18] = [
         models_path: None,
         // 思考为 Responses 原生 thinking{type} + reasoning.effort（none..max 七档），原样透传
         params: None,
-        balance_adapter: None,
+        balance_adapter: Some("volcengine"),
         workspace_domain: None,
         unified_domain: None,
         description:
@@ -1516,6 +1516,26 @@ mod tests {
             .unwrap()
             .extra;
         assert_eq!(api_extra["balance"]["adapter"], "off");
+        // 已内置预设的云厂商余额适配器：预设显式写入，且按 kind/base_url 可解析
+        for (name, adapter) in [
+            ("dashscope", "aliyun"),
+            ("dashscope_tokenplan", "aliyun_tokenplan"),
+            ("qianfan", "baidu"),
+            ("qianfan_tokenplan", "baidu"),
+            ("hunyuan", "tencent"),
+            ("tencent_tokenplan", "tencent_tokenplan"),
+            ("volcano", "volcengine"),
+        ] {
+            let preset = find(name).unwrap();
+            let extra = provision_target(preset, DomainChoice::Default)
+                .unwrap()
+                .extra;
+            assert_eq!(extra["balance"]["adapter"], adapter, "预设 {name}");
+            let support =
+                crate::upstream::balance::support_from(preset.kind, preset.base_url, &extra);
+            assert!(support.supported, "预设 {name} 应支持余额查询");
+            assert_eq!(support.adapter, Some(adapter), "预设 {name}");
+        }
         // MiniMax 的模型规则要真正命中： 不能被的可关闭规则覆盖，
         // 且 max_tokens 改投、effort=none 删除要在同一请求里一起生效。
         let st: crate::upstream::params::ParamStyle = serde_json::from_str(MINIMAX_PARAMS).unwrap();

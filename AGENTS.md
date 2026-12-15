@@ -86,8 +86,9 @@ src/
 │                    #（冷却期内跳过该上游）+ extra.auth_state 落库（后台可见）
 ├── upstream/usage.rs # 4 协议 usage 提取（非流式 JSON / 流式 SSE / 请求参数元数据）
 ├── upstream/balance.rs # 通用上游余额/额度适配器（DeepSeek/Kimi/OpenRouter/Zenmux/
-│                     # OpenAI billing/智谱/MiniMax Token Plan/自定义；凭证回退、
-│                     # SSRF 校验、点路径解析）
+│                     # OpenAI billing/智谱/MiniMax Token Plan/自定义；云厂商适配器
+│                     # 拆到 balance/cloud.rs：阿里云/百度/腾讯云/火山 AK-SK 签名；
+│                     # 凭证回退、SSRF 校验、点路径解析）
 ├── upstream/quota.rs # 上游额度快照存取（codex：x-codex-* 响应头解析 + 节流落库；
 │                    # devin：GetUserStatus；通用 balance 快照同槽位）→ upstreams.extra.quota
 ├── upstream/codex.rs # Codex OAuth 渠道：auth.json 解析、ensure_token 临期刷新（single-flight

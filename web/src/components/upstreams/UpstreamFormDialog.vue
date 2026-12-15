@@ -380,10 +380,16 @@
             <el-option label="智谱 GLM 套餐额度（实验性）" value="zhipu" />
             <el-option label="MiniMax Token Plan 额度" value="minimax" />
             <el-option label="OpenAI billing 兼容" value="openai_billing" />
+            <el-option label="阿里云账户余额（AK/SK）" value="aliyun" />
+            <el-option label="阿里云 Token Plan 额度（AK/SK）" value="aliyun_tokenplan" />
+            <el-option label="百度智能云账户余额（AK/SK）" value="baidu" />
+            <el-option label="腾讯云账户余额（SecretId/SecretKey）" value="tencent" />
+            <el-option label="腾讯云 Token Plan 额度（SecretId/SecretKey）" value="tencent_tokenplan" />
+            <el-option label="火山引擎账户余额（AK/SK）" value="volcengine" />
             <el-option label="自定义端点" value="custom" />
           </el-select>
           <div class="hint">
-            自动仅识别 DeepSeek / Kimi / OpenRouter / Zenmux / 智谱；MiniMax Token Plan 由预设自动选择，OpenAI billing 与自定义需手动选择。MiniMax 仅 Token Plan 订阅 Key（sk-cp-）可用。
+            自动识别 DeepSeek / Kimi / OpenRouter / Zenmux / 智谱，以及内置预设的阿里云、百度、腾讯云、火山方舟（Token Plan 按域名自动区分）；MiniMax Token Plan 由预设自动选择，OpenAI billing 与自定义需手动选择。云厂商余额需要单独填写 AK/SK，不回退推理 API Key。
           </div>
         </el-form-item>
 
@@ -422,7 +428,28 @@
           </el-form-item>
         </template>
 
-        <el-form-item label="查询凭证">
+        <template v-if="isCloudBalance">
+          <el-form-item label="AccessKey ID / SecretId">
+            <el-input
+              v-model="form.balanceAccessKeyId"
+              class="balance-ak-input"
+              placeholder="云厂商 AccessKey ID / SecretId（非敏感）"
+              clearable
+            />
+            <div class="hint">
+              阿里云 RAM / 百度 AccessKey / 腾讯云 SecretId / 火山引擎 Access Key ID；建议使用只读权限子账号。
+            </div>
+          </el-form-item>
+          <el-form-item v-if="needsTencentRegion" label="云地域">
+            <el-select v-model="form.balanceRegion" class="w-full">
+              <el-option label="华南地区（广州）ap-guangzhou" value="ap-guangzhou" />
+              <el-option label="亚太东南（新加坡）ap-singapore" value="ap-singapore" />
+            </el-select>
+            <div class="hint">腾讯云 Token Plan 个人版接口地域，默认广州。</div>
+          </el-form-item>
+        </template>
+
+        <el-form-item :label="isCloudBalance ? 'AccessKey Secret / SecretKey' : '查询凭证'">
           <div v-if="isEdit" class="api-key-block">
             <div class="api-key-row">
               <el-tag effect="plain" v-if="form.hasBalanceKey" type="success" size="small" class="api-key-tag">已设置</el-tag>
@@ -434,9 +461,15 @@
                 autocomplete="new-password"
                 data-lpignore="true"
                 data-1p-ignore
-                class="api-key-input"
+                class="api-key-input balance-secret-input"
                 :disabled="form.clearBalanceKey"
-                :placeholder="form.hasBalanceKey ? '留空保持不变' : '输入独立查询 Key（留空回退推理 Key）'"
+                :placeholder="
+                  form.hasBalanceKey
+                    ? '留空保持不变'
+                    : isCloudBalance
+                      ? '输入 AccessKey Secret / SecretKey'
+                      : '输入独立查询 Key（留空回退推理 Key）'
+                "
                 clearable
               />
               <el-button
@@ -458,7 +491,12 @@
               </el-button>
             </div>
             <div class="hint">
-              OpenRouter / Zenmux 需单独 Management Key，普通推理 Key 会 403；留空则回退推理 Key。
+              <template v-if="isCloudBalance">
+                云厂商余额查询使用 AK/SK 签名，凭证不回退推理 API Key；编辑时留空保持原 Secret。
+              </template>
+              <template v-else>
+                OpenRouter / Zenmux 需单独 Management Key，普通推理 Key 会 403；留空则回退推理 Key。
+              </template>
             </div>
           </div>
           <el-input
@@ -469,7 +507,8 @@
             autocomplete="new-password"
             data-lpignore="true"
             data-1p-ignore
-            placeholder="（可选）独立查询 Key；留空回退推理 Key"
+            class="balance-secret-input"
+            :placeholder="isCloudBalance ? 'AccessKey Secret / SecretKey' : '（可选）独立查询 Key；留空回退推理 Key'"
             clearable
           />
         </el-form-item>
@@ -960,6 +999,10 @@ interface FormState {
   auth_json: string
   /** 余额查询适配器（extra.balance.adapter） */
   balanceAdapter: BalanceAdapterId
+  /** 云厂商 AccessKey ID / SecretId（extra.balance.access_key_id） */
+  balanceAccessKeyId: string
+  /** 云厂商地域（extra.balance.region） */
+  balanceRegion: string
   balanceUrl: string
   balanceHeader: string
   balancePrefix: string
@@ -1025,6 +1068,8 @@ function defaultForm(): FormState {
     paramMidConversationSystem: 'unset',
     auth_json: '',
     balanceAdapter: 'auto',
+    balanceAccessKeyId: '',
+    balanceRegion: 'ap-guangzhou',
     balanceUrl: '',
     balanceHeader: 'Authorization',
     balancePrefix: 'Bearer ',
@@ -1339,6 +1384,32 @@ async function addSelected() {
 }
 
 const form = reactive<FormState>(defaultForm())
+
+/** 云厂商余额适配器（需要 AK/SK 签名，不复用推理 Key） */
+const CLOUD_BALANCE_ADAPTERS: BalanceAdapterId[] = [
+  'aliyun',
+  'aliyun_tokenplan',
+  'baidu',
+  'tencent',
+  'tencent_tokenplan',
+  'volcengine',
+]
+
+/** 当前生效适配器：auto 时按 kind + base_url 推导（与后端规则一致） */
+const effectiveBalanceAdapter = computed<BalanceAdapterId>(() => {
+  if (form.balanceAdapter !== 'auto') return form.balanceAdapter
+  const kind = form.kind.trim().toLowerCase()
+  const base = form.base_url.trim().toLowerCase()
+  const tokenPlan = /token-plan|tokenplan|\/plan\//.test(base)
+  if (kind === 'aliyun') return tokenPlan ? 'aliyun_tokenplan' : 'aliyun'
+  if (kind === 'baidu') return 'baidu'
+  if (kind === 'tencent') return tokenPlan ? 'tencent_tokenplan' : 'tencent'
+  if (kind === 'volcano') return 'volcengine'
+  return 'auto'
+})
+const isCloudBalance = computed(() => CLOUD_BALANCE_ADAPTERS.includes(effectiveBalanceAdapter.value))
+const needsTencentRegion = computed(() => effectiveBalanceAdapter.value === 'tencent_tokenplan')
+
 /** 编辑时的原始 extra 快照：buildExtra 在其上合并表单管辖区字段，其余键（如
  *  protocol_base_urls）原样保留，避免保存即丢键 */
 const extraSnapshot = ref<UpstreamExtra>({})
@@ -1362,6 +1433,7 @@ function onClosed() {
   form.api_key = ''
   form.auth_json = ''
   form.balance_key = ''
+  form.balanceAccessKeyId = ''
 }
 
 const standardSelected = computed<ProtocolName[]>(() =>
@@ -1604,8 +1676,16 @@ function open(upstream?: UpstreamOut) {
       base.systemInfoTemplate = siTpl || DEVIN_DEFAULT_SYSTEM_INFO
     }
     const bc = upstream.extra?.balance
-    const ba = (bc?.adapter as string | undefined) === 'moonshot' ? 'kimi' : bc?.adapter
+    const rawAdapter = bc?.adapter as string | undefined
+    const ba =
+      rawAdapter === 'moonshot'
+        ? 'kimi'
+        : rawAdapter === 'volcano'
+          ? 'volcengine'
+          : rawAdapter
     base.balanceAdapter = (ba as BalanceAdapterId) ?? 'auto'
+    base.balanceAccessKeyId = bc?.access_key_id ?? ''
+    base.balanceRegion = bc?.region || 'ap-guangzhou'
     base.balanceUrl = bc?.url ?? ''
     base.balanceHeader = bc?.header ?? 'Authorization'
     base.balancePrefix = bc?.prefix ?? 'Bearer '
@@ -1620,7 +1700,9 @@ function open(upstream?: UpstreamOut) {
   Object.assign(form, base)
   balanceOpen.value =
     !!upstream &&
-    (upstream.has_balance_key || (base.balanceAdapter !== 'auto' && base.balanceAdapter !== 'off'))
+    (upstream.has_balance_key ||
+      (base.balanceAdapter !== 'auto' && base.balanceAdapter !== 'off') ||
+      !!base.balanceAccessKeyId)
   extraSnapshot.value = upstream?.extra
     ? JSON.parse(JSON.stringify(upstream.extra))
     : {}
@@ -1735,14 +1817,25 @@ function buildExtra(): UpstreamExtra {
       extra.system_info = form.systemInfoTemplate
     }
   }
-  // 余额/额度：auto 不落键；off/具体适配器落 adapter；custom 附带映射字段。
+  // 余额/额度：auto 通常不落键；云厂商 auto 需保留非敏感 access_key_id / region。
+  // off/具体适配器落 adapter；custom 附带映射字段；云适配器附带 access_key_id。
   if (form.balanceAdapter === 'auto') {
-    delete extra.balance
+    if (isCloudBalance.value) {
+      const bc: BalanceConfig = {}
+      if (form.balanceAccessKeyId.trim()) bc.access_key_id = form.balanceAccessKeyId.trim()
+      if (needsTencentRegion.value) bc.region = form.balanceRegion || 'ap-guangzhou'
+      if (Object.keys(bc).length) extra.balance = bc
+      else delete extra.balance
+    } else {
+      delete extra.balance
+    }
   } else {
     const prev = (extraSnapshot.value?.balance ?? {}) as BalanceConfig
     const bc: BalanceConfig = JSON.parse(JSON.stringify(prev))
     bc.adapter = form.balanceAdapter
     if (form.balanceAdapter === 'custom') {
+      delete bc.access_key_id
+      delete bc.region
       bc.url = form.balanceUrl.trim() || null
       bc.header = form.balanceHeader.trim()
       bc.prefix = form.balancePrefix
@@ -1762,6 +1855,14 @@ function buildExtra(): UpstreamExtra {
       delete bc.total_path
       delete bc.used_path
       delete bc.reset_at_path
+      if (isCloudBalance.value) {
+        bc.access_key_id = form.balanceAccessKeyId.trim() || null
+        if (needsTencentRegion.value) bc.region = form.balanceRegion || 'ap-guangzhou'
+        else delete bc.region
+      } else {
+        delete bc.access_key_id
+        delete bc.region
+      }
     }
     extra.balance = bc
   }
@@ -1773,27 +1874,56 @@ const balanceError = ref('')
 
 // 用户修改任一元数据字段后即时清除旧的校验错误
 watch(
-  () => [form.balanceUrl, form.balanceAmountPath, form.balanceCurrency, form.balanceCurrencyPath],
+  () => [
+    form.balanceUrl,
+    form.balanceAmountPath,
+    form.balanceCurrency,
+    form.balanceCurrencyPath,
+    form.balanceAccessKeyId,
+    form.balanceRegion,
+  ],
   () => {
     balanceError.value = ''
   },
 )
 
-/** 自定义余额配置的前端必填校验（后端仍会二次校验）；失败时展开分区并聚焦字段 */
+/** 余额配置前端必填校验（后端仍会二次校验）；失败时展开分区并聚焦字段 */
 function validateBalance(): boolean {
   balanceError.value = ''
-  if (form.balanceAdapter !== 'custom') return true
   let msg = ''
   let selector = ''
-  if (!form.balanceUrl.trim()) {
-    msg = '自定义余额端点缺少 URL'
-    selector = '.balance-url-input input'
-  } else if (!form.balanceAmountPath.trim()) {
-    msg = '自定义余额端点缺少余额字段路径'
-    selector = '.balance-amount-input input'
-  } else if (!form.balanceCurrency.trim() && !form.balanceCurrencyPath.trim()) {
-    msg = '自定义余额端点需填币种或币种路径'
-    selector = '.balance-currency-input input'
+  if (form.balanceAdapter === 'custom') {
+    if (!form.balanceUrl.trim()) {
+      msg = '自定义余额端点缺少 URL'
+      selector = '.balance-url-input input'
+    } else if (!form.balanceAmountPath.trim()) {
+      msg = '自定义余额端点缺少余额字段路径'
+      selector = '.balance-amount-input input'
+    } else if (!form.balanceCurrency.trim() && !form.balanceCurrencyPath.trim()) {
+      msg = '自定义余额端点需填币种或币种路径'
+      selector = '.balance-currency-input input'
+    }
+  } else if (isCloudBalance.value) {
+    // auto 且用户未填写任何云凭证时视为未启用，不阻塞保存普通上游字段
+    const cloudTouched =
+      form.balanceAdapter !== 'auto' ||
+      !!form.balanceAccessKeyId.trim() ||
+      form.balance_key.trim().length > 0 ||
+      form.clearBalanceKey
+    if (cloudTouched) {
+      if (!form.balanceAccessKeyId.trim()) {
+        msg = '云厂商余额查询缺少 AccessKey ID / SecretId'
+        selector = '.balance-ak-input input'
+      } else {
+        const hasSecret =
+          (isEdit.value && form.hasBalanceKey && !form.clearBalanceKey) ||
+          (!form.clearBalanceKey && form.balance_key.trim().length > 0)
+        if (!hasSecret) {
+          msg = '云厂商余额查询缺少 AccessKey Secret / SecretKey'
+          selector = '.balance-secret-input input'
+        }
+      }
+    }
   }
   if (!msg) return true
   balanceOpen.value = true

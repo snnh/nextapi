@@ -13,9 +13,15 @@ NextAPI 支持查询上游供应商的账户余额或套餐额度，并在管理
 | `openai_billing` | `/dashboard/billing/subscription` + `/usage` | 推理 Key 或独立 Key | 面向 OneAPI/NewAPI 等兼容中转站；官方 OpenAI billing 已废弃 |
 | `zhipu` | `/api/monitor/usage/quota/limit` | 推理 Key（裸 `Authorization`） | 实验性契约，面向 GLM Coding Plan；失败只提示，不影响渠道 |
 | `minimax` | `/v1/token_plan/remains` | Token Plan 订阅 Key（`sk-cp-`） | 5 小时 / 周窗口；按量计费 API Key 不支持 |
+| `aliyun` | BSS `QueryAccountBalance` | AccessKey ID + Secret | 阿里云账户余额；现金/信控/限额明细 |
+| `aliyun_tokenplan` | ModelStudio `/tokenplan/subscription/stats` | AccessKey ID + Secret | 阿里云 Token Plan 席位与 Credits |
+| `baidu` | `billing.baidubce.com/v1/finance/cash/balance` | AccessKey ID + SecretAccessKey | 百度智能云账户现金余额 |
+| `tencent` | `DescribeAccountBalance`（billing） | SecretId + SecretKey | 腾讯云账户余额（分转元）及账户明细 |
+| `tencent_tokenplan` | `DescribeTokenPlanPersonalPackage`（tokenhub） | SecretId + SecretKey + Region | 腾讯云个人版 Token Plan Credits 与周期；默认 `ap-guangzhou` |
+| `volcengine` | `QueryBalanceAcct`（billing） | Access Key ID + Secret Access Key | 火山引擎云账户可用余额；需 `billing:QueryBalanceAcct` |
 | `custom` | 自定义 GET URL | 独立 Key / 推理 Key / 匿名 | 金额 + 币种必填，可选总额/已用/重置 |
 
-`auto`（默认）只识别 `kind` 为 `deepseek` / `kimi` / `moonshot` / `openrouter` / `zenmux` / `zhipu` 的渠道。MiniMax 按 Key 类型区分，不走 auto 猜测：Token Plan 预设显式写入 `adapter: "minimax"`，按量计费预设显式写入 `adapter: "off"`，避免用普通 API Key 误探测。OpenAI billing 与自定义端点需要在渠道表单中显式选择。
+`auto`（默认）识别 `kind` 为 `deepseek` / `kimi` / `moonshot` / `openrouter` / `zenmux` / `zhipu` 的渠道，以及内置预设的云厂商渠道：`aliyun`、`baidu`、`tencent`、`volcano`。其中 `aliyun` / `tencent` 会按 `base_url` 是否含 `token-plan` / `tokenplan` / `/plan/` 区分普通账户余额与 Token Plan 适配器。MiniMax 按 Key 类型区分，不走 auto 猜测：Token Plan 预设显式写入 `adapter: "minimax"`，按量计费预设显式写入 `adapter: "off"`，避免用普通 API Key 误探测。OpenAI billing 与自定义端点需要在渠道表单中显式选择。
 
 MiniMax Token Plan 返回 `model_remains[]`，网关按模型生成 5 小时 / 周窗口。
 `current_interval_usage_count` / `current_weekly_usage_count` 虽然名为 usage，实际表示
@@ -45,7 +51,9 @@ MiniMax Token Plan 返回 `model_remains[]`，网关按模型生成 5 小时 / �
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `adapter` | 是 | `auto` / `off` / 具体适配器 / `openai_billing` / `custom` |
+| `adapter` | 是 | `auto` / `off` / 具体适配器（含云厂商适配器）/ `openai_billing` / `custom` |
+| `access_key_id` | 云厂商必填 | 阿里云 AccessKey ID / 腾讯云 SecretId / 百度 AccessKey ID / 火山引擎 Access Key ID（非敏感） |
+| `region` | 否 | 腾讯云 Token Plan 地域：`ap-guangzhou`（默认）或 `ap-singapore` |
 | `url` | custom 必填 | 以 `/` 开头拼到渠道 origin；否则拼到 `base_url`；绝对地址仅允许公网 HTTPS |
 | `header` | 否 | 鉴权 Header 名；留空表示匿名请求 |
 | `prefix` | 否 | Header 值前缀，默认 `Bearer `；留空表示直接使用凭证 |
@@ -59,8 +67,10 @@ MiniMax Token Plan 返回 `model_remains[]`，网关按模型生成 5 小时 / �
 
 ### 凭证
 
-- 独立凭证通过渠道表单的「查询凭证」填写，AES-256-GCM 加密后落库，接口只返回 `has_balance_key`，不回传明文或密文。
+- 独立凭证通过渠道表单的「查询凭证 / AccessKey Secret / SecretKey」填写，AES-256-GCM 加密后落库，接口只返回 `has_balance_key`，不回传明文或密文。
 - 留空时回退推理 Key；OpenRouter / Zenmux 必须单独填写 Management Key。
+- **云厂商适配器不回退推理 API Key**：`balance_key_enc` 存 AccessKey Secret / SecretAccessKey / SecretKey，`extra.balance.access_key_id` 存 AccessKey ID / SecretId；两者任一缺失都会探测失败并提示。
+- 云厂商建议使用只读权限子账号：阿里云 RAM 账单只读、百度财务只读、腾讯云 CAM 财务只读、火山引擎 IAM 仅授予 `billing:QueryBalanceAcct`。云厂商 API 调用固定走官方接口地址，仍遵守渠道代理与 netguard 校验。
 - 编辑时留空保持原值，显式「清除凭证」才会删除。
 - 余额查询鉴权失败只返回错误，不写 `auth_state`、不触发熔断、不影响推理流量。
 
@@ -116,8 +126,8 @@ codex / devin 的旧快照结构保持不变；渠道列表与弹窗按 `kind` �
 
 ## 前端
 
-- 渠道表单新增「余额/额度」分组：适配器、自定义端点、字段映射、查询凭证。
-- 「额度」弹窗扩展为「余额/额度」，展示金额卡片、进度窗口、明细与快照时间；MiniMax Token Plan 展示 5 小时与周窗口。
+- 渠道表单新增「余额/额度」分组：适配器、自定义端点、字段映射、查询凭证；云厂商适配器显示 AccessKey ID / SecretId、Secret 与腾讯云地域。
+- 「额度」弹窗扩展为「余额/额度」，展示金额卡片、进度窗口、明细与快照时间；MiniMax Token Plan 展示 5 小时与周窗口；腾讯云 Token Plan 显示 Credits 与周期/到期信息，阿里云 Token Plan 显示席位与 Credits。
 - 渠道列表显示最近快照摘要：金额优先、多币种并列；无金额时显示窗口百分比；超过 24 小时灰显。
 
 ## 安全与限制
@@ -126,4 +136,5 @@ codex / devin 的旧快照结构保持不变；渠道列表与弹窗按 `kind` �
 - 响应体限制 256 KB，请求超时 10 秒；凭证不进入日志或 API 响应。
 - 自定义端点只支持 GET，不支持任意 Header 或请求体；复杂场景请使用兼容的查询网关。
 - 智谱接口为实验性契约，可能随上游变更失效。
-- 本功能不包含腾讯云 / 阿里云 / 百度智能云的 Token Plan 云 API（需要 SecretId/SecretKey、AccessKey 或 IAM 凭证）以及 Anthropic；这些需要单独的凭证模型，后续再评估。
+- 云厂商适配器只查询官方云账户/Token Plan 接口，接口变更或权限不足时只返回错误提示；云凭证不会被发送给上游推理地址。
+- 本功能仍不包含 Anthropic / Google Gemini 的订阅额度（需要 OAuth 或云计费凭证）、智谱钱包余额（非公开契约）、百度千帆 Token Plan 个人版套餐额度（仅控制台登录态可查，无公开 API）以及 OpenAI 官方余额（billing 已废弃，保留 `openai_billing` 兼容适配器）。

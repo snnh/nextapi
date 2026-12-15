@@ -40,7 +40,7 @@
           <span>更新：{{ capturedAt }}</span>
         </div>
 
-        <!-- 通用余额/额度（DeepSeek/Kimi/OpenRouter/Zenmux/智谱/MiniMax/OpenAI billing/自定义） -->
+        <!-- 通用余额/额度（DeepSeek/Kimi/OpenRouter/Zenmux/智谱/MiniMax/OpenAI billing/云厂商/自定义） -->
         <template v-if="quota.kind === 'balance'">
           <div v-if="quota.balances?.length" class="balance-cards">
             <div
@@ -227,6 +227,18 @@ const probeHint = computed(() => {
       return '读取 MiniMax Token Plan 的 5 小时/周额度；仅订阅 Key（sk-cp-）可用，按量计费 Key 会报错。'
     case 'openai_billing':
       return '按 OpenAI billing 兼容语义读取：hard_limit_usd 为美元，total_usage 按分。'
+    case 'aliyun':
+      return '使用阿里云 AccessKey ID + Secret 签名查询 BSS 账户余额；需要 BSS 只读权限。'
+    case 'aliyun_tokenplan':
+      return '使用阿里云 AccessKey ID + Secret 签名查询 Token Plan 订阅席位与 Credits。'
+    case 'baidu':
+      return '使用百度智能云 AccessKey ID + SecretAccessKey 查询财务中心现金余额。'
+    case 'tencent':
+      return '使用腾讯云 SecretId + SecretKey 签名查询费用中心账户余额。'
+    case 'tencent_tokenplan':
+      return '使用腾讯云 SecretId + SecretKey 查询个人版 Token Plan 套餐 Credits；地域默认广州。'
+    case 'volcengine':
+      return '使用火山引擎 Access Key ID + Secret Access Key 查询费用中心账户余额；需要 billing:QueryBalanceAcct 权限。'
     case 'custom':
       return '读取自定义余额端点；相对路径走上游同源，绝对地址仅允许公网 HTTPS。'
     default:

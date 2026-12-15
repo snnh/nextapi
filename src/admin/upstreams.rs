@@ -307,7 +307,8 @@ fn to_out(
         .or_else(|| crate::upstream::cred::auth_state_from_extra(&row.extra));
     // 是否正在被跳过，只看内存守卫（网关侧的真实闸门；重启后守卫为空即不再跳过）
     let auth_blocked = live_auth.is_some_and(|f| f.blocked_at(chrono::Utc::now()));
-    let balance_support = crate::upstream::balance::support_from(&row.kind, &row.extra);
+    let balance_support =
+        crate::upstream::balance::support_from(&row.kind, &row.base_url, &row.extra);
     UpstreamOut {
         auth_state: auth_failure
             .as_ref()
@@ -1032,7 +1033,7 @@ async fn quota_probe(
         };
     }
 
-    // 通用余额适配器（DeepSeek/Kimi/OpenRouter/Zenmux/智谱/OpenAI billing/自定义）
+    // 通用余额适配器（API Key 类 + 云厂商 AK/SK 类 + 自定义）
     let adapter = crate::upstream::balance::resolve_adapter(&up)
         .ok_or_else(|| ApiError::bad_request("未匹配到余额适配器"))?;
     match crate::upstream::balance::probe(&state, &up, adapter).await {
@@ -1541,12 +1542,18 @@ mod tests {
         assert!(supports_quota(&up_kind("codex")));
         assert!(supports_quota(&up_kind("devin")));
         assert!(!supports_quota(&up_kind("openai")));
-        assert!(!supports_quota(&up_kind("aliyun")));
+        assert!(supports_quota(&up_kind("aliyun")));
+        assert!(supports_quota(&up_kind("baidu")));
+        assert!(supports_quota(&up_kind("tencent")));
+        assert!(supports_quota(&up_kind("volcano")));
         assert!(supports_quota(&up_kind("deepseek")));
         assert!(supports_quota(&up_kind("kimi")));
         assert!(supports_quota(&up_kind("openrouter")));
         assert!(supports_quota(&up_kind("zenmux")));
         assert!(supports_quota(&up_kind("zhipu")));
+        assert!(!supports_quota(&up_kind("minimax")));
+        assert!(!supports_quota(&up_kind("anthropic")));
+        assert!(!supports_quota(&up_kind("google")));
     }
 
     #[test]

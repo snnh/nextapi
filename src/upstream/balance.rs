@@ -13,12 +13,14 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use reqwest::header::{HeaderName, HeaderValue};
-use reqwest::Url;
+use reqwest::{Method, Url};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
 use crate::entities::UpstreamRow;
 use crate::state::AppState;
+
+mod cloud;
 
 /// 单次余额请求的响应体上限（余额接口都是小 JSON）。
 const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -27,9 +29,17 @@ const REQUEST_TIMEOUT_SECS: u64 = 10;
 /// `extra.balance` 配置。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct BalanceConfig {
-    /// auto / off / deepseek / kimi / openrouter / zenmux / zhipu / minimax / openai_billing / custom
+    /// auto / off / deepseek / kimi / openrouter / zenmux / zhipu / minimax /
+    /// openai_billing / aliyun / aliyun_tokenplan / baidu / tencent /
+    /// tencent_tokenplan / volcengine / custom
     #[serde(default)]
     pub adapter: Option<String>,
+    /// 云厂商 AccessKey ID / SecretId（非敏感；Secret 走 balance_key_enc）
+    #[serde(default)]
+    pub access_key_id: Option<String>,
+    /// 云厂商地域（腾讯云 Token Plan 默认 ap-guangzhou）
+    #[serde(default)]
+    pub region: Option<String>,
     /// custom：相对路径或公网 HTTPS 绝对 URL
     #[serde(default)]
     pub url: Option<String>,
@@ -66,6 +76,12 @@ pub enum BalanceAdapter {
     Zhipu,
     Minimax,
     OpenaiBilling,
+    Aliyun,
+    AliyunTokenplan,
+    Baidu,
+    Tencent,
+    TencentTokenplan,
+    Volcengine,
     Custom,
 }
 
@@ -79,6 +95,12 @@ impl BalanceAdapter {
             Self::Zhipu => "zhipu",
             Self::Minimax => "minimax",
             Self::OpenaiBilling => "openai_billing",
+            Self::Aliyun => "aliyun",
+            Self::AliyunTokenplan => "aliyun_tokenplan",
+            Self::Baidu => "baidu",
+            Self::Tencent => "tencent",
+            Self::TencentTokenplan => "tencent_tokenplan",
+            Self::Volcengine => "volcengine",
             Self::Custom => "custom",
         }
     }
@@ -92,9 +114,28 @@ impl BalanceAdapter {
             "zhipu" => Some(Self::Zhipu),
             "minimax" => Some(Self::Minimax),
             "openai_billing" => Some(Self::OpenaiBilling),
+            "aliyun" | "aliyun_balance" => Some(Self::Aliyun),
+            "aliyun_tokenplan" | "aliyun_token_plan" => Some(Self::AliyunTokenplan),
+            "baidu" | "baidu_balance" => Some(Self::Baidu),
+            "tencent" | "tencent_balance" => Some(Self::Tencent),
+            "tencent_tokenplan" | "tencent_token_plan" => Some(Self::TencentTokenplan),
+            "volcengine" | "volcano" | "volc_balance" => Some(Self::Volcengine),
             "custom" => Some(Self::Custom),
             _ => None,
         }
+    }
+
+    /// 需要云厂商 AK/SK 签名（不复用推理 API Key）的适配器。
+    pub fn is_cloud(self) -> bool {
+        matches!(
+            self,
+            Self::Aliyun
+                | Self::AliyunTokenplan
+                | Self::Baidu
+                | Self::Tencent
+                | Self::TencentTokenplan
+                | Self::Volcengine
+        )
     }
 }
 
@@ -122,10 +163,20 @@ fn config_from(extra: &serde_json::Value) -> BalanceConfig {
 
 /// 解析渠道支持的额度适配器。codex/devin 返回 None（由既有专用逻辑处理）。
 pub fn resolve_adapter(up: &UpstreamRow) -> Option<BalanceAdapter> {
-    resolve_adapter_from(&up.kind, &up.extra)
+    resolve_adapter_from(&up.kind, &up.base_url, &up.extra)
 }
 
-pub fn resolve_adapter_from(kind: &str, extra: &serde_json::Value) -> Option<BalanceAdapter> {
+/// 是否为 Token Plan 专用根（用于区分同 kind 的普通/Token Plan 预设）。
+fn is_token_plan_url(base_url: &str) -> bool {
+    let s = base_url.to_ascii_lowercase();
+    s.contains("token-plan") || s.contains("tokenplan") || s.contains("/plan/")
+}
+
+pub fn resolve_adapter_from(
+    kind: &str,
+    base_url: &str,
+    extra: &serde_json::Value,
+) -> Option<BalanceAdapter> {
     let cfg = config_from(extra);
     match cfg.adapter.as_deref().map(str::trim) {
         Some("off") => None,
@@ -138,6 +189,18 @@ pub fn resolve_adapter_from(kind: &str, extra: &serde_json::Value) -> Option<Bal
             "openrouter" => Some(BalanceAdapter::OpenRouter),
             "zenmux" => Some(BalanceAdapter::Zenmux),
             "zhipu" => Some(BalanceAdapter::Zhipu),
+            "aliyun" => Some(if is_token_plan_url(base_url) {
+                BalanceAdapter::AliyunTokenplan
+            } else {
+                BalanceAdapter::Aliyun
+            }),
+            "baidu" => Some(BalanceAdapter::Baidu),
+            "tencent" => Some(if is_token_plan_url(base_url) {
+                BalanceAdapter::TencentTokenplan
+            } else {
+                BalanceAdapter::Tencent
+            }),
+            "volcano" => Some(BalanceAdapter::Volcengine),
             _ => None,
         },
     }
@@ -145,10 +208,10 @@ pub fn resolve_adapter_from(kind: &str, extra: &serde_json::Value) -> Option<Bal
 
 /// 渠道是否支持额度查询；codex/devin 继续由既有 `/quota` 逻辑支持。
 pub fn support(up: &UpstreamRow) -> BalanceSupport {
-    support_from(&up.kind, &up.extra)
+    support_from(&up.kind, &up.base_url, &up.extra)
 }
 
-pub fn support_from(kind: &str, extra: &serde_json::Value) -> BalanceSupport {
+pub fn support_from(kind: &str, base_url: &str, extra: &serde_json::Value) -> BalanceSupport {
     if kind == "codex" || kind == "devin" {
         return BalanceSupport {
             supported: true,
@@ -171,7 +234,7 @@ pub fn support_from(kind: &str, extra: &serde_json::Value) -> BalanceSupport {
             reason: Some(err),
         };
     }
-    match resolve_adapter_from(kind, extra) {
+    match resolve_adapter_from(kind, base_url, extra) {
         Some(a) => BalanceSupport {
             supported: true,
             adapter: Some(a.as_str()),
@@ -199,6 +262,34 @@ fn validate_config_from(extra: &serde_json::Value) -> Option<String> {
     let adapter = cfg.adapter.as_deref().map(str::trim).unwrap_or("auto");
     if adapter != "auto" && adapter != "off" && BalanceAdapter::parse(adapter).is_none() {
         return Some(format!("未知余额适配器 `{adapter}`"));
+    }
+    if let Some(id) = cfg
+        .access_key_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Some("AccessKey ID / SecretId 格式非法".into());
+        }
+    }
+    if let Some(region) = cfg
+        .region
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if region.len() > 32
+            || !region
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Some("云地域格式非法".into());
+        }
     }
     if adapter != "custom" {
         return None;
@@ -283,13 +374,17 @@ pub async fn probe(
     up: &UpstreamRow,
     adapter: BalanceAdapter,
 ) -> Result<serde_json::Value, String> {
-    let key = credential(up)
-        .ok_or_else(|| "未配置余额查询凭证（可填独立 Key，或保留推理 Key 作为回退）".to_string())?;
     let cfg = config(up);
 
     if let Some(err) = validate_config(up) {
         return Err(err);
     }
+    if adapter.is_cloud() {
+        return cloud::probe(state, up, adapter, &cfg).await;
+    }
+
+    let key = credential(up)
+        .ok_or_else(|| "未配置余额查询凭证（可填独立 Key，或保留推理 Key 作为回退）".to_string())?;
 
     let request = build_request(up, adapter, &cfg, key)?;
     let client = client_for_url(state, up, &request.url).await?;
@@ -323,12 +418,20 @@ pub async fn probe(
             let body = fetch_ok(&client, &request.url, &request.headers).await?;
             parse_custom(&body, &cfg)
         }
+        BalanceAdapter::Aliyun
+        | BalanceAdapter::AliyunTokenplan
+        | BalanceAdapter::Baidu
+        | BalanceAdapter::Tencent
+        | BalanceAdapter::TencentTokenplan
+        | BalanceAdapter::Volcengine => Err("云厂商余额适配器需走云凭证流程".into()),
     }
 }
 
-struct RequestSpec {
-    url: String,
-    headers: reqwest::header::HeaderMap,
+pub(super) struct RequestSpec {
+    pub method: Method,
+    pub url: String,
+    pub headers: reqwest::header::HeaderMap,
+    pub body: Option<String>,
 }
 
 fn build_request(
@@ -396,8 +499,19 @@ fn build_request(
             }
             url
         }
+        BalanceAdapter::Aliyun
+        | BalanceAdapter::AliyunTokenplan
+        | BalanceAdapter::Baidu
+        | BalanceAdapter::Tencent
+        | BalanceAdapter::TencentTokenplan
+        | BalanceAdapter::Volcengine => return Err("云厂商余额适配器需走云凭证流程".into()),
     };
-    Ok(RequestSpec { url, headers })
+    Ok(RequestSpec {
+        method: Method::GET,
+        url,
+        headers,
+        body: None,
+    })
 }
 
 fn insert_auth(
@@ -458,7 +572,7 @@ fn billing_roots(base_url: &str) -> Vec<String> {
     out
 }
 
-async fn client_for_url(
+pub(super) async fn client_for_url(
     state: &AppState,
     up: &UpstreamRow,
     url: &str,
@@ -478,24 +592,24 @@ async fn client_for_url(
         .map_err(|e| e.to_string())
 }
 
-struct HttpJson {
-    status: u16,
-    body: Option<serde_json::Value>,
-    text: String,
+pub(super) struct HttpJson {
+    pub status: u16,
+    pub body: Option<serde_json::Value>,
+    pub text: String,
 }
 
-async fn fetch_json(
+pub(super) async fn fetch_json_request(
     client: &reqwest::Client,
-    url: &str,
-    headers: &reqwest::header::HeaderMap,
+    req: &RequestSpec,
 ) -> Result<HttpJson, String> {
-    let resp = client
-        .get(url)
-        .headers(headers.clone())
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .send()
-        .await
-        .map_err(|e| format!("请求失败: {e}"))?;
+    let mut builder = client
+        .request(req.method.clone(), &req.url)
+        .headers(req.headers.clone())
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS));
+    if let Some(body) = &req.body {
+        builder = builder.body(body.clone());
+    }
+    let resp = builder.send().await.map_err(|e| format!("请求失败: {e}"))?;
     let status = resp.status().as_u16();
     let bytes = read_limited(resp).await?;
     let text = String::from_utf8_lossy(&bytes).to_string();
@@ -503,18 +617,31 @@ async fn fetch_json(
     Ok(HttpJson { status, body, text })
 }
 
-async fn fetch_ok(
+pub(super) async fn fetch_ok_request(
     client: &reqwest::Client,
-    url: &str,
-    headers: &reqwest::header::HeaderMap,
+    req: &RequestSpec,
 ) -> Result<serde_json::Value, String> {
-    let resp = fetch_json(client, url, headers).await?;
+    let resp = fetch_json_request(client, req).await?;
     if !(200..300).contains(&resp.status) {
         let msg = summarize_body(&resp.text);
         return Err(format!("上游 HTTP {}: {msg}", resp.status));
     }
     resp.body
         .ok_or_else(|| format!("上游返回非 JSON: {}", summarize_body(&resp.text)))
+}
+
+async fn fetch_ok(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &reqwest::header::HeaderMap,
+) -> Result<serde_json::Value, String> {
+    let req = RequestSpec {
+        method: Method::GET,
+        url: url.to_string(),
+        headers: headers.clone(),
+        body: None,
+    };
+    fetch_ok_request(client, &req).await
 }
 
 async fn read_limited(resp: reqwest::Response) -> Result<Vec<u8>, String> {
@@ -535,7 +662,7 @@ async fn read_limited(resp: reqwest::Response) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-fn summarize_body(text: &str) -> String {
+pub(super) fn summarize_body(text: &str) -> String {
     let s = text.trim();
     if s.is_empty() {
         return "空响应".into();
@@ -575,7 +702,7 @@ async fn probe_openai_billing(
     Err(last_error)
 }
 
-fn decimal_from(v: &serde_json::Value) -> Option<Decimal> {
+pub(super) fn decimal_from(v: &serde_json::Value) -> Option<Decimal> {
     match v {
         serde_json::Value::Number(n) => Decimal::from_str(&n.to_string()).ok(),
         serde_json::Value::String(s) => Decimal::from_str(s.trim()).ok(),
@@ -583,11 +710,14 @@ fn decimal_from(v: &serde_json::Value) -> Option<Decimal> {
     }
 }
 
-fn decimal_path(v: &serde_json::Value, path: &str) -> Option<Decimal> {
+pub(super) fn decimal_path(v: &serde_json::Value, path: &str) -> Option<Decimal> {
     path_value(v, path).and_then(decimal_from)
 }
 
-fn path_value<'a>(v: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+pub(super) fn path_value<'a>(
+    v: &'a serde_json::Value,
+    path: &str,
+) -> Option<&'a serde_json::Value> {
     let mut cur = v;
     for part in path.split('.') {
         if part.is_empty() {
@@ -602,7 +732,7 @@ fn path_value<'a>(v: &'a serde_json::Value, path: &str) -> Option<&'a serde_json
     Some(cur)
 }
 
-fn str_path(v: &serde_json::Value, path: &str) -> Option<String> {
+pub(super) fn str_path(v: &serde_json::Value, path: &str) -> Option<String> {
     let x = path_value(v, path)?;
     match x {
         serde_json::Value::String(s) => Some(s.clone()),
@@ -611,12 +741,12 @@ fn str_path(v: &serde_json::Value, path: &str) -> Option<String> {
     }
 }
 
-fn pct(v: &serde_json::Value) -> Option<f64> {
+pub(super) fn pct(v: &serde_json::Value) -> Option<f64> {
     v.as_f64()
         .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
-fn reset_seconds(v: &serde_json::Value) -> Option<i64> {
+pub(super) fn reset_seconds(v: &serde_json::Value) -> Option<i64> {
     match v {
         serde_json::Value::Number(n) => {
             n.as_i64()
@@ -634,14 +764,14 @@ fn reset_seconds(v: &serde_json::Value) -> Option<i64> {
     }
 }
 
-fn usd_currency(s: Option<&str>) -> String {
+pub(super) fn usd_currency(s: Option<&str>) -> String {
     s.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_ascii_uppercase())
         .unwrap_or_else(|| "USD".to_string())
 }
 
-fn snapshot(adapter: BalanceAdapter, body: serde_json::Value) -> serde_json::Value {
+pub(super) fn snapshot(adapter: BalanceAdapter, body: serde_json::Value) -> serde_json::Value {
     let mut obj = match body {
         serde_json::Value::Object(o) => o,
         _ => serde_json::Map::new(),
@@ -656,7 +786,7 @@ fn snapshot(adapter: BalanceAdapter, body: serde_json::Value) -> serde_json::Val
     serde_json::Value::Object(obj)
 }
 
-fn push_balance(
+pub(super) fn push_balance(
     balances: &mut Vec<serde_json::Value>,
     currency: &str,
     available: Decimal,
@@ -675,11 +805,23 @@ fn push_balance(
     balances.push(serde_json::Value::Object(b));
 }
 
-fn push_detail(details: &mut Vec<serde_json::Value>, label: &str, value: Decimal, currency: &str) {
+pub(super) fn push_detail(
+    details: &mut Vec<serde_json::Value>,
+    label: &str,
+    value: Decimal,
+    currency: &str,
+) {
     details.push(serde_json::json!({
         "label": label,
         "value": value.to_string(),
         "currency": currency,
+    }));
+}
+
+pub(super) fn push_detail_text(details: &mut Vec<serde_json::Value>, label: &str, value: &str) {
+    details.push(serde_json::json!({
+        "label": label,
+        "value": value,
     }));
 }
 
@@ -1100,6 +1242,43 @@ mod tests {
         assert_eq!(resolve_adapter(&u), Some(BalanceAdapter::OpenaiBilling));
         u.extra = serde_json::json!({"balance":{"adapter":"off"}});
         assert_eq!(resolve_adapter(&u), None);
+
+        // 云厂商预设：按 kind / base_url 自动识别，Token Plan 单独区分
+        assert_eq!(resolve_adapter(&up("aliyun")), Some(BalanceAdapter::Aliyun));
+        let mut a = up("aliyun");
+        a.base_url = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1".into();
+        assert_eq!(resolve_adapter(&a), Some(BalanceAdapter::AliyunTokenplan));
+        assert_eq!(resolve_adapter(&up("baidu")), Some(BalanceAdapter::Baidu));
+        assert_eq!(
+            resolve_adapter(&up("tencent")),
+            Some(BalanceAdapter::Tencent)
+        );
+        let mut t = up("tencent");
+        t.base_url = "https://tokenhub.tencentmaas.com/plan/v3".into();
+        assert_eq!(resolve_adapter(&t), Some(BalanceAdapter::TencentTokenplan));
+        assert_eq!(
+            resolve_adapter(&up("volcano")),
+            Some(BalanceAdapter::Volcengine)
+        );
+        let mut c = up("aliyun");
+        c.extra = serde_json::json!({"balance":{"adapter":"aliyun_tokenplan"}});
+        assert_eq!(resolve_adapter(&c), Some(BalanceAdapter::AliyunTokenplan));
+    }
+
+    #[test]
+    fn cloud_config_validation() {
+        let mut u = up("aliyun");
+        u.extra =
+            serde_json::json!({"balance":{"adapter":"aliyun","access_key_id":"LTAI5t_test-1"}});
+        assert!(validate_config(&u).is_none());
+        u.extra = serde_json::json!({"balance":{"adapter":"aliyun","access_key_id":"bad id\n"}});
+        assert!(validate_config(&u).unwrap().contains("AccessKey ID"));
+        u.extra =
+            serde_json::json!({"balance":{"adapter":"tencent_tokenplan","region":"ap-guangzhou"}});
+        assert!(validate_config(&u).is_none());
+        u.extra =
+            serde_json::json!({"balance":{"adapter":"tencent_tokenplan","region":"bad region"}});
+        assert!(validate_config(&u).unwrap().contains("地域"));
     }
 
     #[test]

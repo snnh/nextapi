@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **预设渠道余额/额度查询扩展**：为已有内置预设补充云厂商余额/额度只读监控。
+  阿里云百炼（BSS 账户余额）、阿里云 Token Plan（席位与 Credits）、百度千帆（财务中心
+  现金余额）、腾讯云 TokenHub（费用中心账户余额）、腾讯云 Token Plan（个人版 Credits）
+  与火山方舟（费用中心可用余额）。云厂商使用 AK/SK 或 SecretId/SecretKey 签名，独立
+  Secret 仍存 `balance_key_enc`，AccessKey ID / SecretId 与腾讯云地域存
+  `extra.balance`；不回退推理 API Key，失败仍只提示、不熔断。
+- **上游余额查询表单提示**：渠道表单按云厂商显示 AK/SK 字段与最小权限提示，额度弹窗补充
+  各云厂商探测说明。
+
 ## [0.6.4] - 2026-12-08
 
 ### Added
