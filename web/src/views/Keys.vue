@@ -1,5 +1,5 @@
 <template>
-  <div class="page keys-page" v-loading="pageLoading">
+  <div class="page keys-page">
     <div class="page-head keys-head">
       <div class="keys-head-copy">
         <p class="page-desc">
@@ -21,7 +21,7 @@
     </div>
 
     <div class="keys-section-head">
-      <span>密钥概览</span>
+      <h2 class="keys-section-title">密钥概览</h2>
       <span class="keys-section-note">点击卡片筛选</span>
     </div>
 
@@ -44,7 +44,7 @@
     </section>
 
     <div class="keys-section-head">
-      <span>密钥列表</span>
+      <h2 class="keys-section-title">密钥列表</h2>
       <span class="keys-section-note">{{ filteredKeys.length }} / {{ keys.length }} 个</span>
     </div>
 
@@ -197,14 +197,21 @@
               <div class="key-card__actions">
                 <el-button size="small" @click="openEdit(row)">编辑</el-button>
                 <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
-                  <el-button size="small">
+                  <el-button size="small" :aria-label="`更多操作：${rowName(row)}`">
                     更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
                   </el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="rotate">轮换</el-dropdown-item>
+                      <el-dropdown-item command="rotate" :disabled="rotatingId === row.id">轮换</el-dropdown-item>
                       <el-dropdown-item command="copy">复制前缀</el-dropdown-item>
-                      <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                      <el-dropdown-item
+                        command="delete"
+                        divided
+                        :disabled="deletingSet.has(row.id)"
+                        style="color: var(--nx-danger)"
+                      >
+                        {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
+                      </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -288,29 +295,43 @@
                   trigger="click"
                   @command="(c: string) => onRowAction(c, row)"
                 >
-                  <el-button size="small">
+                  <el-button size="small" :aria-label="`密钥操作：${rowName(row)}`">
                     操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
                   </el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                      <el-dropdown-item command="rotate">轮换</el-dropdown-item>
+                      <el-dropdown-item command="rotate" :disabled="rotatingId === row.id">轮换</el-dropdown-item>
                       <el-dropdown-item command="copy">复制前缀</el-dropdown-item>
-                      <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                      <el-dropdown-item
+                        command="delete"
+                        divided
+                        :disabled="deletingSet.has(row.id)"
+                        style="color: var(--nx-danger)"
+                      >
+                        {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
+                      </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
                 <template v-else>
-                  <el-button size="small" @click="openEdit(row)">编辑</el-button>
+                  <el-button size="small" :aria-label="`编辑密钥 ${rowName(row)}`" @click="openEdit(row)">编辑</el-button>
                   <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
-                    <el-button size="small">
+                    <el-button size="small" :aria-label="`更多操作：${rowName(row)}`">
                       更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
                     </el-button>
                     <template #dropdown>
                       <el-dropdown-menu>
-                        <el-dropdown-item command="rotate">轮换</el-dropdown-item>
+                        <el-dropdown-item command="rotate" :disabled="rotatingId === row.id">轮换</el-dropdown-item>
                         <el-dropdown-item command="copy">复制前缀</el-dropdown-item>
-                        <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                        <el-dropdown-item
+                          command="delete"
+                          divided
+                          :disabled="deletingSet.has(row.id)"
+                          style="color: var(--nx-danger)"
+                        >
+                          {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
+                        </el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>
@@ -1226,9 +1247,12 @@ function gotoModels() {
   font-size: var(--nx-font-caption);
   line-height: 1.5;
 }
-.keys-section-head > span:first-child {
+.keys-section-title {
+  margin: 0;
   color: var(--nx-text-2);
+  font-size: inherit;
   font-weight: 600;
+  line-height: inherit;
 }
 .keys-section-note {
   color: var(--nx-text-3);

@@ -3,9 +3,9 @@
   <div class="stat-grid">
     <el-card v-for="m in cards" :key="m.key" class="stat-card" shadow="never">
       <div class="stat-label">
-        <el-tooltip :content="m.tip" placement="top">
+        <HelpTip :content="m.tip" :aria-label="`${m.label}口径说明`">
           <span>{{ m.label }}</span>
-        </el-tooltip>
+        </HelpTip>
       </div>
 
       <!-- 首屏加载：用骨架占位代替整块遮罩，避免布局跳动 -->
@@ -63,6 +63,7 @@ import type { SeriesPoint, StatsCurrency, StatsSummary } from '@/api/types'
 import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtTokens } from '@/utils/format'
 import { STAT_LABEL_TIPS } from '@/utils/consts'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
+import HelpTip from '@/components/common/HelpTip.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -378,5 +379,14 @@ const cards = computed<CardItem[]>(() => {
   .stat-value {
     font-size: 19px;
   }
+}
+.stat-label :deep(.help-tip) {
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.stat-label :deep(.help-tip span) {
+  border-bottom: 1px dashed var(--nx-border-strong);
+  text-underline-offset: 3px;
 }
 </style>

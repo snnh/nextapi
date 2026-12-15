@@ -2,7 +2,7 @@
   <el-drawer
     v-model="visible"
     :title="isEdit ? '编辑价格规则' : '新建价格规则'"
-    size="min(860px, 96vw)"
+    :size="isMobile ? '100%' : 'min(860px, 96vw)'"
     class="drawer-form"
     :close-on-click-modal="false"
     :before-close="handleBeforeClose"
@@ -196,6 +196,7 @@ import { pricingApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { CURRENCIES, DIMENSION_KEY_HINTS, UNIT_OPTIONS } from '@/utils/consts'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import type { PriceRuleIn, PriceRuleRow, UpstreamOut } from '@/api/types'
 import SegmentsEditor from './SegmentsEditor.vue'
 import SuggestCard from './SuggestCard.vue'
@@ -210,6 +211,7 @@ import {
 } from './types'
 
 defineProps<{ upstreams: UpstreamOut[] }>()
+const { isMobile } = useBreakpoint()
 const emit = defineEmits<{ (e: 'saved'): void }>()
 
 const visible = ref(false)

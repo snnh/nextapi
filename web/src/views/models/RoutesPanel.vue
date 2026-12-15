@@ -209,7 +209,14 @@
           align="center"
         >
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+            <el-button
+              link
+              type="primary"
+              :aria-label="`查看模型 ${row.model} 详情`"
+              @click="openDetail(row)"
+            >
+              详情
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -450,7 +457,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, ArrowDown, Refresh, Search } from '@element-plus/icons-vue'
 import { aliasApi, pricingApi, routeApi, upstreamApi } from '@/api'
@@ -697,8 +704,45 @@ const dirtyGuard = useDirtyGuard(() => form)
 
 const dirtyCount = computed(() => drafts.value.filter((r) => isRowDirty(r)).length)
 const { routeDirty } = useModelBadges()
-watch(dirtyCount, (n) => (routeDirty.value = n), { immediate: true })
+
+/** 未保存的路由草稿：离开页面 / 关闭标签前二次确认，避免静默丢失 */
+async function confirmLeaveDrafts(): Promise<boolean> {
+  if (dirtyCount.value === 0) return true
+  try {
+    await ElMessageBox.confirm(
+      `有 ${dirtyCount.value} 条路由改动尚未保存，离开后将丢失。`,
+      '未保存的路由改动',
+      {
+        type: 'warning',
+        confirmButtonText: '丢弃并离开',
+        cancelButtonText: '继续编辑',
+      },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (dirtyCount.value === 0) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+
+onBeforeRouteLeave(() => confirmLeaveDrafts())
+
+watch(
+  dirtyCount,
+  (n) => {
+    routeDirty.value = n
+    if (n > 0) window.addEventListener('beforeunload', onBeforeUnload)
+    else window.removeEventListener('beforeunload', onBeforeUnload)
+  },
+  { immediate: true },
+)
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
   routeDirty.value = 0
 })
 /** 常驻差异摘要：新增 / 修改 / 删除；删除全部路由时也能提前看到影响 */

@@ -76,11 +76,9 @@
             @click="toggleCollapsed"
           />
           <h1 class="page-title" tabindex="-1">{{ pageTitle }}</h1>
-          <el-tooltip v-if="isMobile && header?.help" :content="header.help" placement="bottom" trigger="click">
-            <el-icon class="header-help" tabindex="0" role="img" aria-label="页面说明">
-              <QuestionFilled />
-            </el-icon>
-          </el-tooltip>
+          <span v-if="isMobile && header?.help" class="header-help">
+            <HelpTip :content="header.help" aria-label="页面说明" />
+          </span>
         </div>
         <div class="header-right">
           <SystemStatusBadge />
@@ -129,10 +127,11 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowLeft, Expand, Fold, QuestionFilled, UserFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, Expand, Fold, UserFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { systemApi } from '@/api'
 import ChangePwdDialog from '@/components/common/ChangePwdDialog.vue'
+import HelpTip from '@/components/common/HelpTip.vue'
 import SystemStatusBadge from '@/components/common/SystemStatusBadge.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import DensityToggle from '@/components/common/DensityToggle.vue'
@@ -431,21 +430,18 @@ async function onCommand(cmd: string) {
   background: var(--nx-hover);
 }
 .header-help {
+  display: inline-flex;
   flex: none;
-  width: 20px;
-  height: 20px;
-  margin-left: 4px;
-  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  margin-left: 2px;
   color: var(--nx-text-3);
   font-size: 16px;
-  cursor: help;
 }
-.header-help:hover {
-  color: var(--nx-text);
-}
-.header-help:focus-visible {
-  outline: 2px solid var(--nx-focus-ring);
-  outline-offset: 2px;
+.header-help :deep(.help-tip-icon) {
+  font-size: 17px;
 }
 .collapse-btn {
   width: var(--el-component-size);
@@ -545,6 +541,14 @@ async function onCommand(cmd: string) {
 @media (max-width: 599px) {
   .header {
     padding: 0 12px;
+  }
+  .header-help {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .user {
+    min-height: 40px;
+    padding: 0 4px;
   }
   .header-left {
     gap: 0;

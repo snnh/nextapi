@@ -94,12 +94,12 @@
                 <el-tag v-if="dirtyKeys.has(it.key)" size="small" type="warning" effect="plain">未保存</el-tag>
                 <el-tag v-if="needsRestart(it)" size="small" type="danger" effect="plain">下次启动</el-tag>
                 <el-tag v-if="it.secret" size="small" type="warning" effect="plain">敏感</el-tag>
-                <el-tooltip v-if="helpOf(it)" placement="top">
-                  <template #content>
-                    <div style="max-width: 380px; line-height: 1.6">{{ helpOf(it) }}</div>
-                  </template>
-                  <el-icon class="help-icon" :size="14"><QuestionFilled /></el-icon>
-                </el-tooltip>
+                <HelpTip
+                  v-if="helpOf(it)"
+                  :content="helpOf(it)"
+                  :aria-label="`${labelOf(it)} 说明`"
+                  :width="380"
+                />
               </div>
               <div class="setting-meta">
                 <span class="key-mono">{{ it.key }}</span>
@@ -121,6 +121,7 @@
                   v-if="kindOf(it) === 'switch'"
                   :model-value="boolVal(it)"
                   :disabled="isLocked(it)"
+                  :aria-label="labelOf(it)"
                   @update:model-value="(v: string | number | boolean) => setBool(it, v)"
                 />
                 <el-input-number
@@ -130,6 +131,7 @@
                   :min="numMin(it)"
                   :max="numMax(it)"
                   :controls-position="'right'"
+                  :aria-label="labelOf(it)"
                   class="number-input"
                   @update:model-value="(v: number | undefined) => setNum(it, v)"
                 />
@@ -137,6 +139,7 @@
                   v-else-if="kindOf(it) === 'select'"
                   :model-value="strVal(it)"
                   :disabled="isLocked(it)"
+                  :aria-label="labelOf(it)"
                   class="select-input"
                   @update:model-value="(v: unknown) => setSelect(it, v)"
                 >
@@ -151,6 +154,7 @@
                   data-lpignore="true"
                   data-1p-ignore
                   :disabled="isLocked(it)"
+                  :aria-label="labelOf(it)"
                   :placeholder="secretPlaceholder(it)"
                   class="secret-input"
                   @update:model-value="(v: string) => setSecret(it, v)"
@@ -169,6 +173,7 @@
                   <el-input
                     v-model="tagInput[it.key]"
                     :disabled="isLocked(it)"
+                    :aria-label="`${labelOf(it)} 标签输入`"
                     placeholder="回车添加"
                     size="small"
                     class="tag-input"
@@ -181,6 +186,7 @@
                   :disabled="isEnv(it)"
                   :readonly="isReadonly(it)"
                   :clearable="!isReadonly(it)"
+                  :aria-label="labelOf(it)"
                   class="text-input"
                   @update:model-value="(v: string) => setStr(it, v)"
                 />
@@ -230,6 +236,7 @@
 
 <script setup lang="ts">
 import EmptyState from '@/components/common/EmptyState.vue'
+import HelpTip from '@/components/common/HelpTip.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -240,7 +247,6 @@ import {
   Money,
   Monitor,
   Operation,
-  QuestionFilled,
   Refresh,
   Search,
   Setting,

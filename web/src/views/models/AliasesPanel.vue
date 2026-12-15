@@ -387,11 +387,12 @@ function onCancel() {
   })
 }
 
-/** 表单内按 Enter 保存；排除 el-select 选择与 textarea 换行等输入场景 */
+/** 表单内按 Enter 保存；排除下拉/自动补全选择与 textarea 换行等输入场景 */
 function onFormKeyEnter(e: KeyboardEvent) {
   const target = e.target as HTMLElement | null
   if (!target) return
-  if (target.closest('.el-select')) return
+  // 自动补全下拉打开时回车用于选中候选，不应直接提交
+  if (target.closest('.el-select, .el-autocomplete, .el-autocomplete-suggestion')) return
   if (target.tagName === 'TEXTAREA') return
   save()
 }

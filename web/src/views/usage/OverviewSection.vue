@@ -10,16 +10,6 @@
       </div>
       <div class="section-head-actions overview-head-actions">
         <el-button
-          :icon="Refresh"
-          :text="isMobile"
-          :loading="loading"
-          title="刷新统计"
-          aria-label="刷新统计"
-          @click="loadData"
-        >
-          <span v-if="!isMobile">刷新</span>
-        </el-button>
-        <el-button
           type="primary"
           :plain="!isMobile"
           :text="isMobile"
@@ -69,7 +59,7 @@
           <div class="chart-head">
             <span>{{ chartTitle }}</span>
             <div class="metric-switch">
-              <el-radio-group v-model="metric" size="small">
+              <el-radio-group v-model="metric" size="small" aria-label="趋势指标">
                 <el-radio-button value="requests">请求数</el-radio-button>
                 <el-radio-button value="tokens">Token 数</el-radio-button>
                 <el-radio-button value="cache">缓存命中</el-radio-button>
@@ -81,13 +71,23 @@
         </template>
         <SkeletonBlock v-if="chartSkeleton" height="320px" radius="10px" />
         <Suspense v-else-if="hasData">
-          <EChart :option="chartOption" :height="isMobile ? '240px' : '320px'" />
+          <EChart
+            :option="chartOption"
+            :height="isMobile ? '240px' : '320px'"
+            :aria-label="chartAriaLabel"
+          />
           <template #fallback>
             <SkeletonBlock :height="isMobile ? '240px' : '320px'" radius="10px" />
           </template>
         </Suspense>
         <ErrorState v-else-if="loadError" title="统计加载失败" :message="loadError" @retry="loadData" />
-        <EmptyState v-else title="当前条件下暂无数据" description="调整时间范围或筛选条件后再试" />
+        <EmptyState v-else title="当前条件下暂无数据" description="调整时间范围或筛选条件后再试">
+          <template #actions>
+            <el-button @click="applyPreset('7d')">查看近 7 天</el-button>
+            <el-button @click="applyPreset('all')">全部时间</el-button>
+            <el-button v-if="totalActiveCount > 0" @click="clearAllFilters">清空筛选</el-button>
+          </template>
+        </EmptyState>
         <div class="hint metric-note">
           Token = 输入 + 输出 + 缓存读 + 缓存写；命中率只统计输入侧。
         </div>
@@ -251,7 +251,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { Download, Refresh, Setting } from '@element-plus/icons-vue'
+import { Download, Setting } from '@element-plus/icons-vue'
 // 图表运行时按需加载：不进 UsageView 首屏 chunk，数据先渲染、图表块到达后接管。
 const EChart = defineAsyncComponent(() => import('@/components/EChart.vue'))
 import StatCards from '@/components/stats/StatCards.vue'
@@ -294,7 +294,11 @@ const {
   refreshRollingRange,
   syncUrl,
   tick,
+  rollingTick,
   resetNonce,
+  totalActiveCount,
+  applyPreset,
+  resetSharedFilters,
   bump,
 } = useUsageFilters()
 
@@ -522,6 +526,12 @@ function hitRateOf(r: {
 /** 命中率展示：null → '-'（分母为 0 时不误报 0%） */
 function fmtPctOrNull(v: number | null | undefined): string {
   return v === null || v === undefined ? '-' : fmtPct(v)
+}
+
+/** 空态「清空筛选」：重置共享条件并立即触发两段重载 */
+function clearAllFilters() {
+  resetSharedFilters()
+  bump()
 }
 
 /** 钻取：跳转日志页并带上当前区间/筛选 + 模型名（Logs 页挂载时从 URL query 恢复） */
@@ -760,6 +770,14 @@ watch(tick, () => {
   loadData()
 })
 
+// 滚动区间推进（今日每分钟 / 切回页面）→ 只重载数据
+let lastRollingTick = rollingTick.value
+watch(rollingTick, () => {
+  if (rollingTick.value === lastRollingTick) return
+  lastRollingTick = rollingTick.value
+  loadData()
+})
+
 onMounted(() => {
   // 选项由顶部筛选条统一加载并提示失败，这里只保证名称映射可用
   ensureLoaded().catch(() => {})
@@ -828,6 +846,12 @@ const metricName = computed(() => {
   if (metric.value === 'cost') return `成本(${currency.value})`
   return '请求数'
 })
+/** 图表无障碍描述：指标 + 粒度 + 分组 + 数据点数 */
+const chartAriaLabel = computed(
+  () =>
+    `用量趋势图：${metricName.value}，${granularityHint.value}` +
+    `${dimension.value ? `，按${dimLabelText.value}分组` : ''}，共 ${sortedPoints.value.length} 个数据点`,
+)
 
 /** 当前指标的数值（请求/总Token/缓存命中/命中率/成本），null 表示无值 */
 function metricValue(p: SeriesPoint): number | null {

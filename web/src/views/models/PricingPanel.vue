@@ -143,7 +143,15 @@
                     </div>
                     <div class="price-rule-foot">
                       <el-button size="small" link type="primary" @click="openEdit(r)">高级编辑</el-button>
-                      <el-button size="small" link type="danger" @click="removeRule(r)">删除</el-button>
+                      <el-button
+                        size="small"
+                        link
+                        type="danger"
+                        :loading="deletingSet.has(r.id)"
+                        @click="removeRule(r)"
+                      >
+                        删除
+                      </el-button>
                     </div>
                   </div>
                 </el-collapse-item>
@@ -224,7 +232,10 @@
                           trigger="click"
                           @command="(c: string) => onRuleAction(c, r)"
                         >
-                          <el-button size="small">
+                          <el-button
+                            size="small"
+                            :aria-label="`规则操作 ${r.model_id} ${UNIT_LABEL(r.unit)}`"
+                          >
                             操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
                           </el-button>
                           <template #dropdown>
@@ -233,13 +244,26 @@
                               <el-dropdown-item command="toggle">
                                 {{ r.enabled ? '停用' : '启用' }}
                               </el-dropdown-item>
-                              <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                              <el-dropdown-item
+                                command="delete"
+                                divided
+                                :disabled="deletingSet.has(r.id)"
+                              >
+                                {{ deletingSet.has(r.id) ? '删除中…' : '删除' }}
+                              </el-dropdown-item>
                             </el-dropdown-menu>
                           </template>
                         </el-dropdown>
                         <template v-else>
                           <el-button size="small" @click="openEdit(r)">高级编辑</el-button>
-                          <el-button size="small" type="danger" @click="removeRule(r)">删除</el-button>
+                          <el-button
+                            size="small"
+                            type="danger"
+                            :loading="deletingSet.has(r.id)"
+                            @click="removeRule(r)"
+                          >
+                            删除
+                          </el-button>
                         </template>
                       </template>
                     </el-table-column>
@@ -624,6 +648,7 @@ const filterModel = ref('')
 const page = ref(1)
 const pageSize = ref(20)
 const togglingSet = reactive(new Set<string>())
+const deletingSet = reactive(new Set<string>())
 
 // 请求序号：防筛选并发时旧响应覆盖
 let rulesSeq = 0
@@ -788,17 +813,21 @@ async function toggleEnabled(row: RuleItem, val: boolean) {
 }
 
 async function removeRule(row: RuleItem) {
+  if (deletingSet.has(row.id)) return
   const ok = await confirmDanger({
     title: '删除价格规则',
     message: `将删除「${row.model_id}」在「${row.upstream_name || '该上游'}」的价格规则。删除后该组合不再计价（成本记为 NULL），历史已产生成本不受影响。`,
   })
   if (!ok) return
+  deletingSet.add(row.id)
   try {
     await pricingApi.remove(row.id)
     ElMessage.success('已删除')
     loadRules()
   } catch (e) {
     ElMessage.error(errMsg(e))
+  } finally {
+    deletingSet.delete(row.id)
   }
 }
 

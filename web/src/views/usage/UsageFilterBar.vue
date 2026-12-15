@@ -2,17 +2,21 @@
   <el-card shadow="never" class="section-card filter-card usage-filter-bar">
     <!-- 移动端：默认收起，只留预设、生效条件数与刷新 -->
     <div v-if="isMobile" class="filter-mobile-bar">
-      <span class="filter-meta">{{ presetLabel }}</span>
+      <span class="filter-meta" :title="mobileSummary">{{ mobileSummary }}</span>
       <span class="spacer" />
-      <el-button class="filter-toggle" @click="open = !open">
+      <el-button
+        class="filter-toggle"
+        :aria-expanded="open"
+        aria-controls="usage-filter-panel"
+        @click="open = !open"
+      >
         筛选
-        <span v-if="activeCount" class="filter-count">{{ activeCount }}</span>
+        <span v-if="totalActiveCount" class="filter-count">{{ totalActiveCount }}</span>
         <el-icon class="filter-caret" :class="{ 'is-open': open }"><ArrowDown /></el-icon>
       </el-button>
-      <el-button v-if="!open" type="primary" @click="refresh">刷新</el-button>
     </div>
 
-    <div v-show="!isMobile || open">
+    <div v-show="!isMobile || open" id="usage-filter-panel">
       <!-- 时间：预设 + 实际区间 -->
       <div class="filter-row">
         <el-select v-model="rangePreset" class="filter-preset" aria-label="时间范围" @change="applyPreset">
@@ -43,6 +47,7 @@
         <el-input
           v-model="model"
           class="filter-input"
+          aria-label="模型"
           placeholder="模型"
           clearable
           @keyup.enter="refresh"
@@ -77,8 +82,7 @@
         </template>
         <span class="spacer" />
         <template v-if="!isMobile">
-          <el-button type="primary" @click="refresh">刷新</el-button>
-          <el-button :disabled="activeCount === 0" @click="reset">重置</el-button>
+          <el-button :disabled="totalActiveCount === 0" @click="reset">重置</el-button>
         </template>
       </div>
 
@@ -100,8 +104,7 @@
       </div>
 
       <div v-if="isMobile" class="filter-actions-mobile">
-        <el-button :disabled="activeCount === 0" @click="reset">重置</el-button>
-        <el-button type="primary" @click="refresh">刷新</el-button>
+        <el-button :disabled="totalActiveCount === 0" @click="reset">重置筛选</el-button>
       </div>
 
       <p class="filter-hint">
@@ -140,7 +143,7 @@ const {
   applyPreset,
   refreshRollingRange,
   resetSharedFilters,
-  activeCount,
+  totalActiveCount,
   bump,
 } = useUsageFilters()
 const { keys, upstreams, ensureLoaded } = useUsageOptions()
@@ -149,6 +152,24 @@ const { isMobile } = useBreakpoint()
 const open = ref(false)
 const presetLabel = computed(() => RANGE_PRESET_LABELS[rangePreset.value] ?? '自定义区间')
 const allTime = computed(() => rangePreset.value === 'all')
+/** 移动端收起态摘要：预设 + 已生效的主要条件（不含日志专属条件，数量见筛选角标） */
+const mobileSummary = computed(() => {
+  const parts = [presetLabel.value]
+  const status = STATUS_GROUP_OPTIONS.find((o) => o.value === statusGroup.value)
+  if (status) parts.push(status.label)
+  if (model.value) parts.push(model.value)
+  if (keyId.value) {
+    const k = keys.value.find((x) => x.id === keyId.value)
+    if (k) parts.push(k.name || k.prefix)
+  }
+  if (upstreamId.value) {
+    const u = upstreams.value.find((x) => x.id === upstreamId.value)
+    if (u) parts.push(u.name)
+  }
+  if (streamOpt.value) parts.push(streamOpt.value === 'true' ? '流式' : '非流式')
+  if (degradedOpt.value) parts.push(degradedOpt.value === 'true' ? '已降级' : '未降级')
+  return parts.join(' · ')
+})
 
 function keyLabel(k: ApiKeyRow): string {
   return `${k.name || '(未命名)'} · ${k.prefix}`
@@ -195,9 +216,28 @@ onMounted(() => {
     margin-top: 8px;
     font-size: 12px;
   }
+  /* 手机/平板移动形态：操作行样式与 isMobile 断点对齐（600–839px 也不再裸奔） */
+  .filter-actions-mobile {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--nx-space-2);
+    margin-top: var(--nx-space-3);
+  }
+  .filter-actions-mobile .el-button {
+    margin-left: 0;
+  }
   /* 收起时只是一行摘要 + 两个按钮，内边距再收紧一档 */
   .usage-filter-bar :deep(.el-card__body) {
     padding: 8px 12px;
+  }
+}
+@media (max-width: 599px) {
+  .filter-actions-mobile {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .filter-actions-mobile .el-button {
+    width: 100%;
   }
 }
 </style>

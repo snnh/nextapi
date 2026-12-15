@@ -131,16 +131,25 @@
             <span class="spacer" />
             <el-button size="small" @click="openEdit(row)">编辑</el-button>
             <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
-              <el-button size="small">
+              <el-button size="small" :aria-label="`更多操作：${row.name}`">
                 更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
               </el-button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item v-if="row.has_api_key" command="reveal">查看 API Key</el-dropdown-item>
-                  <el-dropdown-item command="test">连通测试</el-dropdown-item>
+                  <el-dropdown-item command="test" :disabled="testingId === row.id">
+                    {{ testingId === row.id ? '测试中…' : '连通测试' }}
+                  </el-dropdown-item>
                   <el-dropdown-item v-if="quotaSupported(row)" command="quota">余额/额度</el-dropdown-item>
                   <el-dropdown-item v-if="isDevin(row)" command="reauth">重新授权</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                  <el-dropdown-item
+                    command="delete"
+                    divided
+                    :disabled="deletingSet.has(row.id)"
+                    style="color: var(--nx-danger)"
+                  >
+                    {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
+                  </el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -286,33 +295,51 @@
               trigger="click"
               @command="(c: string) => onRowAction(c, row)"
             >
-              <el-button size="small">
+              <el-button size="small" :aria-label="`上游操作：${row.name}`">
                 操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
               </el-button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="edit">编辑</el-dropdown-item>
                   <el-dropdown-item v-if="row.has_api_key" command="reveal">查看 API Key</el-dropdown-item>
-                  <el-dropdown-item command="test">连通测试</el-dropdown-item>
+                  <el-dropdown-item command="test" :disabled="testingId === row.id">
+                    {{ testingId === row.id ? '测试中…' : '连通测试' }}
+                  </el-dropdown-item>
                   <el-dropdown-item v-if="quotaSupported(row)" command="quota">余额/额度</el-dropdown-item>
                   <el-dropdown-item v-if="isDevin(row)" command="reauth">重新授权</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                  <el-dropdown-item
+                    command="delete"
+                    divided
+                    :disabled="deletingSet.has(row.id)"
+                    style="color: var(--nx-danger)"
+                  >
+                    {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
+                  </el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <RowActions v-else label="上游操作">
-              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <RowActions v-else :label="`上游操作：${row.name}`">
+              <el-button size="small" :aria-label="`编辑上游 ${row.name}`" @click="openEdit(row)">编辑</el-button>
               <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
-                <el-button size="small">
+                <el-button size="small" :aria-label="`更多操作：${row.name}`">
                   更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
                 </el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item v-if="row.has_api_key" command="reveal">查看 API Key</el-dropdown-item>
-                    <el-dropdown-item command="test">连通测试</el-dropdown-item>
+                    <el-dropdown-item command="test" :disabled="testingId === row.id">
+                      {{ testingId === row.id ? '测试中…' : '连通测试' }}
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="quotaSupported(row)" command="quota">余额/额度</el-dropdown-item>
                     <el-dropdown-item v-if="isDevin(row)" command="reauth">重新授权</el-dropdown-item>
-                    <el-dropdown-item command="delete" divided style="color: var(--nx-danger)">删除</el-dropdown-item>
+                    <el-dropdown-item
+                      command="delete"
+                      divided
+                      :disabled="deletingSet.has(row.id)"
+                      style="color: var(--nx-danger)"
+                    >
+                      {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
+                    </el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -456,6 +483,7 @@ import { MODEL_TAB_COPY } from './modelCopy'
 
 const DISABLED_BY_LABELS: Record<string, string> = {
   manual: '手动禁用',
+  auto: '自动熔断',
   breaker: '熔断',
   cooldown: '冷却中',
 }
@@ -638,15 +666,28 @@ function proxyName(proxyId: string | null): string {
   return p ? p.name : proxyId
 }
 
-function statusMeta(row: UpstreamOut): { type: 'success' | 'warning' | 'danger'; text: string } {
-  if (!row.enabled || row.disabled_by || row.cooldown_until) {
-    let reason: string
-    if (row.disabled_by) reason = DISABLED_BY_LABELS[row.disabled_by] ?? row.disabled_by
-    else if (row.cooldown_until) reason = '冷却中'
-    else reason = '已禁用'
-    let text = reason
+function statusMeta(row: UpstreamOut): {
+  type: 'success' | 'warning' | 'danger' | 'neutral'
+  text: string
+} {
+  // 主动禁用 ≠ 故障：手动停用用中性色；自动熔断（disabled_by=auto）用 danger；仅冷却用 warning
+  if (row.disabled_by === 'auto' || row.disabled_by === 'breaker') {
+    let text = DISABLED_BY_LABELS[row.disabled_by] ?? '自动熔断'
     if (row.cooldown_until) text += ` · 冷却至 ${fmtTime(row.cooldown_until)}`
     return { type: 'danger', text }
+  }
+  if (row.disabled_by === 'cooldown' || (!row.disabled_by && row.cooldown_until)) {
+    return {
+      type: 'warning',
+      text: row.cooldown_until ? `冷却中 · 冷却至 ${fmtTime(row.cooldown_until)}` : '冷却中',
+    }
+  }
+  if (!row.enabled || row.disabled_by === 'manual') {
+    const text = row.disabled_by === 'manual' ? '手动禁用' : '已禁用'
+    return { type: 'neutral', text }
+  }
+  if (row.disabled_by) {
+    return { type: 'danger', text: DISABLED_BY_LABELS[row.disabled_by] ?? row.disabled_by }
   }
   if (row.consecutive_failures > 0) {
     return { type: 'warning', text: `连续失败 ${row.consecutive_failures}` }
@@ -779,7 +820,7 @@ const filteredUpstreams = computed(() => {
     if (statusFilter.value === 'enabled') return isHealthy(row)
     if (statusFilter.value === 'disabled') return !row.enabled || !!row.disabled_by || !!row.cooldown_until
     if (statusFilter.value === 'error') {
-      return row.disabled_by === 'breaker' || row.consecutive_failures > 0 || row.auth_blocked
+      return row.disabled_by === 'auto' || row.disabled_by === 'breaker' || row.consecutive_failures > 0 || row.auth_blocked
     }
     if (statusFilter.value === 'auth') return !!row.auth_state
     return true

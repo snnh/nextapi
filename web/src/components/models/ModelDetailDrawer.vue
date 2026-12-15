@@ -18,7 +18,7 @@
 
       <!-- 1. 基本信息 -->
       <div class="group-title">基本信息</div>
-      <el-descriptions :column="2" border size="small">
+      <el-descriptions :column="isMobile ? 1 : 2" border size="small">
         <el-descriptions-item label="对外模型名">
           <CopyText :text="row.model" />
         </el-descriptions-item>

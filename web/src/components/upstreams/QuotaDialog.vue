@@ -98,7 +98,7 @@
 
         <!-- Codex：ChatGPT 订阅额度（5h / 周窗口 + 积分） -->
         <template v-else-if="row?.kind === 'codex'">
-          <el-descriptions :column="2" border size="small">
+          <el-descriptions :column="isMobile ? 1 : 2" border size="small">
             <el-descriptions-item label="套餐">{{ quota.plan_type || '—' }}</el-descriptions-item>
             <el-descriptions-item label="当前限制级别">
               {{ quota.active_limit || '—' }}
@@ -135,7 +135,7 @@
 
         <!-- Devin：日/周额度 + 百分数 + 重置时刻 -->
         <template v-else>
-          <el-descriptions :column="2" border size="small">
+          <el-descriptions :column="isMobile ? 1 : 2" border size="small">
             <el-descriptions-item label="套餐">{{ quota.plan || '—' }}</el-descriptions-item>
             <el-descriptions-item label="账号">{{ quota.email || '—' }}</el-descriptions-item>
             <el-descriptions-item label="日额度">{{ fmtInt(quota.daily_quota) }}</el-descriptions-item>
@@ -182,6 +182,7 @@ import { upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { fmtInt } from '@/utils/format'
 import type { QuotaResp, UpstreamOut } from '@/api/types'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 
 const props = defineProps<{
   modelValue: boolean
@@ -189,6 +190,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ 'update:modelValue': [boolean]; probed: [] }>()
+const { isMobile } = useBreakpoint()
 
 const visible = computed({
   get: () => props.modelValue,

@@ -13,6 +13,9 @@
       <div v-else class="hint">暂无 update_check.* 配置项。</div>
       <div class="hint" style="margin-top: 12px">
         修改请到「运行参数 → 更新检查」分组。
+        <el-button link type="primary" size="small" @click="emit('goto-runtime')">
+          前往运行参数 →
+        </el-button>
       </div>
       <el-button type="primary" :loading="checking" :icon="Refresh" class="check-btn" @click="check">
         立即检查更新
@@ -26,7 +29,11 @@
       show-icon
       title="未配置仓库：请先在「运行参数 → 更新检查」填写 update_check.repo（如 owner/nextapi）。"
       style="margin-bottom: 16px"
-    />
+    >
+      <el-button link type="primary" size="small" @click="emit('goto-runtime')">
+        前往运行参数 →
+      </el-button>
+    </el-alert>
 
     <el-card v-if="resp" shadow="never" class="result-card">
       <template #header>
@@ -87,6 +94,7 @@ import type { CheckUpdateResp, SettingItem } from '@/api/types'
 import { SETTING_FIELDS, shortKey } from './fields'
 
 const props = defineProps<{ settings: SettingItem[] }>()
+const emit = defineEmits<{ (e: 'goto-runtime'): void }>()
 
 const checking = ref(false)
 const resp = ref<CheckUpdateResp | null>(null)

@@ -1,5 +1,11 @@
 <template>
   <div class="table-pager">
+    <div v-if="isMobile" class="pager-mobile-bar">
+      <span class="pager-total">共 {{ total }} 条</span>
+      <el-select v-model="size" size="small" class="pager-size" aria-label="每页条数">
+        <el-option v-for="s in pageSizes" :key="s" :label="`${s} 条/页`" :value="s" />
+      </el-select>
+    </div>
     <el-pagination
       v-model:current-page="page"
       v-model:page-size="size"
@@ -70,9 +76,26 @@ const size = computed({
 }
 @media (max-width: 839px) {
   .table-pager {
+    flex-direction: column;
+    align-items: stretch;
     justify-content: center;
+    gap: 8px;
     overflow-x: auto;
     padding-bottom: 2px;
+  }
+  .pager-mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pager-total {
+    color: var(--nx-text-3);
+    font-size: var(--nx-font-caption);
+    font-variant-numeric: tabular-nums;
+  }
+  .pager-size {
+    width: 108px;
   }
 }
 </style>

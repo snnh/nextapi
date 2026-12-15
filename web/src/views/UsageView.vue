@@ -5,7 +5,8 @@
       <p class="page-desc">
         按时间范围查看请求量、Token、成本与延迟；页面底部可直接排查具体请求。
       </p>
-      <div class="page-head-actions">
+      <div class="page-head-actions usage-head-actions">
+        <span class="hint refresh-status">{{ autoRefreshHint }}</span>
         <el-button :icon="Refresh" :loading="refreshing" @click="refreshAll">刷新全部</el-button>
       </div>
     </div>
@@ -29,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import OverviewSection from '@/views/usage/OverviewSection.vue'
 import LogsSection from '@/views/usage/LogsSection.vue'
@@ -44,9 +45,15 @@ const logsRef = ref<InstanceType<typeof LogsSection> | null>(null)
 const logsAnchor = ref<HTMLElement | null>(null)
 const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnchor)
 const route = useRoute()
-const { rangePreset, refreshRollingRange } = useUsageFilters()
+const { rangePreset, refreshRollingRange, syncFromRouteOnEnter } = useUsageFilters()
+// 进入页面先按 URL 恢复共享条件；无 query 时回落默认，避免沿用上次离开时的筛选
+syncFromRouteOnEnter()
 
 const refreshing = ref(false)
+/** 页头刷新状态说明：明确自动刷新只作用于「今日」滚动区间 */
+const autoRefreshHint = computed(() =>
+  rangePreset.value === 'today' ? '今日数据每 60 秒自动更新' : '刷新会把区间更新到当前时间',
+)
 /** 今日视图的滚动刷新间隔；只在页面可见且预设为 today 时执行。 */
 const AUTO_REFRESH_MS = 60_000
 let autoRefreshTimer: number | undefined
@@ -110,9 +117,20 @@ async function refreshAll() {
 <style scoped>
 /* 移动端：页头与段头只保留必要信息，把首屏还给筛选与数据 */
 @media (max-width: 839px) {
-  /* 顶栏已给出页面名；页头在手机上只剩「刷新全部」，与筛选卡刷新重复 */
+  /* 顶栏已给出页面名；手机保留页头一行（自动刷新说明 + 刷新全部），隐藏说明段落 */
   .usage-page :deep(.page-head) {
+    margin-bottom: var(--nx-space-3);
+  }
+  .usage-page :deep(.page-desc) {
     display: none;
+  }
+  .usage-page :deep(.usage-head-actions) {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+  }
+  .usage-page :deep(.refresh-status) {
+    font-size: var(--nx-font-caption);
   }
   /* 段头改成一行：标题 + 图标按钮（按钮已在移动端去文字） */
   .usage-page :deep(.section-head) {

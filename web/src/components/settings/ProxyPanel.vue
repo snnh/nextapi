@@ -17,6 +17,11 @@
           各场景的 <span class="mono">use_proxy</span> 与 <span class="mono">proxy_id</span>（供应商请求、GitHub 更新检查、
           FX 拉取、价格 URL 导入、媒体下载）在「运行参数」对应分组内配置。代理自身
           <span class="mono">no_proxy</span> 与全局 <span class="mono">proxy.no_proxy</span> 取并集，命中即直连。
+          <div class="proxy-note-jump">
+            <el-button link type="primary" size="small" @click="emit('goto-runtime')">
+              前往运行参数修改 →
+            </el-button>
+          </div>
         </div>
       </el-collapse-transition>
     </div>
@@ -144,6 +149,7 @@
             <el-switch
               :model-value="row.enabled"
               :loading="toggling.has(row.id)"
+              :aria-label="`启用代理 ${row.name}`"
               @update:model-value="(v: boolean) => toggleEnabled(row, v)"
             />
           </template>
@@ -246,7 +252,7 @@
           <div class="hint">与全局 proxy.no_proxy 取并集命中即直连。</div>
         </el-form-item>
         <el-form-item label="启用">
-          <el-switch v-model="dlg.form.enabled" />
+          <el-switch v-model="dlg.form.enabled" aria-label="启用代理" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -273,6 +279,7 @@ import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import type { ProxyIn, ProxyOut, SettingItem } from '@/api/types'
 
 const props = defineProps<{ settings: SettingItem[] }>()
+const emit = defineEmits<{ (e: 'goto-runtime'): void }>()
 
 const proxies = ref<ProxyOut[]>([])
 const loading = ref(false)
@@ -728,5 +735,8 @@ onMounted(load)
     grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
     align-items: start;
   }
+}
+.proxy-note-jump {
+  margin-top: 6px;
 }
 </style>

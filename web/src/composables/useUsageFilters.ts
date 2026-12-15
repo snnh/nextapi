@@ -112,12 +112,14 @@ const degradedOpt = ref<TriState>('')
 let programmaticRange = false
 /** 手动推进滚动区间时，抑制 range watcher 再排一次广播（调用方已自行重载）。 */
 let skipNextRangeWatch = false
-/** 共享筛选变化的广播计数（两段据此各自重载） */
+/** 共享筛选变化的广播计数（两段据此各自重载，日志段回第 1 页） */
 const sharedTick = ref(0)
+/** 滚动区间推进计数（每分钟/切回页面）：两段只重载、不回第 1 页、不重置段内选项 */
+const rollingTick = ref(0)
+/** 日志段专属条件数（request_id / 精确状态码）：用于顶部重置按钮与条件计数 */
+const logFilterCount = ref(0)
 /** 「重置」计数：两段据此清空各自的段内筛选（request_id / 维度等） */
 const resetNonce = ref(0)
-/** URL 恢复只做一次（两段都会调 useUsageFilters） */
-let restored = false
 /** 待触发的防抖广播（手动「查询」会取消它，避免一次点击触发两次加载） */
 let tickTimer: ReturnType<typeof setTimeout> | null = null
 /** bump() 后同一 tick 内 watcher flush 触发的广播应被抑制（否则会多打一轮请求） */
@@ -158,12 +160,14 @@ function refreshRollingRange(broadcast = true): boolean {
     return false
   }
   programmaticRange = true
-  if (!broadcast) skipNextRangeWatch = true
+  // 区间推进是程序化刷新，不应走「筛选条件变化」广播（那会把日志分页打回第 1 页）
+  skipNextRangeWatch = true
   range.value = next
   void nextTick(() => {
     programmaticRange = false
     skipNextRangeWatch = false
   })
+  if (broadcast) rollingTick.value += 1
   return true
 }
 
@@ -232,13 +236,30 @@ export function useUsageFilters() {
   const route = useRoute()
   const router = useRouter()
 
-  if (!restored) {
-    restored = true
+  /** 从当前 URL query 恢复共享条件；无共享参数时回落默认（不沿用上次离开时的单例状态） */
+  function syncFromRouteOnEnter() {
+    if (tickTimer) {
+      clearTimeout(tickTimer)
+      tickTimer = null
+    }
+    // 恢复/重置触发的 ref 变化不应再排一轮筛选广播（页面挂载会自行加载首屏）
+    suppressWatchBroadcast = true
+    void nextTick(() => {
+      suppressWatchBroadcast = false
+    })
+    logFilterCount.value = 0
+
     const qv = (k: string): string => {
       const v = route.query[k]
       if (Array.isArray(v)) return v[0] ?? ''
       return typeof v === 'string' ? v : ''
     }
+    const hasSharedQuery = SHARED_FILTER_KEYS.some((k) => qv(k) !== '')
+    if (!hasSharedQuery) {
+      resetSharedFilters()
+      return
+    }
+
     const from = qv('from_ts')
     const to = qv('to_ts')
     const preset = qv('range_preset')
@@ -253,10 +274,17 @@ export function useUsageFilters() {
         range.value = [d1, d2]
         // 兼容旧链接：若日期正好是某个滚动预设，恢复滚动语义。
         rangePreset.value = matchRollingPreset(range.value) ?? 'custom'
+      } else {
+        resetSharedFilters()
+        return
       }
     } else if (qv('all') === '1') {
       range.value = null
       rangePreset.value = 'all'
+    } else {
+      // 只带模型/密钥等条件、没有时间参数：时间回落默认今天
+      range.value = defaultRange()
+      rangePreset.value = 'today'
     }
     model.value = qv('model')
     keyId.value = qv('key_id')
@@ -305,6 +333,8 @@ export function useUsageFilters() {
       [model.value, keyId.value, upstreamId.value, statusGroup.value, streamOpt.value, degradedOpt.value]
         .filter((v) => v !== '').length + (rangePreset.value !== 'today' ? 1 : 0),
   )
+  /** 共享条件 + 日志段专属条件（request_id / 精确状态码）总数 */
+  const totalActiveCount = computed(() => activeCount.value + logFilterCount.value)
 
   /**
    * 合并写入 URL：保留未知键（另一段的专属参数），只覆盖共享键与 `extra`。
@@ -339,8 +369,15 @@ export function useUsageFilters() {
     resetSharedFilters,
     syncUrl,
     activeCount,
+    totalActiveCount,
+    /** 日志段专属条件数（由 LogsSection 同步） */
+    logFilterCount,
     /** 共享条件变化广播计数：两段 watch 它触发重载 */
     tick: sharedTick,
+    /** 滚动区间推进计数：两段 watch 它只重载数据 */
+    rollingTick,
+    /** 进入 /usage 时按 URL 恢复共享条件；无共享参数回落默认 */
+    syncFromRouteOnEnter,
     /** 「重置」计数：段内筛选据此清空 */
     resetNonce,
     /** 立即广播（点「查询」时用，跳过防抖并取消排队中的那次） */

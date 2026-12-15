@@ -360,6 +360,15 @@
           </el-button>
         </el-divider>
         <div v-show="balanceOpen">
+        <el-alert
+          v-if="balanceError"
+          class="balance-error"
+          type="error"
+          :closable="false"
+          show-icon
+          role="alert"
+          :title="balanceError"
+        />
         <el-form-item label="查询方式">
           <el-select class="w-full" v-model="form.balanceAdapter">
             <el-option label="自动（按上游类型识别）" value="auto" />
@@ -382,6 +391,7 @@
           <el-form-item label="端点 URL">
             <el-input
               v-model="form.balanceUrl"
+              class="balance-url-input"
               placeholder="/api/user/self 或 https://public.example.com/api/balance"
               clearable
             />
@@ -397,9 +407,9 @@
           </el-form-item>
           <el-form-item label="字段路径">
             <div class="balance-grid balance-grid-3">
-              <el-input v-model="form.balanceAmountPath" placeholder="余额路径，如 data.balance" clearable />
-              <el-input v-model="form.balanceCurrencyPath" placeholder="币种路径，如 data.currency" clearable />
-              <el-input v-model="form.balanceCurrency" placeholder="或固定币种，如 CNY" clearable />
+              <el-input v-model="form.balanceAmountPath" class="balance-amount-input" placeholder="余额路径，如 data.balance" clearable />
+              <el-input v-model="form.balanceCurrencyPath" class="balance-currency-input" placeholder="币种路径，如 data.currency" clearable />
+              <el-input v-model="form.balanceCurrency" class="balance-currency-input" placeholder="或固定币种，如 CNY" clearable />
             </div>
             <div class="hint">余额路径必填；币种路径与固定币种二选一。支持对象点路径与数组下标。</div>
           </el-form-item>
@@ -820,7 +830,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { fmtTime } from '@/utils/format'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { CopyDocument, Search } from '@element-plus/icons-vue'
@@ -1758,15 +1768,43 @@ function buildExtra(): UpstreamExtra {
   return extra
 }
 
-/** 自定义余额配置的前端必填校验（后端仍会二次校验）。 */
-function validateBalance(): string | null {
-  if (form.balanceAdapter !== 'custom') return null
-  if (!form.balanceUrl.trim()) return '自定义余额端点缺少 URL'
-  if (!form.balanceAmountPath.trim()) return '自定义余额端点缺少余额字段路径'
-  if (!form.balanceCurrency.trim() && !form.balanceCurrencyPath.trim()) {
-    return '自定义余额端点需填币种或币种路径'
+/** 自定义余额配置的行内错误提示（后端仍会二次校验） */
+const balanceError = ref('')
+
+// 用户修改任一元数据字段后即时清除旧的校验错误
+watch(
+  () => [form.balanceUrl, form.balanceAmountPath, form.balanceCurrency, form.balanceCurrencyPath],
+  () => {
+    balanceError.value = ''
+  },
+)
+
+/** 自定义余额配置的前端必填校验（后端仍会二次校验）；失败时展开分区并聚焦字段 */
+function validateBalance(): boolean {
+  balanceError.value = ''
+  if (form.balanceAdapter !== 'custom') return true
+  let msg = ''
+  let selector = ''
+  if (!form.balanceUrl.trim()) {
+    msg = '自定义余额端点缺少 URL'
+    selector = '.balance-url-input input'
+  } else if (!form.balanceAmountPath.trim()) {
+    msg = '自定义余额端点缺少余额字段路径'
+    selector = '.balance-amount-input input'
+  } else if (!form.balanceCurrency.trim() && !form.balanceCurrencyPath.trim()) {
+    msg = '自定义余额端点需填币种或币种路径'
+    selector = '.balance-currency-input input'
   }
-  return null
+  if (!msg) return true
+  balanceOpen.value = true
+  balanceError.value = msg
+  ElMessage.warning(msg)
+  void nextTick(() => {
+    scrollToSection('up-balance')
+    // scrollToSection 会平滑滚动；聚焦用 preventScroll，避免抢滚动位置
+    document.querySelector<HTMLInputElement>(selector)?.focus({ preventScroll: true })
+  })
+  return false
 }
 
 function buildBody(): UpstreamIn {
@@ -1812,11 +1850,7 @@ async function submit(afterTest = false) {
   } catch {
     return
   }
-  const balanceError = validateBalance()
-  if (balanceError) {
-    ElMessage.warning(balanceError)
-    return
-  }
+  if (!validateBalance()) return
   saving.value = true
   lastTest.value = null
   try {
@@ -1897,6 +1931,9 @@ defineExpose({ open })
 .api-key-input {
   flex: 1;
   min-width: 0;
+}
+.balance-error {
+  margin-bottom: 12px;
 }
 .balance-grid {
   display: grid;

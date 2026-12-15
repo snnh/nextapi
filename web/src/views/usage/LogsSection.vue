@@ -24,7 +24,7 @@
           </el-button>
         </el-tooltip>
         <el-dropdown trigger="click" @command="onLogMoreCommand">
-          <el-button>
+          <el-button aria-label="更多日志操作">
             更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
           <template #dropdown>
@@ -88,14 +88,12 @@
       </el-popover>
       <el-button
         class="quick-refresh"
-        :circle="isMobile"
+        circle
         :icon="Refresh"
-        :aria-label="'刷新日志'"
-        :title="isMobile ? '刷新日志' : undefined"
+        aria-label="刷新日志"
+        title="刷新日志"
         @click="refresh"
-      >
-        <span v-if="!isMobile">刷新</span>
-      </el-button>
+      />
     </div>
 
     <!-- 日志表格 -->
@@ -122,12 +120,10 @@
             <p class="hint">时间 / 模型 / 状态 / 操作固定显示。</p>
           </div>
         </el-popover>
-        <el-tooltip
+        <HelpTip
           content="日志异步写入，最近几秒可能尚未入库。Token 列：P 输入、C 输出、Cache 缓存读；排序仅作用于当前页"
-          placement="top"
-        >
-          <el-icon class="help-icon"><QuestionFilled /></el-icon>
-        </el-tooltip>
+          aria-label="日志口径说明"
+        />
       </div>
       <el-alert
         v-if="listError && displayRows.length"
@@ -149,7 +145,7 @@
         v-loading="loading"
         class="log-table"
         size="small"
-        max-height="calc(100vh - 300px)"
+        max-height="calc(100dvh - 300px)"
         @row-click="openDetail"
       >
         <template #empty>
@@ -162,7 +158,13 @@
               <SkeletonBlock width="68px" height="13" />
             </div>
           </div>
-          <EmptyState v-else title="没有匹配的日志" description="换个时间范围或筛选条件再试" />
+          <EmptyState v-else title="没有匹配的日志" description="换个时间范围或筛选条件再试">
+            <template #actions>
+              <el-button @click="applyPreset('7d')">查看近 7 天</el-button>
+              <el-button @click="applyPreset('all')">全部时间</el-button>
+              <el-button v-if="activeLogFilterCount > 0" @click="resetAllFilters">清空筛选</el-button>
+            </template>
+          </EmptyState>
         </template>
         <el-table-column v-if="!isMobile" label="时间" width="125">
           <template #default="{ row }">
@@ -267,7 +269,15 @@
         </el-table-column>
         <el-table-column label="操作" :width="isMobile ? 56 : 60" :fixed="isMobile ? false : 'right'">
           <template #default="{ row }">
-            <el-button size="small" link type="primary" @click.stop="openDetail(row)">详情</el-button>
+            <el-button
+              size="small"
+              link
+              type="primary"
+              :aria-label="`查看请求 ${row.request_id} 详情`"
+              @click.stop="openDetail(row)"
+            >
+              详情
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -281,14 +291,18 @@
             <SkeletonBlock width="40%" height="13" />
           </div>
         </div>
-        <EmptyState v-else-if="!displayRows.length" title="没有匹配的日志" description="换个时间范围或筛选条件再试" />
+        <EmptyState v-else-if="!displayRows.length" title="没有匹配的日志" description="换个时间范围或筛选条件再试">
+          <template #actions>
+            <el-button @click="applyPreset('7d')">查看近 7 天</el-button>
+            <el-button @click="applyPreset('all')">全部时间</el-button>
+            <el-button v-if="activeLogFilterCount > 0" @click="resetAllFilters">清空筛选</el-button>
+          </template>
+        </EmptyState>
         <article
           v-for="row in displayRows"
           :key="row.request_id"
           class="log-card"
-          tabindex="0"
           @click="openDetail(row)"
-          @keydown.enter="openDetail(row)"
         >
           <div class="log-card-head">
             <el-tag effect="plain" :type="statusType(row.status)" size="small">{{ row.status }}</el-tag>
@@ -320,7 +334,15 @@
               {{ fmtTokens(row.cache_read_tokens) }}
             </span>
             <div class="spacer" />
-            <el-button size="small" link type="primary" @click.stop="openDetail(row)">详情</el-button>
+            <el-button
+              size="small"
+              link
+              type="primary"
+              :aria-label="`查看请求 ${row.request_id} 详情`"
+              @click.stop="openDetail(row)"
+            >
+              详情
+            </el-button>
           </div>
         </article>
       </div>
@@ -405,9 +427,7 @@
               <el-descriptions :column="descColumn" class="detail-desc">
                 <el-descriptions-item label="输入 Token">
                   {{ fmtTokens(detail.prompt_tokens) }}
-                  <el-tooltip content="未缓存的输入；缓存命中量见「缓存读取」" placement="top">
-                    <el-icon class="help-icon"><QuestionFilled /></el-icon>
-                  </el-tooltip>
+                  <HelpTip content="未缓存的输入；缓存命中量见「缓存读取」" aria-label="输入 Token 说明" />
                 </el-descriptions-item>
                 <el-descriptions-item label="输出 Token">{{ fmtTokens(detail.completion_tokens) }}</el-descriptions-item>
                 <el-descriptions-item label="缓存写入">{{ fmtTokens(detail.cache_write_tokens) }}</el-descriptions-item>
@@ -540,9 +560,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Delete, Download, Filter, QuestionFilled, Refresh, Setting, Sort } from '@element-plus/icons-vue'
+import { ArrowDown, Delete, Download, Filter, Refresh, Setting, Sort } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { useRoute } from 'vue-router'
 import { logApi, type LogListQuery } from '@/api'
@@ -557,6 +577,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import TablePager from '@/components/common/TablePager.vue'
+import HelpTip from '@/components/common/HelpTip.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
@@ -580,8 +601,11 @@ const {
   syncUrl,
   activeCount,
   tick,
+  rollingTick,
   resetNonce,
-  bump,
+  logFilterCount,
+  applyPreset,
+  resetSharedFilters,
 } = useUsageFilters()
 const { keys, upstreams, ensureLoaded } = useUsageOptions()
 
@@ -596,6 +620,11 @@ const advancedFilterCount = computed(
 const quickMoreOpen = ref(false)
 /** 日志区实际生效的条件总数（共享 + 专属） */
 const activeLogFilterCount = computed(() => activeCount.value + advancedFilterCount.value)
+// 顶部筛选条的「重置」与条件数需要覆盖日志专属条件
+watch(advancedFilterCount, (n) => (logFilterCount.value = n), { immediate: true })
+onBeforeUnmount(() => {
+  logFilterCount.value = 0
+})
 
 /** 移动端筛选摘要：一行说清当前条件，避免只剩一个光秃秃的「筛选」按钮 */
 const activeSummary = computed(() => {
@@ -840,17 +869,25 @@ function applyLocalFilters() {
   else loadLogs()
 }
 
-/** 「更多」浮层里的应用：共享条件走广播，专属条件随 tick 一起生效 */
+/** 「更多」浮层里的应用：只应用日志专属条件，不触发统计段重载 */
 function applyQuickFilters() {
   quickMoreOpen.value = false
-  bump()
+  applyLocalFilters()
 }
 
 function resetLogFilters() {
   quickMoreOpen.value = false
   requestId.value = ''
   statusStr.value = ''
-  bump()
+  applyLocalFilters()
+}
+
+/** 空态「清空筛选」：共享条件与日志专属条件一起清空（共享条件变化后自动重载） */
+function resetAllFilters() {
+  resetSharedFilters()
+  quickMoreOpen.value = false
+  requestId.value = ''
+  statusStr.value = ''
 }
 
 // 全局「重置」：同步清空日志专属条件（共享广播会负责重载）
@@ -896,6 +933,16 @@ watch(tick, () => {
   if (tick.value === lastTick) return
   lastTick = tick.value
   resetPage()
+  syncQueryToUrl()
+  if (cursorMode.value) loadCursorFirstPage()
+  else loadLogs()
+})
+
+/** 滚动区间推进（今日每分钟 / 切回页面）→ 保留当前页重载，不把分页打回第 1 页 */
+let lastRollingTick = rollingTick.value
+watch(rollingTick, () => {
+  if (rollingTick.value === lastRollingTick) return
+  lastRollingTick = rollingTick.value
   syncQueryToUrl()
   if (cursorMode.value) loadCursorFirstPage()
   else loadLogs()
@@ -1094,10 +1141,9 @@ async function confirmCleanup() {
     cleanupExecuting.value = false
   }
 }
-/** 供 /usage 页头「刷新全部」调用：兼容分页与游标两种模式 */
+/** 供 /usage 页头「刷新全部」调用：保留当前页，兼容分页与游标两种模式 */
 async function refresh() {
   refreshRollingRange(false)
-  resetPage()
   syncQueryToUrl()
   if (cursorMode.value) await loadCursorFirstPage()
   else await loadLogs()

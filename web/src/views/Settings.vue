@@ -81,20 +81,31 @@
 
     <!-- 宽屏双栏 / 窄屏详情；v-if 控制首次挂载，v-show 保留返回列表后的未保存状态 -->
     <div v-if="contentMounted" v-show="showContent" class="settings-layout" :class="{ 'is-wide': isWide }">
-      <SettingsNav
-        v-if="isWide"
-        class="settings-side"
-        :items="navItems"
-        :active="activeTab"
-        @select="onNavSelect"
-      />
+      <div v-if="isWide" class="settings-side">
+        <el-input
+          v-model="keyword"
+          class="settings-side-search"
+          clearable
+          :prefix-icon="Search"
+          placeholder="搜索设置分类"
+          aria-label="搜索设置分类"
+        />
+        <SettingsNav
+          v-if="filteredNavItems.length"
+          :items="filteredNavItems"
+          :active="activeTab"
+          @select="onNavSelect"
+        />
+        <EmptyState
+          v-else
+          title="没有匹配的设置"
+          description="换个关键词，或清空搜索查看全部分类。"
+          :icon="Search"
+        />
+      </div>
 
       <div class="settings-content">
-        <div
-          v-if="isWide || !isMobile || (activeTab === 'runtime' && runtimeDirty > 0)"
-          class="settings-detail-head"
-          :class="{ 'is-wide': isWide }"
-        >
+        <div class="settings-detail-head" :class="{ 'is-wide': isWide }">
           <!-- 手机：返回在顶栏；这里只在运行参数有未保存修改时提示。平板保留返回 + 刷新 -->
           <div v-if="!isWide" class="settings-detail-bar" :class="{ 'is-mobile': isMobile }">
             <el-button v-if="!isMobile" class="settings-back" link :icon="ArrowLeft" @click="goHome">
@@ -110,14 +121,15 @@
               未保存 {{ runtimeDirty }}
             </el-tag>
             <el-button
-              v-if="!isMobile"
               :icon="Refresh"
               :loading="settingsLoading"
-              circle
+              :circle="!isMobile"
               title="刷新设置"
               aria-label="刷新设置"
               @click="refreshSettings"
-            />
+            >
+              <span v-if="isMobile">刷新设置</span>
+            </el-button>
           </div>
 
           <div v-if="!isMobile" class="settings-detail-title">
@@ -149,10 +161,10 @@
           />
         </div>
         <div v-if="visited.has('proxy')" v-show="activeTab === 'proxy'">
-          <ProxyPanel :settings="settings" />
+          <ProxyPanel :settings="settings" @goto-runtime="gotoRuntime" />
         </div>
         <div v-if="visited.has('update')" v-show="activeTab === 'update'">
-          <UpdateCheckPanel :settings="settings" />
+          <UpdateCheckPanel :settings="settings" @goto-runtime="gotoRuntime" />
         </div>
         <div v-if="visited.has('audit')" v-show="activeTab === 'audit'">
           <AuditPanel />
@@ -488,6 +500,11 @@ async function switchTab(name: TabName): Promise<boolean> {
   return true
 }
 
+/** 从代理/更新检查面板直达运行参数 */
+function gotoRuntime() {
+  void onNavSelect('runtime')
+}
+
 /** 选择分类：窄屏列表 → 详情，宽屏只切换右侧内容 */
 async function onNavSelect(name: string) {
   if (!(TAB_NAMES as readonly string[]).includes(name)) return
@@ -647,7 +664,13 @@ onMounted(() => {
 }
 
 .settings-side {
+  position: sticky;
+  top: 16px;
   min-width: 0;
+}
+.settings-side :deep(.settings-nav.is-wide) {
+  position: static;
+  top: auto;
 }
 
 .settings-content {
@@ -686,7 +709,13 @@ onMounted(() => {
 }
 
 .settings-detail-bar.is-mobile {
-  justify-content: flex-start;
+  justify-content: space-between;
+}
+.settings-detail-bar.is-mobile > .el-button {
+  margin-left: auto;
+}
+.settings-side-search {
+  margin-bottom: var(--nx-space-3);
 }
 
 .settings-detail-title {

@@ -9,8 +9,27 @@
     @closed="reset"
   >
     <el-steps :active="step" align-center finish-status="success" class="steps">
-      <el-step title="选择供应商" />
-      <el-step title="填写凭证" />
+      <el-step title="选择供应商">
+        <template #title>
+          <button
+            v-if="step > 0 && !hasProvisioned"
+            type="button"
+            class="step-link"
+            @click="goStep(0)"
+          >
+            选择供应商
+          </button>
+          <span v-else>选择供应商</span>
+        </template>
+      </el-step>
+      <el-step title="填写凭证">
+        <template #title>
+          <button v-if="step === 2" type="button" class="step-link" @click="goStep(1)">
+            填写凭证
+          </button>
+          <span v-else>填写凭证</span>
+        </template>
+      </el-step>
       <el-step title="连通与模型" />
     </el-steps>
 
@@ -63,6 +82,14 @@
 
     <!-- 2. 填写凭证 -->
     <el-form v-else-if="step === 1" label-width="100px" class="step-body" @submit.prevent>
+      <el-alert
+        v-if="hasProvisioned"
+        type="info"
+        :closable="false"
+        show-icon
+        class="re-edit-hint"
+        title="上游已创建：可修改名称或凭证后重新测试；域名与供应商需重新接入才能更换。"
+      />
       <el-form-item label="供应商">
         <div class="hint">
           {{ picked?.display_name }}（{{ picked?.kind }}）
@@ -117,7 +144,7 @@
         />
       </el-form-item>
       <el-form-item v-if="domainChoices.length > 1" label="接入域名">
-        <el-radio-group v-model="domainMode">
+        <el-radio-group v-model="domainMode" :disabled="hasProvisioned">
           <el-radio-button v-for="d in domainChoices" :key="d.value" :value="d.value">
             {{ d.label }}
           </el-radio-button>
@@ -127,13 +154,14 @@
         <el-form-item label="Workspace ID" required>
           <el-input
             v-model="workspaceId"
+            :disabled="hasProvisioned"
             placeholder="如 llm-xxxxxx（控制台「业务空间详情」或 API Key 弹窗的 API Host）"
             autocomplete="off"
             clearable
           />
         </el-form-item>
         <el-form-item label="地域" required>
-          <el-select class="w-full" v-model="region">
+          <el-select class="w-full" v-model="region" :disabled="hasProvisioned">
             <el-option
               v-for="r in workspaceDomain?.regions ?? []"
               :key="r.id"
@@ -183,9 +211,13 @@
         <div class="hint">
           {{
             isOauth && !apiKey.trim()
-              ? '上游已创建，但尚未绑定凭证。请先在「上游」列表完成 Devin 授权，再测试连通性并拉取模型。'
-              : '上游已创建，可稍后到列表页修改凭证或重试连通测试。'
+              ? '上游已创建，但尚未绑定凭证。返回填写凭证完成 Devin 授权后再测试。'
+              : '上游已创建，可返回修改凭证后重试，或稍后到列表页处理。'
           }}
+        </div>
+        <div class="test-actions">
+          <el-button size="small" :loading="testing" @click="retryTest">重试连通测试</el-button>
+          <el-button size="small" @click="goStep(1)">返回修改凭证</el-button>
         </div>
       </el-alert>
 
@@ -257,8 +289,11 @@
         <el-button type="primary" :disabled="!picked" @click="step = 1">下一步</el-button>
       </template>
       <template v-else-if="step === 1">
-        <el-button @click="step = 0">上一步</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">接入并测试</el-button>
+        <el-button v-if="!hasProvisioned" @click="step = 0">上一步</el-button>
+        <el-button v-else @click="step = 2">返回结果</el-button>
+        <el-button type="primary" :loading="submitting" @click="submit">
+          {{ hasProvisioned ? '保存并重新测试' : '接入并测试' }}
+        </el-button>
       </template>
       <template v-else>
         <el-button @click="finish">完成</el-button>
@@ -329,6 +364,9 @@ watch(step, (v) => {
 })
 const conflict = ref(false)
 const result = ref<ProvisionResp | null>(null)
+/** 上游已创建（step 2 之前已成功 provision）：再次回到凭证步骤时走更新而非新建 */
+const hasProvisioned = computed(() => !!result.value?.upstream?.id)
+const testing = ref(false)
 
 // —— 接入域名（共享 / 统一域名 / 业务空间专属域名；预设未声明时不展示选择器）——
 type DomainMode = 'shared' | 'unified' | 'workspace'
@@ -551,6 +589,7 @@ function reset() {
   name.value = ''
   apiKey.value = ''
   submitting.value = false
+  testing.value = false
   conflict.value = false
   result.value = null
   models.value = []
@@ -560,6 +599,35 @@ function reset() {
   devinPkce.value = null
   devinCode.value = ''
   initDomain(null)
+}
+
+/** 步骤条回退：只允许回到已完成的步骤；已创建上游后不能回到选择供应商 */
+function goStep(target: number) {
+  if (target >= step.value) return
+  if (target === 0 && hasProvisioned.value) return
+  step.value = target
+}
+
+/** 重试连通测试（上游已存在）：成功后刷新模型列表 */
+async function retryTest() {
+  if (!upstreamId.value || testing.value) return
+  testing.value = true
+  try {
+    const test = await upstreamApi.test(upstreamId.value)
+    if (result.value) result.value = { ...result.value, test }
+    if (test.ok) {
+      ElMessage.success('连通测试通过')
+      if ((!isOauth.value || apiKey.value.trim()) && (!models.value.length || modelsErr.value)) {
+        await fetchModels()
+      }
+    } else {
+      ElMessage.warning('连通测试未通过')
+    }
+  } catch (e) {
+    ElMessage.error(errMsg(e))
+  } finally {
+    testing.value = false
+  }
 }
 
 /** 接入：创建上游 + 自动连通测试，成功后自动进入模型发现 */
@@ -587,6 +655,39 @@ async function submit() {
   }
   submitting.value = true
   conflict.value = false
+  // 已创建过上游：只更新名称/凭证并重新测试，避免重复创建
+  if (hasProvisioned.value) {
+    try {
+      await upstreamApi.update(upstreamId.value, {
+        name: name.value.trim(),
+        ...(apiKey.value.trim() ? { api_key: apiKey.value.trim() } : {}),
+      })
+      const test = await upstreamApi.test(upstreamId.value)
+      if (result.value) result.value = { ...result.value, test }
+      dirty.disarm()
+      emit('saved')
+      if (test.ok) {
+        ElMessage.success('已更新并测试通过')
+        if ((!isOauth.value || apiKey.value.trim()) && (!models.value.length || modelsErr.value)) {
+          await fetchModels()
+        }
+      } else {
+        ElMessage.warning('已更新，但连通测试未通过')
+      }
+      step.value = 2
+    } catch (e) {
+      const msg = errMsg(e)
+      if (msg.includes('已存在')) {
+        conflict.value = true
+        ElMessage.warning('名称已存在，请修改名称后重试')
+      } else {
+        ElMessage.error(msg)
+      }
+    } finally {
+      submitting.value = false
+    }
+    return
+  }
   try {
     const body: ProvisionReq = {
       api_key: apiKey.value.trim(),
@@ -700,6 +801,31 @@ function gotoRoutes() {
 }
 .steps {
   margin-bottom: 18px;
+}
+.step-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--nx-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.step-link:hover {
+  text-decoration: underline;
+}
+.step-link:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.re-edit-hint {
+  margin-bottom: 12px;
+}
+.test-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
 }
 .step-body {
   min-height: 220px;

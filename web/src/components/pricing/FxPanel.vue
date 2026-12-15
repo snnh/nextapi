@@ -31,8 +31,9 @@
           :min="0"
           :precision="6"
           :controls="false"
+          aria-label="USD 到 CNY 手动汇率"
           placeholder="输入汇率数值"
-          />
+        />
       </div>
       <div class="manual-row">
         <span class="manual-pair">CNY → USD</span>
@@ -42,8 +43,9 @@
           :min="0"
           :precision="6"
           :controls="false"
+          aria-label="CNY 到 USD 手动汇率"
           placeholder="输入汇率数值"
-          />
+        />
       </div>
       <div class="manual-actions">
         <el-button type="primary" :loading="saving" @click="saveManual">保存</el-button>

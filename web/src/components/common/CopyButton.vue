@@ -57,8 +57,8 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 839px) {
   .copy-button {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
   }
 }
 </style>

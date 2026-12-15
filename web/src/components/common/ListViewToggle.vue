@@ -85,11 +85,13 @@ function select(mode: ListViewMode) {
 
 @media (max-width: 839px) {
   .view-toggle {
-    height: 36px;
+    height: auto;
+    padding: 2px;
     margin-left: auto;
   }
   .view-toggle__btn {
-    width: 31px;
+    width: 40px;
+    height: 40px;
   }
 }
 </style>

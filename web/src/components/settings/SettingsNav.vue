@@ -291,9 +291,14 @@ const groups = computed(() => {
   max-width: 42%;
 }
 
-/* 侧栏以导航为主：状态留在手机列表里，避免挤掉分类说明 */
+/* 宽屏侧栏：常规状态省略，未保存/未启用等警示状态保留圆点提示 */
 .is-wide .set-status {
   display: none;
+}
+.is-wide .set-status.tone-warning,
+.is-wide .set-status.tone-danger {
+  display: inline-flex;
+  max-width: 88px;
 }
 
 @media (max-width: 599px) {

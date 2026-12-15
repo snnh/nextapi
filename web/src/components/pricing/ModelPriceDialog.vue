@@ -2,21 +2,21 @@
   <el-dialog
     v-model="visible"
     title="按模型定价"
-    class="dlg-wide long-form"
+    class="dlg-wide long-form model-price-dialog"
     :close-on-click-modal="false"
     destroy-on-close
     top="4vh"
     :before-close="dirtyGuard.confirmClose"
   >
-    <el-form label-position="top" @submit.prevent>
+    <el-form ref="formRef" label-position="top" :model="formModel" :rules="rules" @submit.prevent>
       <div class="head-grid">
-        <el-form-item label="上游" required>
-          <el-select class="w-full" v-model="upstreamId" filterable placeholder="请选择上游" @change="onPairChange">
+        <el-form-item label="上游" prop="upstreamId">
+          <el-select class="w-full" v-model="upstreamId" filterable placeholder="请选择上游" @change="onPairChange(true)">
             <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
           </el-select>
         </el-form-item>
-        <el-form-item label="模型 ID" required>
-          <el-input v-model="modelId" placeholder="如 gpt-4o / gemini-2.0-flash" clearable @blur="onPairChange">
+        <el-form-item label="模型 ID" prop="modelId">
+          <el-input v-model="modelId" placeholder="如 gpt-4o / gemini-2.0-flash" clearable @blur="onPairChange(true)">
             <template #suffix>
               <el-icon v-if="existingLoading" class="spin-icon"><Loading /></el-icon>
             </template>
@@ -65,15 +65,30 @@
 
       <!-- 四种 token 计价单位卡片 -->
       <div class="unit-grid">
-        <div v-for="u in units" :key="u.unit" class="unit-card" :class="{ off: !u.enabled }">
+        <div
+          v-for="u in units"
+          :key="u.unit"
+          class="unit-card"
+          :class="{ off: !u.enabled, 'has-error': !!unitErrors[u.unit] }"
+          :data-unit="u.unit"
+        >
           <div class="unit-head">
             <span class="unit-title">{{ UNIT_LABEL(u.unit) }}</span>
-            <el-switch v-model="u.enabled" />
+            <el-switch v-model="u.enabled" :aria-label="`按${UNIT_LABEL(u.unit)}计价`" />
           </div>
           <div v-if="u.enabled" class="unit-body">
+            <div v-if="unitErrors[u.unit]" class="unit-error" role="alert">{{ unitErrors[u.unit] }}</div>
             <div class="unit-row">
               <span class="unit-label">单价</span>
-              <el-input-number class="w-200" v-model="u.base_price" :min="0" :precision="10" :controls="false" placeholder="必填" />
+              <el-input-number
+                class="w-200"
+                v-model="u.base_price"
+                :min="0"
+                :precision="10"
+                :controls="false"
+                placeholder="必填"
+                @change="clearUnitError(u.unit)"
+              />
               <span class="hint">每 1M token（{{ currency }}）</span>
             </div>
             <el-collapse class="unit-segs">
@@ -85,7 +100,9 @@
               </el-collapse-item>
             </el-collapse>
           </div>
-          <div v-else class="unit-off hint">不计价</div>
+          <div v-else class="unit-off hint">
+            {{ u.existingId ? '不计价（保存后删除该单位规则）' : '不计价' }}
+          </div>
         </div>
       </div>
     </el-form>
@@ -98,8 +115,8 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, nextTick, reactive, ref } from 'vue'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import { pricingApi } from '@/api'
 import { errMsg } from '@/api/http'
@@ -132,6 +149,23 @@ const modelId = ref('')
 const currency = ref<StatsCurrency>('CNY')
 const contextBasis = ref('prompt_tokens')
 const suggestGroups = ref<SuggestGroup[]>([])
+const formRef = ref<FormInstance>()
+
+/** 表单校验模型：上游与模型 ID 必填，错误在字段下方行内提示 */
+const formModel = computed(() => ({ upstreamId: upstreamId.value, modelId: modelId.value }))
+const rules: FormRules = {
+  upstreamId: [{ required: true, message: '请选择上游', trigger: 'change' }],
+  modelId: [{ required: true, message: '请输入模型 ID', trigger: 'blur' }],
+}
+/** 各计价单位的行内错误（启用但单价缺失/≤0） */
+const unitErrors = reactive<Partial<Record<PriceUnit, string>>>({})
+
+function clearUnitError(unit: PriceUnit) {
+  unitErrors[unit] = ''
+}
+function clearAllUnitErrors() {
+  for (const u of TOKEN_UNITS) unitErrors[u] = ''
+}
 
 function blankUnits(): UnitState[] {
   return TOKEN_UNITS.map((u) => ({ unit: u, enabled: false, base_price: null, segments: [], existingId: null }))
@@ -161,13 +195,14 @@ function dialogSnapshot() {
   }
 }
 
-async function loadExisting() {
-  if (!upstreamId.value || !modelId.value.trim()) return
+async function loadExisting(notify = false): Promise<number> {
+  if (!upstreamId.value || !modelId.value.trim()) return 0
   existingLoading.value = true
+  let loaded = 0
   try {
-    const rules = await pricingApi.list(upstreamId.value, modelId.value.trim())
+    const found = await pricingApi.list(upstreamId.value, modelId.value.trim())
     for (const u of units) {
-      const hit = rules.find((r) => r.unit === u.unit)
+      const hit = found.find((r) => r.unit === u.unit)
       if (hit) {
         u.existingId = hit.id
         u.enabled = hit.enabled
@@ -175,15 +210,20 @@ async function loadExisting() {
         u.segments = (hit.segments ?? []).map(priceToSegForm)
         currency.value = hit.currency
         contextBasis.value = hit.context_basis || 'prompt_tokens'
+        loaded += 1
       } else {
         u.existingId = null
       }
+    }
+    if (notify && loaded > 0) {
+      ElMessage.info(`已载入该模型已有的 ${loaded} 条价格规则（未保存的编辑已按已存规则覆盖）`)
     }
   } catch (e) {
     ElMessage.error(errMsg(e))
   } finally {
     existingLoading.value = false
   }
+  return loaded
 }
 
 async function loadSuggest() {
@@ -198,8 +238,8 @@ async function loadSuggest() {
 }
 
 // 上游/模型变化（失焦时）：先回填已有规则，再取参考，最后重打脏基线
-async function onPairChange() {
-  await loadExisting()
+async function onPairChange(notify = false) {
+  await loadExisting(notify)
   loadSuggest()
   dirtyGuard.snapshot()
 }
@@ -230,6 +270,7 @@ function adoptGroup(g: SuggestGroup, unit: string) {
 
 function open(prefill?: { upstream_id?: string; model_id?: string }) {
   dirtyGuard.disarm()
+  clearAllUnitErrors()
   upstreamId.value = prefill?.upstream_id ?? ''
   modelId.value = prefill?.model_id ?? ''
   currency.value = 'CNY'
@@ -237,6 +278,7 @@ function open(prefill?: { upstream_id?: string; model_id?: string }) {
   suggestGroups.value = []
   units.splice(0, units.length, ...blankUnits())
   visible.value = true
+  nextTick(() => formRef.value?.clearValidate())
   if (upstreamId.value && modelId.value) {
     onPairChange()
   } else {
@@ -253,13 +295,27 @@ function onCancel() {
 }
 
 async function submit() {
-  if (saving.value) return
-  if (!upstreamId.value) return ElMessage.warning('请选择上游')
-  if (!modelId.value.trim()) return ElMessage.warning('请输入模型 ID')
+  if (saving.value || !formRef.value) return
+  try {
+    await formRef.value.validate()
+  } catch {
+    return
+  }
+  clearAllUnitErrors()
+  let firstUnitError: PriceUnit | null = null
   for (const u of units) {
     if (u.enabled && (u.base_price === null || Number.isNaN(Number(u.base_price)) || u.base_price <= 0)) {
-      return ElMessage.warning(`「${UNIT_LABEL(u.unit)}」已启用，请填写大于 0 的单价`)
+      unitErrors[u.unit] = '已启用，请填写大于 0 的单价'
+      if (!firstUnitError) firstUnitError = u.unit
     }
+  }
+  if (firstUnitError) {
+    ElMessage.warning('请为已启用的计价单位填写大于 0 的单价')
+    await nextTick()
+    const card = document.querySelector(`.model-price-dialog .unit-card[data-unit="${firstUnitError}"]`)
+    card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    card?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
+    return
   }
 
   // #11：本次保存不会产生任何创建/更新/删除 → 提示而非静默成功
@@ -397,6 +453,16 @@ defineExpose({ open })
 .unit-off {
   padding: 10px 0 4px;
   text-align: center;
+}
+.unit-error {
+  margin: 0 0 6px;
+  color: var(--nx-danger);
+  font-size: var(--nx-font-caption);
+  line-height: 1.4;
+}
+.unit-card.has-error {
+  border-color: var(--nx-danger-border);
+  box-shadow: 0 0 0 1px var(--nx-danger-border);
 }
 /* 模型 ID 输入框 suffix 局部加载旋转图标 */
 .spin-icon {
