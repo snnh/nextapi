@@ -918,6 +918,11 @@ struct ImportRow {
 #[derive(Debug, Clone, Serialize)]
 struct FailedRow {
     index: usize,
+    /// 文件条目的上游名 / 模型名（便于前端定位到具体条目）
+    upstream: String,
+    model_id: String,
+    /// 校验失败的具体计价单位；整条无可用价格项或上游不存在时为 None
+    unit: Option<String>,
     reason: String,
 }
 
@@ -1075,6 +1080,9 @@ fn analyze_import(
         let Some(up_id) = upstream_ids.get(&item.upstream).copied() else {
             failed.push(FailedRow {
                 index: idx,
+                upstream: item.upstream.clone(),
+                model_id: item.model_id.clone(),
+                unit: None,
                 reason: format!("上游不存在: {}", item.upstream),
             });
             continue;
@@ -1083,24 +1091,34 @@ fn analyze_import(
         if frags.is_empty() {
             failed.push(FailedRow {
                 index: idx,
+                upstream: item.upstream.clone(),
+                model_id: item.model_id.clone(),
+                unit: None,
                 reason: "无可导入的价格项".into(),
             });
             continue;
         }
         // 校验每个候选行；任一失败 → 整条失败。
         let mut valid: Vec<ImportRow> = Vec::new();
-        let mut bad: Option<String> = None;
+        let mut bad: Option<(String, String)> = None;
         for f in frags {
+            let unit = f.unit.clone();
             match validate_row(f) {
                 Ok(v) => valid.push(v),
                 Err(reason) => {
-                    bad = Some(reason);
+                    bad = Some((unit, reason));
                     break;
                 }
             }
         }
-        if let Some(reason) = bad {
-            failed.push(FailedRow { index: idx, reason });
+        if let Some((unit, reason)) = bad {
+            failed.push(FailedRow {
+                index: idx,
+                upstream: item.upstream.clone(),
+                model_id: item.model_id.clone(),
+                unit: Some(unit),
+                reason,
+            });
             continue;
         }
         let keys: Vec<IdemKey> = valid

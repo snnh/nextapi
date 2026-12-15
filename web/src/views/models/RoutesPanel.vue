@@ -41,6 +41,19 @@
       </template>
 
       <template v-else>
+        <el-input
+          v-model="routeKeyword"
+          class="w-200"
+          placeholder="搜索模型 / 上游"
+          clearable
+          :prefix-icon="Search"
+        />
+        <el-select v-model="routeStatusFilter" class="filter-select" aria-label="路由状态">
+          <el-option label="全部状态" value="all" />
+          <el-option label="已启用" value="enabled" />
+          <el-option label="已停用" value="disabled" />
+          <el-option label="未保存改动" value="dirty" />
+        </el-select>
         <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
         <el-button :icon="Refresh" @click="refresh">刷新</el-button>
         <el-button @click="discardLocal">放弃改动</el-button>
@@ -85,7 +98,7 @@
             <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
           </template>
         </EmptyState>
-        <article v-for="row in filteredOverviewRows" :key="row.model" class="route-card">
+        <article v-for="row in pagedOverviewRows" :key="row.model" class="route-card">
           <div class="route-card-head">
             <CopyText :text="row.model" :truncate="26" />
             <el-tag v-if="row.wildcard" size="small" type="warning" effect="plain">通配</el-tag>
@@ -113,7 +126,7 @@
         </article>
       </div>
 
-      <el-table v-else :data="filteredOverviewRows" v-loading="pageLoading" size="small">
+      <el-table v-else :data="pagedOverviewRows" v-loading="pageLoading" size="small">
         <template #empty>
           <EmptyState :title="modelsEmptyTitle" :description="modelsEmptyText">
             <template #actions>
@@ -220,18 +233,26 @@
           </template>
         </el-table-column>
       </el-table>
+      <TablePager
+        v-if="filteredOverviewRows.length"
+        v-model:page="modelsPage"
+        v-model:size="modelsPageSize"
+        :total="filteredOverviewRows.length"
+        :page-sizes="[10, 20, 50]"
+      />
     </el-card>
 
     <!-- ===== 路由视图：现有编辑表格 ===== -->
     <el-card v-else-if="!listError" shadow="never" class="section-card">
       <!-- 手机：路由草稿卡片，保留启用、编辑与删除 -->
       <div v-if="showCards" v-loading="pageLoading" class="route-cards">
-        <EmptyState v-if="!drafts.length" title="还没有路由" description="点击「新增路由」创建第一条路由。">
+        <EmptyState v-if="!filteredRoutes.length" :title="routesEmptyTitle" :description="routesEmptyDesc">
           <template #actions>
+            <el-button v-if="hasRouteFilter" @click="clearRouteFilters">清空筛选</el-button>
             <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
           </template>
         </EmptyState>
-        <article v-for="(row, index) in drafts" :key="row.id ?? 'draft-' + index" class="route-card">
+        <article v-for="row in pagedRoutes" :key="rowKey(row)" class="route-card">
           <div class="route-card-head">
             <CopyText :text="row.model_pattern" :truncate="24" />
             <el-tag v-if="row.managed_by === 'auto'" size="small" type="primary" effect="plain">自动</el-tag>
@@ -250,15 +271,20 @@
           </div>
           <div class="route-card-foot">
             <span class="spacer" />
-            <el-button size="small" @click="openEdit(index)">编辑</el-button>
-            <el-button size="small" type="danger" @click="removeRow(index)">删除</el-button>
+            <el-button size="small" @click="openEditRoute(row)">编辑</el-button>
+            <el-button size="small" type="danger" @click="removeRouteRow(row)">删除</el-button>
           </div>
         </article>
       </div>
 
-      <el-table v-else :data="drafts" size="small">
+      <el-table v-else :data="pagedRoutes" size="small">
         <template #empty>
-          <EmptyState title="还没有路由" description="点击「新增路由」创建第一条路由。" />
+          <EmptyState :title="routesEmptyTitle" :description="routesEmptyDesc">
+            <template #actions>
+              <el-button v-if="hasRouteFilter" @click="clearRouteFilters">清空筛选</el-button>
+              <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
+            </template>
+          </EmptyState>
         </template>
 
         <el-table-column
@@ -323,13 +349,13 @@
           :width="isNarrow ? 80 : 120"
           :fixed="isNarrow ? false : 'right'"
         >
-          <template #default="{ $index, row }">
+          <template #default="{ row }">
             <el-dropdown
               v-if="isNarrow"
               trigger="click"
-              @command="(c: string) => onRowAction(c, $index, row)"
+              @command="(c: string) => onRowAction(c, row)"
             >
-              <el-button size="small">
+              <el-button size="small" :aria-label="`路由操作 ${row.model_pattern}`">
                 操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
               </el-button>
               <template #dropdown>
@@ -340,12 +366,19 @@
               </template>
             </el-dropdown>
             <template v-else>
-              <el-button size="small" link type="primary" @click="openEdit($index)">编辑</el-button>
-              <el-button size="small" link type="danger" @click="removeRow($index)">删除</el-button>
+              <el-button size="small" link type="primary" @click="openEditRoute(row)">编辑</el-button>
+              <el-button size="small" link type="danger" @click="removeRouteRow(row)">删除</el-button>
             </template>
           </template>
         </el-table-column>
       </el-table>
+      <TablePager
+        v-if="filteredRoutes.length"
+        v-model:page="routesPage"
+        v-model:size="routesPageSize"
+        :total="filteredRoutes.length"
+        :page-sizes="[10, 20, 50]"
+      />
       <div class="hint table-note">
         重试、熔断、锁定上游与排序在「编辑」弹窗中设置；列表只显示常用参数。
       </div>
@@ -467,6 +500,7 @@ import ModelDetailDrawer from '@/components/models/ModelDetailDrawer.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
+import TablePager from '@/components/common/TablePager.vue'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
@@ -512,8 +546,29 @@ const drafts = ref<RouteRow[]>([])
 const { isMobile: isNarrow, isCompact, isTablet, isDense } = useBreakpoint()
 const { viewMode: listView, isCard: showCards } = useListView('routes')
 
+/** 草稿行在本地副本中的下标（分页/筛选后的编辑与删除仍作用于原列表） */
+function routeIndexOf(row: RouteRow): number {
+  return drafts.value.indexOf(row)
+}
+
+function rowKey(row: RouteRow): string {
+  return row.id ?? `draft-${routeIndexOf(row)}`
+}
+
+function openEditRoute(row: RouteRow) {
+  const index = routeIndexOf(row)
+  if (index >= 0) openEdit(index)
+}
+
+function removeRouteRow(row: RouteRow) {
+  const index = routeIndexOf(row)
+  if (index >= 0) void removeRow(index)
+}
+
 /** 窄屏操作列下拉菜单分发（桌面端仍是行内按钮） */
-function onRowAction(command: string, index: number, _row: RouteRow) {
+function onRowAction(command: string, row: RouteRow) {
+  const index = routeIndexOf(row)
+  if (index < 0) return
   if (command === 'edit') openEdit(index)
   else if (command === 'delete') removeRow(index)
 }
@@ -564,6 +619,78 @@ const filteredOverviewRows = computed(() => {
       r.aliases.some((a) => a.alias.toLowerCase().includes(kw)),
   )
 })
+
+/** 模型视图分页 */
+const modelsPage = ref(1)
+const modelsPageSize = ref(20)
+const pagedOverviewRows = computed(() => {
+  const maxPage = Math.max(1, Math.ceil(filteredOverviewRows.value.length / modelsPageSize.value))
+  const current = Math.min(Math.max(modelsPage.value, 1), maxPage)
+  const start = (current - 1) * modelsPageSize.value
+  return filteredOverviewRows.value.slice(start, start + modelsPageSize.value)
+})
+watch([modelKeyword, modelsPageSize], () => {
+  modelsPage.value = 1
+})
+watch(
+  () => filteredOverviewRows.value.length,
+  (n) => {
+    const maxPage = Math.max(1, Math.ceil(n / modelsPageSize.value))
+    if (modelsPage.value > maxPage) modelsPage.value = maxPage
+  },
+)
+
+// —— 路由配置视图筛选 / 分页 ——
+type RouteStatusFilter = 'all' | 'enabled' | 'disabled' | 'dirty'
+const routeKeyword = ref('')
+const routeStatusFilter = ref<RouteStatusFilter>('all')
+const hasRouteFilter = computed(
+  () => routeKeyword.value.trim() !== '' || routeStatusFilter.value !== 'all',
+)
+const filteredRoutes = computed(() => {
+  const kw = routeKeyword.value.trim().toLowerCase()
+  return drafts.value.filter((row) => {
+    if (kw) {
+      const hay = [row.model_pattern, row.upstreamName, row.override_model ?? '']
+        .join(' ')
+        .toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    if (routeStatusFilter.value === 'enabled') return !!row.enabled
+    if (routeStatusFilter.value === 'disabled') return !row.enabled
+    if (routeStatusFilter.value === 'dirty') return isRowDirty(row)
+    return true
+  })
+})
+const routesPage = ref(1)
+const routesPageSize = ref(20)
+const pagedRoutes = computed(() => {
+  const maxPage = Math.max(1, Math.ceil(filteredRoutes.value.length / routesPageSize.value))
+  const current = Math.min(Math.max(routesPage.value, 1), maxPage)
+  const start = (current - 1) * routesPageSize.value
+  return filteredRoutes.value.slice(start, start + routesPageSize.value)
+})
+watch([routeKeyword, routeStatusFilter, routesPageSize], () => {
+  routesPage.value = 1
+})
+watch(
+  () => filteredRoutes.value.length,
+  (n) => {
+    const maxPage = Math.max(1, Math.ceil(n / routesPageSize.value))
+    if (routesPage.value > maxPage) routesPage.value = maxPage
+  },
+)
+const routesEmptyTitle = computed(() => {
+  if (hasRouteFilter.value) return '没有匹配的路由'
+  return '还没有路由'
+})
+const routesEmptyDesc = computed(() =>
+  hasRouteFilter.value ? '调整关键词或状态筛选后再试。' : '点击「新增路由」创建第一条路由。',
+)
+function clearRouteFilters() {
+  routeKeyword.value = ''
+  routeStatusFilter.value = 'all'
+}
 
 const modelsEmptyTitle = computed(() =>
   modelKeyword.value.trim() ? '没有匹配的模型' : '还没有模型',

@@ -20,6 +20,7 @@
     </div>
 
     <!-- ② 请求日志：进入视口前 200px 才挂载，避免首屏并发全部请求 -->
+    <p class="sr-only" aria-live="polite" role="status">{{ drillAnnouncement }}</p>
     <div id="usage-logs" ref="logsAnchor" class="usage-section">
       <LogsSection v-if="logsReady" ref="logsRef" />
       <div v-else class="lazy-block">
@@ -45,11 +46,13 @@ const logsRef = ref<InstanceType<typeof LogsSection> | null>(null)
 const logsAnchor = ref<HTMLElement | null>(null)
 const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnchor)
 const route = useRoute()
-const { rangePreset, refreshRollingRange, syncFromRouteOnEnter } = useUsageFilters()
+const { rangePreset, model, refreshRollingRange, syncFromRouteOnEnter } = useUsageFilters()
 // 进入页面先按 URL 恢复共享条件；无 query 时回落默认，避免沿用上次离开时的筛选
 syncFromRouteOnEnter()
 
 const refreshing = ref(false)
+/** 钻取 / 深链定位日志段时的读屏播报 */
+const drillAnnouncement = ref('')
 /** 页头刷新状态说明：明确自动刷新只作用于「今日」滚动区间 */
 const autoRefreshHint = computed(() =>
   rangePreset.value === 'today' ? '今日数据每 60 秒自动更新' : '刷新会把区间更新到当前时间',
@@ -69,6 +72,8 @@ onMounted(async () => {
     forceLogsReady()
     await nextTick()
     document.getElementById('usage-logs')?.scrollIntoView({ block: 'start' })
+    focusLogsHeading()
+    drillAnnouncement.value = '已定位到请求日志'
   }
   // 「今日」是滚动区间：页面可见时每分钟推进结束时间并触发两段重载。
   // 7d/30d/90d/1y 不自动刷新，避免宽区间统计频繁扫描；手动刷新仍会推进区间。
@@ -92,11 +97,20 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
-/** 排行钻取：条件已由共享筛选带入，这里只负责展开日志段并滚过去 */
+/** 把焦点移到日志段标题，读屏用户能确认已切换区域（不抢滚动位置） */
+function focusLogsHeading() {
+  document.querySelector<HTMLElement>('#usage-logs .section-title')?.focus({ preventScroll: true })
+}
+
+/** 排行钻取：条件已由共享筛选带入，这里只负责展开日志段、滚过去并播报 */
 async function scrollToLogs() {
   forceLogsReady()
   await nextTick()
   document.getElementById('usage-logs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  focusLogsHeading()
+  drillAnnouncement.value = model.value
+    ? `已按模型「${model.value}」筛选并定位到请求日志`
+    : '已定位到请求日志'
 }
 
 /** 刷新全部：展开日志段并同时重载两段数据（无需二次确认） */
@@ -183,5 +197,16 @@ async function refreshAll() {
   border: 1px dashed var(--nx-border);
   border-radius: var(--nx-radius-md);
   background: var(--nx-subtle);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 </style>

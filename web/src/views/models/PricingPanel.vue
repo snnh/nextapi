@@ -382,21 +382,111 @@
           title="未设置价格的模型仍可调用，但成本会显示为空，也不计入成本统计。"
           style="margin-bottom: 14px"
         />
+        <div class="toolbar pricing-toolbar">
+          <el-input
+            v-model="unpricedKeyword"
+            class="filter-select"
+            placeholder="搜索模型 / 上游"
+            clearable
+            :prefix-icon="Search"
+            aria-label="搜索未定价模型"
+          />
+          <el-select
+            v-model="unpricedUpstream"
+            class="filter-select"
+            filterable
+            clearable
+            placeholder="全部上游"
+            aria-label="上游"
+          >
+            <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
+          </el-select>
+          <ListViewToggle v-model="unpricedListView" />
+          <div class="spacer" />
+          <el-button :icon="Refresh" :loading="unpricedLoading" @click="loadUnpriced">
+            {{ isNarrow ? '' : '刷新' }}
+          </el-button>
+        </div>
         <el-card shadow="never" class="section-card">
-          <el-table :data="unpricedItems" empty-text="暂无未定价模型" v-loading="unpricedLoading" size="small">
-            <el-table-column label="上游" min-width="180">
-              <template #default="{ row }">{{ row.upstream_name }}</template>
-            </el-table-column>
-            <el-table-column prop="model_id" label="模型" min-width="200" show-overflow-tooltip />
-            <el-table-column label="操作" min-width="300">
-              <template #default="{ row }">
-                <el-button size="small" type="primary" :icon="PriceTag" @click="priceUpstream(row)">
-                  为此模型定价
-                </el-button>
-                <el-button size="small" :icon="View" @click="viewModelRules(row)">查看该模型已有规则</el-button>
+          <div v-loading="unpricedLoading" class="unpriced-body">
+            <EmptyState
+              v-if="!unpricedLoading && !filteredUnpriced.length"
+              :title="unpricedEmptyTitle"
+              :description="unpricedEmptyDesc"
+            >
+              <template #actions>
+                <el-button v-if="hasUnpricedFilter" @click="clearUnpricedFilters">清空筛选</el-button>
               </template>
-            </el-table-column>
-          </el-table>
+            </EmptyState>
+            <div v-else-if="showUnpricedCards" class="unpriced-cards">
+              <article
+                v-for="row in pagedUnpriced"
+                :key="`${row.upstream_id}:${row.model_id}`"
+                class="unpriced-card"
+              >
+                <div class="unpriced-card-head">
+                  <CopyText :text="row.model_id" :truncate="28" />
+                </div>
+                <div class="unpriced-card-meta">{{ row.upstream_name }}</div>
+                <div class="unpriced-card-foot">
+                  <el-button size="small" type="primary" :icon="PriceTag" @click="priceUpstream(row)">
+                    为此模型定价
+                  </el-button>
+                  <el-button size="small" :icon="View" @click="viewModelRules(row)">
+                    查看已有规则
+                  </el-button>
+                </div>
+              </article>
+            </div>
+            <el-table v-else :data="pagedUnpriced" size="small" empty-text="暂无未定价模型">
+              <el-table-column label="上游" :min-width="isNarrow ? 100 : 180" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.upstream_name }}</template>
+              </el-table-column>
+              <el-table-column label="模型" :min-width="isNarrow ? 130 : 200" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <CopyText :text="row.model_id" :truncate="isNarrow ? 20 : 28" />
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="操作"
+                :width="isNarrow ? 76 : 300"
+                :align="isNarrow ? 'center' : 'left'"
+              >
+                <template #default="{ row }">
+                  <el-dropdown
+                    v-if="isNarrow"
+                    trigger="click"
+                    @command="(c: string) => onUnpricedAction(c, row)"
+                  >
+                    <el-button size="small" :aria-label="`未定价模型操作 ${row.model_id}`">
+                      操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="price">为此模型定价</el-dropdown-item>
+                        <el-dropdown-item command="rules">查看该模型已有规则</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                  <template v-else>
+                    <el-button size="small" type="primary" :icon="PriceTag" @click="priceUpstream(row)">
+                      为此模型定价
+                    </el-button>
+                    <el-button size="small" :icon="View" @click="viewModelRules(row)">
+                      查看该模型已有规则
+                    </el-button>
+                  </template>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+          <TablePager
+            v-if="filteredUnpriced.length"
+            v-model:page="unpricedPage"
+            v-model:size="unpricedPageSize"
+            :total="filteredUnpriced.length"
+            :page-sizes="[10, 20, 50]"
+          />
         </el-card>
       </el-tab-pane>
 
@@ -841,6 +931,57 @@ function onRuleSaved() {
 const unpricedItems = ref<UnpricedItem[]>([])
 const unpricedLoading = ref(false)
 const { unpriced } = useModelBadges()
+const { viewMode: unpricedListView, isCard: showUnpricedCards } = useListView('pricingUnpriced')
+const unpricedKeyword = ref('')
+const unpricedUpstream = ref('')
+const unpricedPage = ref(1)
+const unpricedPageSize = ref(20)
+const hasUnpricedFilter = computed(
+  () => unpricedKeyword.value.trim() !== '' || unpricedUpstream.value !== '',
+)
+const filteredUnpriced = computed(() => {
+  const kw = unpricedKeyword.value.trim().toLowerCase()
+  return unpricedItems.value.filter((row) => {
+    if (unpricedUpstream.value && row.upstream_id !== unpricedUpstream.value) return false
+    if (kw) {
+      const hay = `${row.model_id} ${row.upstream_name}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+})
+const pagedUnpriced = computed(() => {
+  const maxPage = Math.max(1, Math.ceil(filteredUnpriced.value.length / unpricedPageSize.value))
+  const current = Math.min(Math.max(unpricedPage.value, 1), maxPage)
+  const start = (current - 1) * unpricedPageSize.value
+  return filteredUnpriced.value.slice(start, start + unpricedPageSize.value)
+})
+const unpricedEmptyTitle = computed(() =>
+  hasUnpricedFilter.value ? '没有匹配的未定价模型' : '全部模型已定价',
+)
+const unpricedEmptyDesc = computed(() =>
+  hasUnpricedFilter.value
+    ? '调整关键词或上游筛选后再试。'
+    : '当前已接入的模型都已配置价格规则。',
+)
+watch([unpricedKeyword, unpricedUpstream, unpricedPageSize], () => {
+  unpricedPage.value = 1
+})
+watch(
+  () => filteredUnpriced.value.length,
+  (n) => {
+    const maxPage = Math.max(1, Math.ceil(n / unpricedPageSize.value))
+    if (unpricedPage.value > maxPage) unpricedPage.value = maxPage
+  },
+)
+function clearUnpricedFilters() {
+  unpricedKeyword.value = ''
+  unpricedUpstream.value = ''
+}
+function onUnpricedAction(command: string, row: UnpricedItem) {
+  if (command === 'price') priceUpstream(row)
+  else if (command === 'rules') viewModelRules(row)
+}
 
 async function loadUnpriced() {
   unpricedLoading.value = true
@@ -1309,5 +1450,36 @@ watch(
     grid-template-columns: repeat(auto-fill, minmax(410px, 1fr));
     align-items: start;
   }
+}
+.unpriced-body {
+  min-height: 120px;
+}
+.unpriced-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.unpriced-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: 16px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+}
+.unpriced-card-head {
+  font-weight: 600;
+}
+.unpriced-card-meta {
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.unpriced-card-foot {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
 }
 </style>

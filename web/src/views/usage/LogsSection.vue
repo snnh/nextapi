@@ -2,7 +2,7 @@
   <div class="section-body">
     <div class="section-head">
       <div class="section-head-main">
-        <h2 class="section-title">请求日志</h2>
+        <h2 class="section-title" tabindex="-1">请求日志</h2>
         <span class="hint">默认今天；筛选条件会写入网址，可直接分享。</span>
       </div>
       <div class="section-head-actions">
@@ -1580,5 +1580,8 @@ defineExpose({ refresh })
     overflow-wrap: anywhere;
     line-height: 1.35;
   }
+}
+.section-title:focus {
+  outline: none;
 }
 </style>

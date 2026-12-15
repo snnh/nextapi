@@ -58,7 +58,52 @@
       />
       <span class="spacer" />
       <el-button v-if="hasFilter" link type="primary" @click="clearFilters">清除筛选</el-button>
+      <el-button
+        v-if="showCards && pagedKeys.length"
+        link
+        type="primary"
+        @click="togglePageSelected"
+      >
+        {{ pageAllSelected ? '取消本页' : '全选本页' }}
+      </el-button>
       <ListViewToggle v-model="listView" />
+    </div>
+
+    <div v-if="selectedCount > 0" class="keys-bulk-bar" role="region" aria-label="批量操作">
+      <span class="hint">已选 <b>{{ selectedCount }}</b> 个密钥</span>
+      <el-button link type="primary" size="small" :disabled="!!bulkAction" @click="clearSelection">
+        清空选择
+      </el-button>
+      <span class="spacer" />
+      <el-button
+        size="small"
+        plain
+        type="primary"
+        :loading="bulkAction === 'enable'"
+        :disabled="!!bulkAction"
+        @click="bulkSetEnabled(true)"
+      >
+        批量启用
+      </el-button>
+      <el-button
+        size="small"
+        plain
+        :loading="bulkAction === 'disable'"
+        :disabled="!!bulkAction"
+        @click="bulkSetEnabled(false)"
+      >
+        批量停用
+      </el-button>
+      <el-button
+        size="small"
+        plain
+        type="danger"
+        :loading="bulkAction === 'delete'"
+        :disabled="!!bulkAction"
+        @click="bulkDelete"
+      >
+        批量删除
+      </el-button>
     </div>
 
     <section v-if="listError" class="keys-surface keys-error">
@@ -130,6 +175,12 @@
             :class="`is-${keyStatus(row)}`"
           >
             <div class="key-card__top">
+              <el-checkbox
+                class="key-card__select"
+                :model-value="selectedIds.has(row.id)"
+                :aria-label="`选择密钥 ${rowName(row)}`"
+                @change="(v: unknown) => setSelected(row.id, Boolean(v))"
+              />
               <span class="key-avatar"><el-icon><Key /></el-icon></span>
               <div class="key-card__identity">
                 <div class="key-card__name-row">
@@ -222,6 +273,23 @@
 
         <section v-else class="keys-surface keys-list">
           <el-table :data="pagedKeys" size="small" row-key="id" class="keys-table">
+            <el-table-column width="44" align="center" class-name="keys-select-col">
+              <template #header>
+                <el-checkbox
+                  :model-value="pageAllSelected"
+                  :indeterminate="pageSomeSelected"
+                  :aria-label="`全选本页 ${pagedKeys.length} 个密钥`"
+                  @change="(v: unknown) => setPageSelected(Boolean(v))"
+                />
+              </template>
+              <template #default="{ row }">
+                <el-checkbox
+                  :model-value="selectedIds.has(row.id)"
+                  :aria-label="`选择密钥 ${rowName(row)}`"
+                  @change="(v: unknown) => setSelected(row.id, Boolean(v))"
+                />
+              </template>
+            </el-table-column>
             <el-table-column label="密钥" :min-width="isNarrow ? 136 : 220">
               <template #default="{ row }">
                 <div class="keys-table-name">
@@ -644,6 +712,9 @@ const router = useRouter()
 const togglingSet = reactive(new Set<string>())
 const deletingSet = reactive(new Set<string>())
 const rotatingId = ref('')
+/** 批量操作选择集（跨分页保留，筛选变化时清空） */
+const selectedIds = reactive(new Set<string>())
+const bulkAction = ref<'' | 'enable' | 'disable' | 'delete'>('')
 const { isMobile: isNarrow, isCompact, isTablet } = useBreakpoint()
 const { viewMode: listView, isCard: showCards } = useListView('keys', 'card')
 
@@ -748,8 +819,38 @@ const pagedKeys = computed<ApiKeyRow[]>(() => {
   return filteredKeys.value.slice(start, start + pageSize.value)
 })
 
+const selectedCount = computed(() => selectedIds.size)
+const pageAllSelected = computed(
+  () => pagedKeys.value.length > 0 && pagedKeys.value.every((r) => selectedIds.has(r.id)),
+)
+const pageSomeSelected = computed(
+  () => pagedKeys.value.some((r) => selectedIds.has(r.id)) && !pageAllSelected.value,
+)
+
+function setSelected(id: string, selected: boolean) {
+  if (selected) selectedIds.add(id)
+  else selectedIds.delete(id)
+}
+function setPageSelected(selected: boolean) {
+  for (const row of pagedKeys.value) setSelected(row.id, selected)
+}
+function togglePageSelected() {
+  setPageSelected(!pageAllSelected.value)
+}
+function clearSelection() {
+  selectedIds.clear()
+}
+
 watch([searchText, statusFilter], () => {
   currentPage.value = 1
+  clearSelection()
+})
+// 列表刷新后移除已不存在的选择（删除/过滤后的陈旧 id）
+watch(keys, (list) => {
+  const ids = new Set(list.map((k) => k.id))
+  for (const id of [...selectedIds]) {
+    if (!ids.has(id)) selectedIds.delete(id)
+  }
 })
 watch(pageSize, () => {
   currentPage.value = 1
@@ -968,6 +1069,73 @@ function parseLines(text: string): string[] {
 
 function copyPrefix(row: ApiKeyRow) {
   copyText(row.prefix, '已复制前缀')
+}
+
+/** 批量启用/停用：跳过状态已一致的密钥，返回成功/失败数 */
+async function bulkSetEnabled(enabled: boolean) {
+  if (bulkAction.value) return
+  const rows = keys.value.filter((k) => selectedIds.has(k.id) && k.enabled !== enabled)
+  if (!rows.length) {
+    ElMessage.info(enabled ? '所选密钥均已启用' : '所选密钥均已停用')
+    return
+  }
+  bulkAction.value = enabled ? 'enable' : 'disable'
+  let ok = 0
+  let fail = 0
+  try {
+    for (const row of rows) {
+      try {
+        const updated = await keyApi.update(row.id, { enabled } as KeyWriteReq)
+        Object.assign(row, updated)
+        selectedIds.delete(row.id)
+        ok += 1
+      } catch {
+        fail += 1
+      }
+    }
+    if (fail === 0) ElMessage.success(`已${enabled ? '启用' : '停用'} ${ok} 个密钥`)
+    else if (ok === 0) ElMessage.error(`批量${enabled ? '启用' : '停用'}失败，请稍后重试`)
+    else ElMessage.warning(`已${enabled ? '启用' : '停用'} ${ok} 个，${fail} 个失败`)
+    if (ok > 0) invalidateUsageOptions()
+  } finally {
+    bulkAction.value = ''
+  }
+}
+
+/** 批量删除：一次确认后逐个调用删除，汇总成功/失败数 */
+async function bulkDelete() {
+  if (bulkAction.value) return
+  const rows = keys.value.filter((k) => selectedIds.has(k.id))
+  if (!rows.length) return
+  const names = rows.slice(0, 3).map(rowName).join('、')
+  const more = rows.length > 3 ? ` 等 ${rows.length} 个` : ''
+  const ok = await confirmDanger({
+    title: '批量删除密钥',
+    message: `将删除 ${rows.length} 个密钥（${names}${more}）。使用这些密钥的请求会立刻全部失败，且无法恢复。`,
+    confirmText: `删除 ${rows.length} 个密钥`,
+  })
+  if (!ok) return
+  bulkAction.value = 'delete'
+  let okCount = 0
+  let failCount = 0
+  try {
+    for (const row of rows) {
+      try {
+        await keyApi.remove(row.id)
+        selectedIds.delete(row.id)
+        okCount += 1
+      } catch {
+        failCount += 1
+      }
+    }
+    if (failCount === 0) ElMessage.success(`已删除 ${okCount} 个密钥`)
+    else if (okCount === 0) ElMessage.error('批量删除失败，请稍后重试')
+    else ElMessage.warning(`已删除 ${okCount} 个，${failCount} 个失败`)
+    if (okCount > 0) invalidateUsageOptions()
+    await loadKeys()
+  } finally {
+    bulkAction.value = ''
+  }
 }
 
 async function removeKey(row: ApiKeyRow) {
@@ -2138,5 +2306,29 @@ function gotoModels() {
   .keys-dialog .el-dialog__body {
     padding: 12px;
   }
+}
+.keys-bulk-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--nx-accent-soft);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+}
+.keys-bulk-bar .spacer {
+  flex: 1;
+}
+.key-card__select {
+  flex: none;
+  height: 40px;
+  margin-right: -4px;
+}
+.keys-select-col :deep(.cell) {
+  padding-left: 0;
+  padding-right: 0;
 }
 </style>

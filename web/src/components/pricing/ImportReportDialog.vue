@@ -49,13 +49,30 @@
       </div>
 
       <template v-if="report.failed.length">
-        <!-- 注：ImportReport.failed 项后端仅返回 index/reason，
-            未返回 model/unit/upstream 等关键字段，故无法逐条附加模型/单位摘要，
-            只能以「序号 + 原因」呈现，字段摘要待后端补充后再接入。 -->
         <el-divider content-position="left">失败明细</el-divider>
+        <div class="failed-actions">
+          <span class="hint">共 {{ report.failed.length }} 条失败，可复制清单离线排查</span>
+          <el-button
+            size="small"
+            :icon="CopyDocument"
+            :loading="copying"
+            @click="copyFailed"
+          >
+            复制失败清单
+          </el-button>
+        </div>
         <el-table :data="report.failed" size="small" max-height="280">
-          <el-table-column prop="index" label="序号" width="80" align="right" />
-          <el-table-column prop="reason" label="原因" show-overflow-tooltip />
+          <el-table-column prop="index" label="序号" width="68" align="right" />
+          <el-table-column label="上游" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.upstream || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="模型" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.model_id || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="单位" width="120" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.unit ? UNIT_LABEL(row.unit) : '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip />
         </el-table>
       </template>
     </template>
@@ -78,7 +95,10 @@
 
 <script setup lang="ts">
 import EmptyState from '@/components/common/EmptyState.vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { CopyDocument } from '@element-plus/icons-vue'
+import { copyText } from '@/utils/clipboard'
+import { UNIT_LABEL } from '@/utils/consts'
 import type { ImportReport } from '@/api/types'
 
 const props = defineProps<{
@@ -96,6 +116,31 @@ const titleText = computed(() => {
   if (!props.report) return '导入报告'
   return props.report.dry_run ? '导入预览（未写入）' : '导入结果（已写入）'
 })
+
+const copying = ref(false)
+
+/** 复制失败清单（制表符分隔，方便粘贴到表格/Issue） */
+async function copyFailed() {
+  if (!props.report?.failed.length || copying.value) return
+  const lines = ['序号\t上游\t模型\t单位\t原因']
+  for (const f of props.report.failed) {
+    lines.push(
+      [
+        String(f.index),
+        f.upstream || '',
+        f.model_id || '',
+        f.unit ? UNIT_LABEL(f.unit) : '',
+        f.reason,
+      ].join('\t'),
+    )
+  }
+  copying.value = true
+  try {
+    await copyText(lines.join('\n'), '已复制失败清单')
+  } finally {
+    copying.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -135,5 +180,13 @@ const titleText = computed(() => {
   font-size: var(--nx-font-caption);
   color: var(--el-text-color-secondary);
   margin-top: 2px;
+}
+.failed-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 </style>

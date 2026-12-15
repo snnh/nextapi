@@ -83,7 +83,7 @@
           </template>
         </EmptyState>
 
-        <article v-for="row in filteredUpstreams" :key="row.id" class="up-card">
+        <article v-for="row in pagedUpstreams" :key="row.id" class="up-card">
           <div class="up-card-head">
             <div class="up-card-name">{{ row.name || '(未命名)' }}</div>
             <el-switch
@@ -157,7 +157,7 @@
         </article>
       </div>
 
-      <el-table v-else :data="filteredUpstreams" size="small">
+      <el-table v-else :data="pagedUpstreams" size="small">
         <template #empty>
           <EmptyState
             v-if="hasFilter"
@@ -347,6 +347,13 @@
           </template>
         </el-table-column>
       </el-table>
+      <TablePager
+        v-if="filteredUpstreams.length"
+        v-model:page="page"
+        v-model:size="pageSize"
+        :total="filteredUpstreams.length"
+        :page-sizes="[10, 20, 50]"
+      />
     </el-card>
 
     <!-- 使用说明：从页尾技术说明移入弹窗 -->
@@ -456,7 +463,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Connection, CopyDocument, MagicStick, Plus, QuestionFilled, Refresh, Search } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
@@ -476,6 +483,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import RowActions from '@/components/common/RowActions.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
+import TablePager from '@/components/common/TablePager.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
 import { invalidateUsageOptions } from '@/composables/useUsageOptions'
@@ -826,6 +834,26 @@ const filteredUpstreams = computed(() => {
     return true
   })
 })
+
+const page = ref(1)
+const pageSize = ref(20)
+const pagedUpstreams = computed(() => {
+  const maxPage = Math.max(1, Math.ceil(filteredUpstreams.value.length / pageSize.value))
+  const current = Math.min(Math.max(page.value, 1), maxPage)
+  const start = (current - 1) * pageSize.value
+  return filteredUpstreams.value.slice(start, start + pageSize.value)
+})
+
+watch([search, statusFilter, pageSize], () => {
+  page.value = 1
+})
+watch(
+  () => filteredUpstreams.value.length,
+  (n) => {
+    const maxPage = Math.max(1, Math.ceil(n / pageSize.value))
+    if (page.value > maxPage) page.value = maxPage
+  },
+)
 
 const hasFilter = computed(() => search.value.trim() !== '' || statusFilter.value !== 'all')
 

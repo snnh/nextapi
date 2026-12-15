@@ -1026,7 +1026,14 @@ export interface ImportReport {
   total: number
   succeeded: number
   skipped: number
-  failed: { index: number; reason: string }[]
+  failed: {
+    index: number
+    /** 文件条目所属上游 / 模型 / 计价单位（后端补充，旧版本可能缺省） */
+    upstream?: string
+    model_id?: string
+    unit?: string | null
+    reason: string
+  }[]
   dry_run: boolean
 }
 
