@@ -15,31 +15,12 @@ use crate::error::ApiResult;
 use crate::state::AppState;
 
 /// 下载单张图片为 base64。mime 取响应 Content-Type，缺省 image/png。
+/// 与请求侧下载共用同一实现（受 media_download 开关、SSRF 校验与大小/超时限制约束）。
 pub async fn download_b64(state: &AppState, url: &str) -> ApiResult<(String, String)> {
-    let hot = state.hot.load();
-    let cfg = hot.media_download.clone();
-    drop(hot);
-    if !cfg.enabled {
-        return Err(crate::error::ApiError::Forbidden);
-    }
-    let pinned = crate::netguard::check_outbound_url(url).await?;
-    let client = crate::netguard::onetime_client_via_matrix(
-        state,
-        cfg.use_proxy,
-        &cfg.proxy_id,
-        url,
-        &pinned,
-    )?;
-    let out =
-        crate::netguard::fetch_limited(&client, url, cfg.timeout_secs, cfg.max_size_mb).await?;
-    let mime = smart_image_mime(out.content_type.as_deref(), url, &out.bytes);
-    Ok((
-        base64::engine::general_purpose::STANDARD.encode(&out.bytes),
-        mime,
-    ))
+    download_image_for_request(state, url).await
 }
 
-/// 请求侧图片下载（M10 收尾，参考 new-api：URL 图片一律受控下载转 inlineData）。
+/// 请求侧图片下载（收尾，参考 new-api：URL 图片一律受控下载转 inlineData）。
 /// 与 download_b64 共用 `media_download.enabled` 总开关：默认关闭时不会发起任何外连，
 /// 由协议层记录降级并丢弃 URL part。开启后才做 netguard SSRF 校验、大小/超时限制
 /// 与代理矩阵选择。

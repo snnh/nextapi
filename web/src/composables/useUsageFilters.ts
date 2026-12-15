@@ -120,6 +120,8 @@ const resetNonce = ref(0)
 let restored = false
 /** 待触发的防抖广播（手动「查询」会取消它，避免一次点击触发两次加载） */
 let tickTimer: ReturnType<typeof setTimeout> | null = null
+/** bump() 后同一 tick 内 watcher flush 触发的广播应被抑制（否则会多打一轮请求） */
+let suppressWatchBroadcast = false
 /** 脱离组件生命周期的监听作用域：两段组件卸载后仍保留，重新进入页面继续联动。 */
 let filterScope: EffectScope | null = null
 
@@ -274,6 +276,10 @@ export function useUsageFilters() {
       watch(
         [range, rangePreset, model, keyId, upstreamId, statusGroup, streamOpt, degradedOpt],
         (next, prev) => {
+          if (suppressWatchBroadcast) {
+            suppressWatchBroadcast = false
+            return
+          }
           if (skipNextRangeWatch) {
             skipNextRangeWatch = false
             // 只吞掉程序化推进 range 这一次；若同一 flush 内用户又改了其它
@@ -343,6 +349,11 @@ export function useUsageFilters() {
         clearTimeout(tickTimer)
         tickTimer = null
       }
+      // 本 tick 内由 ref 变化排队的 watcher flush 不应再排一次防抖广播
+      suppressWatchBroadcast = true
+      void nextTick(() => {
+        suppressWatchBroadcast = false
+      })
       sharedTick.value += 1
     },
   }

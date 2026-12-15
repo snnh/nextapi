@@ -21,12 +21,12 @@ pub const MAX_COOLDOWN_SECS: i64 = 30 * 60;
 /// 半开状态的死锁防护：探测在飞（HalfOpen）超过该时长仍无结果则重置计时并再放行一个。
 pub const HALFOPEN_TIMEOUT_SECS: i64 = 120;
 
-/// 粘性条目 TTL（M11.3）：10 分钟滑动（每次命中续期）。
+/// 粘性条目 TTL：10 分钟滑动（每次命中续期）。
 const STICKY_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 /// 粘性表容量上限（防内存膨胀；满时先清过期，再逐最旧）。
 const STICKY_CAP: usize = 10_000;
 
-/// Key 级粘性路由表（M11.3）：(key_id, model) → (upstream_id, 最近使用时间)。
+/// Key 级粘性路由表：(key_id, model) → (upstream_id, 最近使用时间)。
 /// 纯内存优化提示（重启失效可接受，非正确性依赖）；仅在「成功」时写入，
 /// pinned 上游不可用（禁用/熔断/缺能力/不在最优优先级组）自动回落加权随机。
 #[derive(Default)]
@@ -261,7 +261,7 @@ impl Breaker {
             return true;
         }
         let now = Utc::now();
-        // 重启恢复（review P4）：熔断自动禁用会回写 DB（disabled_by='auto' + cooldown_until），
+        // 重启恢复：熔断自动禁用会回写 DB（disabled_by='auto' + cooldown_until），
         // 而内存状态机重启即空。冷启动后若 DB 行仍处于冷却期，把状态导入 Open 并拒绝放行，
         // 避免重启/滚动更新绕过冷却直接把流量打向已知故障上游；冷却已过期的 auto 行不拦截
         // （走下方 None → Closed 正常放行，成功后续 on_success 会清 DB 状态）。
@@ -969,7 +969,7 @@ mod tests {
 
     #[tokio::test]
     async fn breaker_db_cooldown_blocks_after_restart() {
-        // review P4：进程重启后内存状态为空，但 DB 行 disabled_by='auto' 且冷却未到期 →
+        // 进程重启后内存状态为空，但 DB 行 disabled_by='auto' 且冷却未到期 →
         // allow() 应拒绝放行并导入 Open 状态（冷却期内的流量不得直击故障上游）。
         let _pool = lazy_pool();
         let br = Breaker::new();

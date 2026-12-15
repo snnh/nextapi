@@ -393,7 +393,14 @@
           />
         </el-form-item>
         <el-form-item v-if="revealNeedTotp" label="二次验证码">
-          <el-input v-model="revealTotp" maxlength="6" placeholder="认证器 6 位数字" clearable />
+          <el-input
+            v-model="revealTotp"
+            maxlength="6"
+            autocomplete="one-time-code"
+            inputmode="numeric"
+            placeholder="认证器 6 位数字"
+            clearable
+          />
         </el-form-item>
         <div v-if="revealNeedTotp" class="hint" style="padding-left: 110px">
           该账号已启用 TOTP，需同时填写认证器动态码。

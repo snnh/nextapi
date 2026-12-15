@@ -1,4 +1,4 @@
-//! 统计聚合查询（PLAN §5.5/§7.2）。契约 contracts/m4-logging.md §9，M4-B 实现。
+//! 统计聚合查询。
 //!
 //! - 写路径（insert_batch）在同一事务内维护 usage_logs（明细）与 usage_hourly（按小时+model 的汇总），
 //!   因此查询可直读两张表，始终反映最新数据。
@@ -87,7 +87,7 @@ pub struct SeriesPoint {
     pub cost_na_count: i64,
 }
 
-/// 模型排行行（P5-a：区间内按模型聚合的 Top-N）。
+/// 模型排行行（-a：区间内按模型聚合的 Top-N）。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ModelRankRow {
     pub model: String,
@@ -129,7 +129,7 @@ pub fn cache_hit_rate(cache_read: i64, prompt: i64, cache_write: i64) -> Option<
 
 /// 数据源选择（纯函数，可测）：
 /// granularity=="day" 或区间 > 7 天，且 dimension ∈ {None, Some("model")} → "hourly"，
-/// 否则 → "detail"（usage_hourly 只有 model 维度，PLAN §6）。
+/// 否则 → "detail"（usage_hourly 只有 model 维度）。
 pub fn pick_source(
     granularity: &str,
     from_ts: DateTime<Utc>,
@@ -229,8 +229,8 @@ fn cost_col(display_currency: &str) -> &'static str {
 
 /// 汇总：恒用明细源（usage_logs），需全维度过滤 + percentile_cont。
 ///
-/// Token 口径（P1）：`prompt_tokens` 为未缓存输入，总 token 含 cache_read/cache_write。
-/// 明细表缓存列自 M4 起就在写（计价用），无需回填；汇总源缺列问题见 0017 迁移。
+/// Token 口径：`prompt_tokens` 为未缓存输入，总 token 含 cache_read/cache_write。
+/// 明细表缓存列自起就在写（计价用），无需回填；汇总源缺列问题见 0017 迁移。
 pub async fn summary(
     conn: &mut sqlx::PgConnection,
     f: &StatsFilter,
@@ -359,7 +359,7 @@ async fn series_hourly(
 ) -> ApiResult<Vec<SeriesPoint>> {
     let cc = cost_col(display_currency);
     // dimension=None（总量趋势）：只按时间桶聚合，输出恒 'all'——
-    // 此前恒按 model 分组，总量趋势被拆成多行（发布审阅数据批 #2）。
+    // 此前恒按 model 分组，总量趋势被拆成多行。
     let dim_sql = if dimension_model {
         "model AS dimension,"
     } else {
@@ -458,7 +458,7 @@ async fn series_detail(
     Ok(rows.into_iter().map(SeriesPoint::from).collect())
 }
 
-/// 模型排行（P5-a）：区间内按模型聚合的 Top-N（明细源，含延迟与全维度过滤）。
+/// 模型排行（-a）：区间内按模型聚合的 Top-N（明细源，含延迟与全维度过滤）。
 ///
 /// `order_by` 白名单：total_tokens | requests | cost | cache_read | errors；默认 total_tokens 降序。
 /// `limit` clamp 到 1..=100（前端 Top 10 为主，放宽上限便于导出）。

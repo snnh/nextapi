@@ -1,4 +1,4 @@
-//! 请求幂等键（M10.2）。
+//! 请求幂等键。
 //!
 //! 语义：
 //! - 非流式请求与图片生成（含异步任务）支持 `Idempotency-Key` 请求头；
@@ -120,24 +120,35 @@ pub async fn begin(
                 "processing" => Begin::Conflict("相同幂等键的请求正在处理中"),
                 // failed：接管重跑（状态回到 processing，刷新有效期）
                 _ => {
-                    sqlx::query(
+                    let taken = sqlx::query_scalar::<_, Uuid>(
                         "UPDATE idempotency_keys SET status = 'processing', response = NULL, \
-                         response_status = NULL, task_id = NULL, \
-                         expires_at = now() + make_interval(hours => $2) WHERE id = $1",
+                         response_status = NULL, task_id = NULL, fingerprint = $2, \
+                         expires_at = now() + make_interval(hours => $3) \
+                         WHERE id = $1 AND status = 'failed' RETURNING id",
                     )
                     .bind(rid)
+                    .bind(fp)
                     .bind(TTL_HOURS)
-                    .execute(pool)
+                    .fetch_optional(pool)
                     .await?;
-                    Begin::Proceed(rid)
+                    if taken.is_some() {
+                        Begin::Proceed(rid)
+                    } else {
+                        Begin::Conflict("相同幂等键的请求正在处理中")
+                    }
                 }
             });
         }
 
+        // 并发冲突：若旧记录已过期，允许原子接管（重置为 processing 并刷新有效期）；
+        // 未过期则由 WHERE 条件拒绝更新，返回空行后回到循环重读。
         let ins = sqlx::query_scalar::<_, Uuid>(
             "INSERT INTO idempotency_keys (key_id, idem_key, fingerprint, status, expires_at) \
              VALUES ($1, $2, $3, 'processing', now() + make_interval(hours => $4)) \
-             ON CONFLICT (key_id, idem_key) DO NOTHING RETURNING id",
+             ON CONFLICT (key_id, idem_key) DO UPDATE SET \
+               fingerprint = EXCLUDED.fingerprint, status = 'processing', response = NULL, \
+               response_status = NULL, task_id = NULL, expires_at = EXCLUDED.expires_at \
+             WHERE idempotency_keys.expires_at <= now() RETURNING id",
         )
         .bind(key_id)
         .bind(idem_key)

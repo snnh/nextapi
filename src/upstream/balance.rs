@@ -463,16 +463,18 @@ async fn client_for_url(
     up: &UpstreamRow,
     url: &str,
 ) -> Result<reqwest::Client, String> {
-    let absolute = url.starts_with("https://");
-    let pinned = if absolute {
-        crate::netguard::check_outbound_url(url)
-            .await
-            .map_err(|e| e.to_string())?
+    // 绝对 URL 一律走 SSRF 复核并钉住解析结果；相对路径先拼成绝对 URL 再校验，
+    // 避免空 pinned 回落到未钉住的直连客户端。
+    let absolute = if url.starts_with("https://") || url.starts_with("http://") {
+        url.to_string()
     } else {
-        Vec::new()
+        join_base(&up.base_url, url).map_err(|e| e.to_string())?
     };
+    let pinned = crate::netguard::check_outbound_url(&absolute)
+        .await
+        .map_err(|e| e.to_string())?;
     let proxy_id = up.proxy_id.map(|p| p.to_string()).unwrap_or_default();
-    crate::netguard::onetime_client_via_matrix(state, up.use_proxy, &proxy_id, url, &pinned)
+    crate::netguard::onetime_client_via_matrix(state, up.use_proxy, &proxy_id, &absolute, &pinned)
         .map_err(|e| e.to_string())
 }
 

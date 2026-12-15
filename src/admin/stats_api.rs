@@ -1,4 +1,4 @@
-//! 统计聚合 API（/api/stats/*，PLAN §7.2）。契约 contracts/m4-logging.md §10，M4-B 实现。
+//! 统计聚合 API（/api/stats/*）。
 //!
 //! - `GET /api/stats/summary`：query 同 StatsFilter（from/to 缺省 = 当天 00:00 → 现在）。
 //! - `GET /api/stats/series`：+ granularity（缺省 区间 ≤2 天 → hour，否则 day）、dimension、currency。
@@ -53,7 +53,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/model-rank", get(model_rank))
 }
 
-/// 统计查询超时（M11.2 资源治理）：30s 未返回 → 503，防慢聚合拖垮连接池。
+/// 统计查询超时（资源治理）：30s 未返回 → 500，防慢聚合拖垮连接池。
 /// 分组基数受配置规模（模型/Key/上游数量）自然约束，不做 top-N 截断。
 const STATS_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -81,7 +81,7 @@ async fn summary(
     let currency = resolve_currency(&q, &state)?;
     let mut tx = state.db.begin().await?;
     // 服务端 statement_timeout（事务内 SET LOCAL，结束自动复位）——客户端 30s
-    // 超时只断应用侧，服务端慢查询会继续占用连接（发布审阅数据批 #7）。
+    // 超时只断应用侧，服务端慢查询会继续占用连接。
     sqlx::query("SET LOCAL statement_timeout = '31s'")
         .execute(&mut *tx)
         .await?;
@@ -125,7 +125,7 @@ async fn series(
     Ok(Json(v))
 }
 
-/// GET /api/stats/model-rank：区间内按模型聚合的 Top-N（P5-a 高级统计）。
+/// GET /api/stats/model-rank：区间内按模型聚合的 Top-N（-a 高级统计）。
 /// 恒用明细源（需全维度过滤 + 延迟均值）；排序字段白名单校验，limit clamp 1..=100。
 async fn model_rank(
     State(state): State<Arc<AppState>>,
@@ -185,11 +185,11 @@ fn build_stats_filter(q: &StatsQuery, tz: &str) -> ApiResult<StatsFilter> {
         Some(s) => parse_rfc3339(s)?,
         None => now,
     };
-    // 区间倒置（from > to）直接 400（review P3）
+    // 区间倒置（from > to）直接 400
     if from_ts > to_ts {
         return Err(ApiError::bad_request("from_ts 不能晚于 to_ts"));
     }
-    // 与 /api/logs 对齐的跨度上限（review P5）：dimension 非 model 时回退明细扫描，
+    // 与 /api/logs 对齐的跨度上限：dimension 非 model 时回退明细扫描，
     // 无上限的长区间可能扫全部分区明细，消耗无限数据库资源；all 由统计超时与
     // 汇总源兜底，不套用 366 天限制。
     if !all && to_ts.signed_duration_since(from_ts) > chrono::Duration::days(366) {
@@ -261,7 +261,7 @@ fn validate_dimension(d: Option<&str>) -> ApiResult<Option<&'static str>> {
     }
 }
 
-/// currency 校验：仅显式传入时校验（默认 display_currency 直接透传；M4 成本恒 NULL）。
+/// currency 校验：仅显式传入时校验（默认 display_currency 直接透传； 成本恒 NULL）。
 fn resolve_currency(q: &StatsQuery, state: &AppState) -> ApiResult<String> {
     let default = state.hot.load().gateway.display_currency.clone();
     resolve_currency_value(q.currency.as_deref(), &default)
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn resolve_currency_value_whitelist() {
-        // 契约 §10：currency 白名单校验（CNY|USD）。
+        // currency 白名单校验（CNY|USD）。
         assert_eq!(resolve_currency_value(Some("CNY"), "USD").unwrap(), "CNY");
         assert_eq!(resolve_currency_value(Some("USD"), "CNY").unwrap(), "USD");
         assert_eq!(resolve_currency_value(Some(" USD "), "CNY").unwrap(), "USD");

@@ -1,5 +1,5 @@
-// 路由表（M8 契约冻结：路径与页面文件一一对应）+ 登录守卫
-// M15 §6.4：history base 取部署前缀（<base href>），支持根路径与子路径反代
+// 路由表（已冻结：路径与页面文件一一对应）+ 登录守卫
+// history base 取部署前缀（<base href>），支持根路径与子路径反代
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
@@ -43,7 +43,7 @@ const routes: RouteRecordRaw[] = [
       },
     ],
   },
-  // M20：旧路径不再单独成页，统一兜底到 /usage（不做 redirect 映射表）
+  // 旧路径不再单独成页，统一兜底到 /usage（不做 redirect 映射表）
   { path: '/:pathMatch(.*)*', redirect: '/usage' },
 ]
 

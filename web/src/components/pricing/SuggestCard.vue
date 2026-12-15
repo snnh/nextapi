@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
   timer = null
 })
 
-// 请求序号：300ms 防抖之外仍可能先发慢返回覆盖后发结果（发布审阅前端 M2）
+// 请求序号：300ms 防抖之外仍可能先发慢返回覆盖后发结果
 let loadSeq = 0
 
 async function load() {

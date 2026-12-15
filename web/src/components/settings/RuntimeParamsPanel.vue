@@ -148,6 +148,8 @@
                   type="password"
                   show-password
                   autocomplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore
                   :disabled="isLocked(it)"
                   :placeholder="secretPlaceholder(it)"
                   class="secret-input"
@@ -313,7 +315,7 @@ interface GroupView {
 }
 
 /**
- * 分组渲染顺序（M13 §4.8 低风险 UI 优化，仅改展示结构，不影响保存/校验逻辑）：
+ * 分组渲染顺序（低风险 UI 优化，仅改展示结构，不影响保存/校验逻辑）：
  * 1) 网关运行参数先按场景卡归纳（请求处理 / 流量控制 / 日志与审计 / 路由策略 /
  *    计价展示），覆盖 fields.ts 中已收录的全部 gateway.* 键；
  * 2) 其余参数仍按配置前缀分组（fx_auto_fetch / price_import / media_* / proxy /

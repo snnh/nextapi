@@ -1,4 +1,4 @@
-//! 供应商预设（PLAN §5.7：内置预设 + 一键接入）。契约 contracts/m7-presets.md，单子代理实现。
+//! 供应商预设（内置预设 + 一键接入）。
 
 use std::time::Duration;
 use uuid::Uuid;
@@ -101,8 +101,8 @@ pub struct ProvisionTarget {
 }
 
 /// MiniMax 渠道参数：Chat 端点已弃用 `max_tokens`，统一改投
-/// `max_completion_tokens`；M4/M3.1 强制思考，只接受 adaptive，
-/// M3 可关闭思考但同样只接受 disabled/adaptive。
+/// `max_completion_tokens`；/ 强制思考，只接受 adaptive，
+///  可关闭思考但同样只接受 disabled/adaptive。
 const MINIMAX_PARAMS: &str = r#"{
     "max_tokens_field": "max_completion_tokens",
     "by_model": {
@@ -1471,7 +1471,7 @@ mod tests {
                 .and_then(|r| r.thinking_style.as_deref()),
             Some("effort_only")
         );
-        // MiniMax M4/M3.1 恒开思考只接受 adaptive；M3 可关闭，保留 disabled；
+        // MiniMax / 恒开思考只接受 adaptive； 可关闭，保留 disabled；
         // Chat 端点统一改投 max_completion_tokens。
         for name in ["minimax", "minimax_tokenplan"] {
             let mm = make_upstream(
@@ -1516,7 +1516,7 @@ mod tests {
             .unwrap()
             .extra;
         assert_eq!(api_extra["balance"]["adapter"], "off");
-        // MiniMax 的模型规则要真正命中：M3.1 不能被 M3 的可关闭规则覆盖，
+        // MiniMax 的模型规则要真正命中： 不能被的可关闭规则覆盖，
         // 且 max_tokens 改投、effort=none 删除要在同一请求里一起生效。
         let st: crate::upstream::params::ParamStyle = serde_json::from_str(MINIMAX_PARAMS).unwrap();
         for (model, disabled, expected) in [

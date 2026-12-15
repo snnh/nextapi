@@ -29,7 +29,7 @@ export function fmtInt(v?: number | null): string {
 }
 
 /**
- * Token 数量展示（M20）：
+ * Token 数量展示：
  * - < 1M：完整数字 + 千分位（999,999）
  * - ≥ 1M：`X.XXX M`（严格保留 3 位小数，1,000,000 → 1.000 M）
  * - ≥ 1T：`X.XXX T`

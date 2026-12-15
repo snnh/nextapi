@@ -1,10 +1,10 @@
-//! 系统信息 / 更新检查 API（/api/system/*，PLAN §7.2；契约 contracts/m8-web.md §1.2）。
+//! 系统信息 / 更新检查 API（/api/system/*）。
 //!
 //! - GET /version：网关版本与启动时间（AppState.version / started_at）；
 //! - POST /check-update：手动触发 GitHub 更新检查（可选 body {use_proxy, proxy_id} 覆盖本次）；
 //! - `spawn_scheduled_check`：定时后台检查（仅 tracing::info!/warn!，不落库不审计）。
 //!
-//! 代理解析遵循 PLAN §5.9 外联矩阵：use_proxy=true 时 proxy_id 取值顺序为
+//! 代理解析遵循外联矩阵：use_proxy=true 时 proxy_id 取值顺序为
 //! body.proxy_id → update_check.proxy_id → proxy.default_proxy_id，全空则直连；
 //! 代理不存在/已禁用 → 直连 + tracing::warn。
 //!
@@ -35,7 +35,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/check-update", post(check_update))
 }
 
-/// GET /diagnostics：反向代理与部署诊断（M15 §6.5）。
+/// GET /diagnostics：反向代理与部署诊断。
 ///
 /// 安全边界：只返回非敏感信息（Host/scheme、客户端 IP 与可信判定、转发头摘要、
 /// 可信代理配置、部署前缀、版本/请求 ID），绝不返回 JWT、API Key、请求体或
@@ -132,7 +132,7 @@ async fn get_diagnostics(
     })))
 }
 
-/// GET /status：运维状态摘要（M10.4）。
+/// GET /status：运维状态摘要。
 /// 安全边界：不返回 API Key、密码、JWT、加密字段或请求体——错误摘要截断至 120 字符。
 async fn get_status(
     State(state): State<Arc<AppState>>,
@@ -353,9 +353,17 @@ fn build_client(
     let default_proxy_id = hot.proxy.default_proxy_id.clone();
     drop(hot);
 
+    let build_direct = || {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_gzip()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    };
     let use_proxy = use_proxy_override.unwrap_or(cfg.use_proxy);
     if !use_proxy {
-        return reqwest::Client::new();
+        return build_direct();
     }
 
     // proxy_id 取值：body → cfg.proxy_id → proxy.default_proxy_id（非空才取，全空直连）
@@ -377,34 +385,40 @@ fn build_client(
         });
 
     let Some(pid_str) = proxy_id else {
-        return reqwest::Client::new();
+        return build_direct();
     };
     let Ok(pid) = Uuid::parse_str(&pid_str) else {
         tracing::warn!("无效代理 id `{pid_str}`；更新检查回退直连");
-        return reqwest::Client::new();
+        return build_direct();
     };
 
     let snap = state.cache.snapshot();
     let Some(row) = snap.proxies.get(&pid).cloned() else {
         tracing::warn!("代理 `{pid}` 未找到；更新检查回退直连");
-        return reqwest::Client::new();
+        return build_direct();
     };
     if !row.enabled {
         tracing::warn!("代理 `{}` 已禁用；更新检查回退直连", row.name);
-        return reqwest::Client::new();
+        return build_direct();
     }
 
     match reqwest::Proxy::all(row.proxy_url()) {
-        Ok(proxy) => match reqwest::Client::builder().proxy(proxy).build() {
+        Ok(proxy) => match reqwest::Client::builder()
+            .proxy(proxy)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_gzip()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+        {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!("构建代理 client 失败: {e}；更新检查回退直连");
-                reqwest::Client::new()
+                build_direct()
             }
         },
         Err(e) => {
             tracing::warn!("代理 `{}` URL 解析失败: {e}；更新检查回退直连", row.name);
-            reqwest::Client::new()
+            build_direct()
         }
     }
 }
@@ -487,7 +501,7 @@ fn compare_versions(current: &str, latest: &str) -> Option<std::cmp::Ordering> {
     Some(std::cmp::Ordering::Equal)
 }
 
-/// 定时后台更新检查（M8）：每 60s tick，按 update_check 条件与任务内局部 last 间隔执行。
+/// 定时后台更新检查：每 60s tick，按 update_check 条件与任务内局部 last 间隔执行。
 /// 结果只记 tracing::info!/warn!，不落库不审计。
 pub fn spawn_scheduled_check(state: Arc<AppState>) {
     tokio::spawn(async move {

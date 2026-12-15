@@ -2,7 +2,7 @@
 //!
 //! - 透传默认原样转发；仅做模型名重写、鉴权头替换、用户配置的请求头/体 add/set 覆盖；
 //! - SSE 透传边转发边按行解析，改写 chunk 的 model/id；单行解析失败该行原样放行；
-//! - 敏感头（Host/Cookie/Proxy-*）不透传；其余头按白名单默认放行（M3：仅转发 content-type/accept）。
+//! - 敏感头（Host/Cookie/Proxy-*）不透传；其余头按白名单默认放行（仅转发 content-type/accept）。
 
 pub mod balance;
 pub mod codex;
@@ -58,7 +58,7 @@ impl UpstreamError {
     }
 
     /// 客户端成因的 4xx（参数/资源错误）：换上游重打同样的 body 只会得到同样的
-    /// 错误，还会在每个候选上产生计费（发布审阅 L12）——此类错误不故障转移。
+    /// 错误，还会在每个候选上产生计费——此类错误不故障转移。
     /// 注意 401/403 可能是候选级 Key 问题，仍可转移。
     pub fn client_causal(&self) -> bool {
         matches!(
@@ -94,7 +94,7 @@ impl UpstreamError {
     }
 }
 
-/// reqwest 连接池：按「代理/直连」组合分池（避免不同代理连接串用，PLAN §5.9）。
+/// reqwest 连接池：按「代理/直连」组合分池（避免不同代理连接串用）。
 pub struct ClientPools {
     inner: Mutex<HashMap<String, reqwest::Client>>,
 }
@@ -111,6 +111,8 @@ impl ClientPools {
     /// - use_proxy=true 且 proxy_id 指定 → 该代理池；
     /// - use_proxy=true 且 proxy_id 为空 → 跟随系统默认代理 default_proxy_id（空 = 直连）。
     ///
+    /// 缓存键包含代理配置摘要（URL/凭据），代理修改后自动命中新键，不会沿用旧连接池；
+    /// 代理不存在/已禁用/URL 非法时直接返回直连客户端，不把直连结果缓存在代理键下。
     /// `no_proxy` 命中判定由调用方（gateway）在决定代理前用 `no_proxy_match` 做，此处仅按代理选择。
     pub fn client_for(
         &self,
@@ -118,48 +120,65 @@ impl ClientPools {
         snap: &Snapshot,
         default_proxy_id: &str,
     ) -> reqwest::Client {
-        let key = if !up.use_proxy {
-            "direct".to_string()
+        let proxy_row = if !up.use_proxy {
+            None
         } else if let Some(pid) = up.proxy_id {
-            pid.to_string()
+            snap.proxies.get(&pid)
         } else if !default_proxy_id.is_empty() {
-            default_proxy_id.to_string()
-        } else {
-            "direct".to_string()
-        };
-
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(c) = inner.get(&key) {
-            return c.clone();
-        }
-        let client = if key == "direct" {
-            Self::build_client(None)
-        } else {
-            match Uuid::parse_str(&key) {
-                Ok(pid) => match snap.proxies.get(&pid) {
-                    Some(proxy) if proxy.enabled => match reqwest::Proxy::all(proxy.proxy_url()) {
-                        Ok(p) => Self::build_client(Some(p)),
-                        Err(e) => {
-                            tracing::warn!("代理 `{}` URL 解析失败: {e}；回退直连", proxy.name);
-                            Self::build_client(None)
-                        }
-                    },
-                    Some(proxy) => {
-                        tracing::warn!("代理 `{}` 已禁用；回退直连", proxy.name);
-                        Self::build_client(None)
-                    }
-                    None => {
-                        tracing::warn!("代理 `{pid}` 未找到；回退直连");
-                        Self::build_client(None)
-                    }
-                },
+            match Uuid::parse_str(default_proxy_id) {
+                Ok(pid) => snap.proxies.get(&pid),
                 Err(_) => {
-                    tracing::warn!("无效代理 id `{key}`；回退直连");
-                    Self::build_client(None)
+                    tracing::warn!("无效默认代理 id `{default_proxy_id}`；回退直连");
+                    None
                 }
             }
+        } else {
+            None
         };
-        inner.insert(key, client.clone());
+
+        let (proxy, key) = match proxy_row {
+            Some(proxy) if proxy.enabled => {
+                let url = proxy.proxy_url();
+                match reqwest::Proxy::all(&url) {
+                    Ok(p) => {
+                        use sha2::{Digest, Sha256};
+                        let digest = Sha256::digest(url.as_bytes());
+                        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+                        (Some(p), format!("proxy:{}:{hex}", proxy.id))
+                    }
+                    Err(e) => {
+                        tracing::warn!("代理 `{}` URL 解析失败: {e}；回退直连", proxy.name);
+                        return self.direct_client();
+                    }
+                }
+            }
+            Some(proxy) => {
+                tracing::warn!("代理 `{}` 已禁用；回退直连", proxy.name);
+                return self.direct_client();
+            }
+            None => {
+                if up.use_proxy && up.proxy_id.is_some() {
+                    tracing::warn!("代理未找到；回退直连");
+                }
+                return self.direct_client();
+            }
+        };
+
+        self.get_or_build(&key, proxy)
+    }
+
+    /// 直连客户端（no_proxy 命中或代理不可用时使用），与代理池共享同一构建参数。
+    pub fn direct_client(&self) -> reqwest::Client {
+        self.get_or_build("direct", None)
+    }
+
+    fn get_or_build(&self, key: &str, proxy: Option<reqwest::Proxy>) -> reqwest::Client {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(c) = inner.get(key) {
+            return c.clone();
+        }
+        let client = Self::build_client(proxy);
+        inner.insert(key.to_string(), client.clone());
         client
     }
 
@@ -168,6 +187,8 @@ impl ClientPools {
         let mut b = reqwest::Client::builder()
             .pool_max_idle_per_host(32)
             .tcp_keepalive(Duration::from_secs(60))
+            // 上游 API 不应依赖 3xx 跳转；禁跟随可避免重定向目标绕过地址校验。
+            .redirect(reqwest::redirect::Policy::none())
             // 连接建立也必须有上限；请求级 timeout 只覆盖 send 后整体请求。
             .connect_timeout(Duration::from_secs(10));
         if let Some(p) = proxy {
@@ -180,17 +201,6 @@ impl ClientPools {
 impl Default for ClientPools {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl ClientPools {
-    /// 直连池客户端（no_proxy 命中时使用）。
-    pub fn direct_client(&self) -> reqwest::Client {
-        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        // 与 client_for("direct") 同配置（pool_max_idle_per_host/keepalive），避免池参数分裂（review P3）
-        g.entry("direct".to_string())
-            .or_insert_with(|| Self::build_client(None))
-            .clone()
     }
 }
 
@@ -284,7 +294,7 @@ pub fn endpoint_path(p: Protocol, model: &str, stream: bool) -> String {
         Protocol::OpenaiResponses => "/responses".to_string(),
         Protocol::Anthropic => "/messages".to_string(),
         Protocol::Gemini => {
-            // 模型名作路径段需 URL 编码，防自定义模型名含 ?/&/# 污染查询串（review P3）
+            // 模型名作路径段需 URL 编码，防自定义模型名含 ?/&/# 污染查询串
             let enc = encode_path_segment(model);
             if stream {
                 format!("/models/{enc}:streamGenerateContent?alt=sse")
@@ -418,7 +428,7 @@ fn set_nested_segs(cur: &mut serde_json::Value, segs: &[&str], value: serde_json
     if segs.is_empty() {
         return;
     }
-    // 数字路径段 = 数组索引（review P2-4：原实现把数组强转对象破坏请求结构）
+    // 数字路径段 = 数组索引（原实现把数组强转对象破坏请求结构）
     let next_is_index = segs.get(1).is_some_and(|s| s.parse::<usize>().is_ok());
 
     if segs.len() == 1 {
@@ -451,7 +461,7 @@ fn set_nested_segs(cur: &mut serde_json::Value, segs: &[&str], value: serde_json
                 }),
             };
             if child.is_array() && !next_is_index {
-                // 现存数组上无法用非索引键写入 → 忽略，绝不把数组转成对象（review P2-4）
+                // 现存数组上无法用非索引键写入 → 忽略，绝不把数组转成对象
                 tracing::warn!("body 覆盖路径 `{}` 落在数组上且非索引段，忽略该键", segs[0]);
                 return;
             }
@@ -466,6 +476,10 @@ fn set_nested_segs(cur: &mut serde_json::Value, segs: &[&str], value: serde_json
         serde_json::Value::Array(arr) => {
             // 路径落在数组上：首段必须是索引，否则语义不明 → 忽略不破坏
             if let Ok(i) = segs[0].parse::<usize>() {
+                if i >= 4096 {
+                    tracing::warn!("body 覆盖路径 `{}` 数组索引过大，忽略该键", segs[0]);
+                    return;
+                }
                 if i >= arr.len() {
                     // 扩容到索引位；新元素用与下一段语义一致的默认容器（保证数组元素同构）
                     let fill = if next_is_index {
@@ -649,7 +663,7 @@ pub async fn execute_nonstream_with_headers(
     if !status.is_success() {
         return Err(UpstreamError::Status(
             status.as_u16(),
-            truncate_text(&bytes, 2048),
+            crate::text::truncate_bytes_lossy(&bytes, 2048),
         ));
     }
     let value =
@@ -670,7 +684,7 @@ pub fn probe_err_json(latency_ms: u64, error: impl std::fmt::Display) -> serde_j
 
 /// 流式上游调用：建立 SSE 连接，返回响应（调用方随后消费 body bytes_stream）。
 /// 首字节前的失败表现为本函数返回 Err（可重试/故障转移）；
-/// 首字节后的失败由流自然断流表达（PLAN §4.4 流式错误边界）。
+/// 首字节后的失败由流自然断流表达（流式错误边界）。
 pub async fn execute_stream(
     client: &reqwest::Client,
     url: &str,
@@ -702,7 +716,7 @@ pub async fn execute_stream_capture(
         let bytes = read_error_body(resp).await?;
         return Err(UpstreamError::Status(
             status.as_u16(),
-            truncate_text(&bytes, 2048),
+            crate::text::truncate_bytes_lossy(&bytes, 2048),
         ));
     }
     Ok(resp)
@@ -727,22 +741,9 @@ async fn post_json(
     }
 }
 
-fn truncate_text(bytes: &[u8], max_bytes: usize) -> String {
-    let len = bytes.len();
-    if len <= max_bytes {
-        return String::from_utf8_lossy(bytes).into_owned();
-    }
-    let mut end = max_bytes;
-    // 避免切开 UTF-8 码点
-    while end > 0 && (bytes[end - 1] & 0xC0) == 0x80 {
-        end -= 1;
-    }
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
-}
-
 /// 改写单条 SSE data 载荷并重新编码为 SSE 事件。
 /// - "[DONE]" 原样放行；JSON 解析成功则改写顶层 `model`（存在才改，回写网关模型名）；
-/// - `id` 不改写（review P5 策略固化：透传/转换一律保真上游 id——非流式与转换路径
+/// - `id` 不改写（策略固化：透传/转换一律保真上游 id——非流式与转换路径
 ///   本来就不改 id，且 Anthropic/Responses 的 id 嵌套在 message/response 对象内够不到；
 ///   请求关联走 X-Request-Id 头，无需改写载荷 id）；
 /// - 解析失败原样放行。
@@ -759,7 +760,7 @@ pub fn rewrite_sse_payload(data: &str, model: &str) -> String {
                         serde_json::Value::String(model.to_string()),
                     );
                 }
-                // 嵌套改写（发布审阅 M6）：Anthropic 事件 model 在 message 内、
+                // 嵌套改写：Anthropic 事件 model 在 message 内、
                 // Responses 在 response 内——顶层够不到会泄漏上游模型名。
                 for key in ["message", "response"] {
                     if let Some(inner) = obj.get_mut(key).and_then(|m| m.as_object_mut()) {
@@ -885,7 +886,7 @@ pub fn sse_convert_stream(
                     for ev in st.parser.finish() {
                         process_convert_frame(&mut st, &ev);
                     }
-                    // 先补协议内失败终止帧再断流（发布审阅 L11：此前客户端只见截断，
+                    // 先补协议内失败终止帧再断流（此前客户端只见截断，
                     // 与 Anthropic/Responses 带内错误帧语义不一致）。
                     let mut ctx = ConvCtx::new();
                     match crate::protocol::stream_fail_end(st.to, &mut st.to_state, &mut ctx) {
@@ -943,7 +944,7 @@ fn process_convert_frame(st: &mut ConvertState, data: &str) {
     let mut ctx = ConvCtx::new();
     match chunk_to_ir(st.from, data, &mut st.from_state, &mut ctx) {
         Ok(Some(mut chunk)) => {
-            // 回写网关模型名（发布审阅 M6：上游模型名泄漏 / Gemini 源空 model）
+            // 回写网关模型名（上游模型名泄漏 / Gemini 源空 model）
             chunk.model = st.gateway_model.clone();
             match chunk_from_ir(st.to, &chunk, &mut st.to_state, &mut ctx) {
                 Ok(events) => {
@@ -1028,7 +1029,7 @@ mod tests {
 
     #[test]
     fn set_nested_preserves_arrays_by_index() {
-        // review P2-4：数组索引路径不再把数组强转对象
+        // 数组索引路径不再把数组强转对象
         let mut body = serde_json::json!({
             "messages": [
                 {"role": "user", "content": "hi"},
@@ -1282,7 +1283,7 @@ mod tests {
 
     #[test]
     fn rewrite_sse_payload_core() {
-        // 模型存在 → 改写为网关模型名；id 保真不改写（review P5 策略固化）
+        // 模型存在 → 改写为网关模型名；id 保真不改写（策略固化）
         let out = rewrite_sse_payload(r#"{"model":"m1","id":"r1","choices":[]}"#, "gm");
         assert!(out.starts_with("data: "));
         let v: serde_json::Value =

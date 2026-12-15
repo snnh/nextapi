@@ -219,6 +219,8 @@
               type="password"
               show-password
               autocomplete="new-password"
+              data-lpignore="true"
+              data-1p-ignore
               :placeholder="dlg.form.hasPassword ? '留空保持不变' : '（可选）'"
               clearable
             />
@@ -230,6 +232,8 @@
             type="password"
             show-password
             autocomplete="new-password"
+            data-lpignore="true"
+            data-1p-ignore
             placeholder="（可选）"
             clearable
           />
@@ -576,7 +580,7 @@ async function submit() {
     }
     dirty.disarm()
     dlg.visible = false
-    dlg.form.password = '' // 敏感字段用完即清（发布审阅前端 M3）
+    dlg.form.password = '' // 敏感字段用完即清
     load()
   } catch (e) {
     ElMessage.error(errMsg(e))

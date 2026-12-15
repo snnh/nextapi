@@ -486,8 +486,8 @@
                   v-model="form.quota_limit"
                   class="quota-limit"
                   :min="0"
-                  :precision="0"
-                  :step="1000"
+                  :precision="quotaPrecision"
+                  :step="quotaStep"
                   :controls="false"
                   placeholder="留空 = 不限"
                 />
@@ -612,7 +612,7 @@ import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import type { ApiKeyRow, KeyCreateReq, QuotaUnit, QuotaWindow } from '@/api/types'
 
-/** 更新写体：KeyCreateReq 冻结类型未含 enabled，但契约 §4.3 要求行内/编辑启用开关走 PUT enabled */
+/** 更新写体：KeyCreateReq 未含 enabled，行内/编辑启用开关通过 PUT enabled 提交 */
 type KeyWriteReq = KeyCreateReq & { enabled?: boolean }
 
 const keys = ref<ApiKeyRow[]>([])
@@ -801,6 +801,10 @@ function defaultForm(): FormState {
 
 const form = reactive<FormState>(defaultForm())
 const formRef = ref<FormInstance>()
+
+/** 金额配额允许小数（后端 NUMERIC(20,10)），Token 配额为整数 */
+const quotaPrecision = computed(() => (form.quota_unit === 'tokens' || !form.quota_unit ? 0 : 6))
+const quotaStep = computed(() => (form.quota_unit === 'tokens' || !form.quota_unit ? 1000 : 0.01))
 
 // 用量上限：限值存在时必须同时选择单位与窗口（内联报错定位于该字段）
 const rules: FormRules = {
@@ -1010,7 +1014,7 @@ function openEdit(row: ApiKeyRow) {
   base.modelsText = row.models?.length ? row.models.join('\n') : ''
   base.rpm = row.rpm
   base.tpm = row.tpm
-  base.quota_limit = row.quota_limit
+  base.quota_limit = row.quota_limit == null ? null : Number(row.quota_limit)
   base.quota_unit = row.quota_unit ?? null
   base.quota_window = row.quota_window ?? null
   base.allow_upstream_passthrough = row.allow_upstream_passthrough

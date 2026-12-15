@@ -2,7 +2,7 @@
 //!
 //! 请求 → 鉴权（网关 Key）→ 限流/用量上限 → 模型白名单 → 协议解析 → 路由决策
 //!      → 透传/转换 → 上游调用（重试/熔断/故障转移）→ 响应转换回入口协议 → 客户端。
-//! （旁路 usage 提取与记账在 M4 接入；本模块每请求生成 request_id 并写 X-Request-Id。）
+//! （旁路 usage 提取与记账在接入；本模块每请求生成 request_id 并写 X-Request-Id。）
 
 use axum::{
     body::Body,
@@ -41,12 +41,12 @@ use crate::upstream::{self, UpstreamError};
 /// 网关注入的响应头。
 pub const HDR_REQUEST_ID: &str = "x-request-id";
 pub const HDR_DEGRADED: &str = "x-nextapi-degraded";
-/// 服务版本头（M10.5 标准客户端兼容）
+/// 服务版本头（标准客户端兼容）
 pub const HDR_VERSION: &str = "x-nextapi-version";
-/// 限流上限/剩余头（M10.5，可选）
+/// 限流上限/剩余头（可选）
 pub const HDR_RL_LIMIT: &str = "x-ratelimit-limit";
 pub const HDR_RL_REMAINING: &str = "x-ratelimit-remaining";
-/// 反代缓冲旁路头（M15）：SSE/流式响应置 `no`，通知 Nginx 等反向代理关闭**该响应**的缓冲，
+/// 反代缓冲旁路头：SSE/流式响应置 `no`，通知 Nginx 等反向代理关闭**该响应**的缓冲，
 /// 避免代理缓冲推迟首 token 与增量帧。仅由 stream_rsp 在流式响应上写入，普通 JSON 响应不受影响。
 pub const HDR_ACCEL_BUFFERING: &str = "x-accel-buffering";
 
@@ -110,7 +110,7 @@ struct Outbound {
     /// 实际请求协议（透传 = 入口协议；转换 = 目标协议）。
     protocol: Protocol,
     mode: Mode,
-    /// 请求侧降级头（URL 图片下载失败丢弃等；发布审阅 L9：随 Outbound 传出，
+    /// 请求侧降级头（URL 图片下载失败丢弃等；随 Outbound 传出，
     /// 合入 X-NextAPI-Degraded 与日志 degraded 字段）。
     req_degraded: Option<String>,
 }
@@ -203,7 +203,7 @@ async fn exec_http(
     codex_aggregate: bool,
     quota_sink: Option<&QuotaSink<'_>>,
 ) -> Result<ExecOutcome, UpstreamError> {
-    // M12.1：codex 额度头旁路抓取（成功与 4xx/5xx 都抓——429 才最需要额度信息）。
+    // codex 额度头旁路抓取（成功与 4xx/5xx 都抓——429 才最需要额度信息）。
     // 非 codex 走无回调版本，避免无谓间接层。
     let capture = |h: &reqwest::header::HeaderMap| {
         if let Some(sink) = quota_sink {
@@ -274,7 +274,7 @@ enum Fail {
 }
 
 // ---------------------------------------------------------------------------
-// 流式 tee 记账（合同 §12.3）：在输出 Body 外再包一层收集流，
+// 流式 tee 记账：在输出 Body 外再包一层收集流，
 // 逐 chunk 收集文本（上限 256KB）+ 记录 ttfb，流结束（含 Err）时组装 LogEvent 并 sink.log。
 // ---------------------------------------------------------------------------
 
@@ -289,7 +289,7 @@ const STREAM_TEXT_MAX: usize = 256 * 1024;
 
 /// 把字节以 UTF-8 安全方式追加到收集缓冲，超限时丢弃**头部**保留**尾部**。
 ///
-/// 设计依据（review P1-#4）：usage 提取只关心流尾的 usage 帧
+/// 设计依据：usage 提取只关心流尾的 usage 帧
 /// （OpenAI include_usage 尾帧 / Anthropic message_delta / Gemini usageMetadata），
 /// 原「头部截断」会在长流（>256KB）时把这些帧全部丢弃导致计量漏记；
 /// 改为尾部滑动保留后，长流的 usage/quota/成本计量不再失真。
@@ -304,7 +304,8 @@ fn append_chunk(collect: &Mutex<StreamCollect>, bytes: &[u8], start: Instant) {
     // lossy 追加：跨 chunk 的多字节字符边界以 U+FFFD 替换（只影响个别文本字符，
     // usage 帧为 ASCII 结构不受影响；不切断 JSON 结构字符）。
     c.text.push_str(&String::from_utf8_lossy(bytes));
-    if c.text.len() > STREAM_TEXT_MAX {
+    // 留出 2 倍余量再裁剪，把 O(n) drain 摊薄到每累计 ~256KB 一次，避免长流每 chunk 都 memmove。
+    if c.text.len() > STREAM_TEXT_MAX * 2 {
         let excess = c.text.len() - STREAM_TEXT_MAX;
         // 从头部按字符边界移除（drain 需在 char 边界，向前找到第一个边界）
         let mut cut = excess;
@@ -400,7 +401,7 @@ impl Stream for TeeStream {
     }
 }
 
-/// 客户端提前断开（Body 被 drop 而流未到尾）时补记账（review P3）：
+/// 客户端提前断开（Body 被 drop 而流未到尾）时补记账：
 /// 正常走完的流在 poll 中已 finalize（finalized=true 或 ctx 已取走），此处仅补漏。
 impl Drop for TeeStream {
     fn drop(&mut self) {
@@ -564,7 +565,7 @@ fn clean_auth_value(name: &str, raw: &str) -> Option<String> {
         return None;
     }
     if name.eq_ignore_ascii_case("authorization") {
-        // scheme 大小写不敏感（Bearer/bearer/BEARER 均接受，review P3）
+        // scheme 大小写不敏感（Bearer/bearer/BEARER 均接受）
         let val = match t.split_once(char::is_whitespace) {
             Some((scheme, rest)) if scheme.eq_ignore_ascii_case("bearer") => rest.trim(),
             _ => t,
@@ -632,10 +633,10 @@ fn hash_key(key: &str) -> String {
     format!("{:x}", h.finalize())
 }
 
-/// 网关 Key 鉴权（媒体端点与主链路复用；契约 m6 §4）。
+/// 网关 Key 鉴权（媒体端点与主链路复用）。
 ///
 /// 以 OpenAI Chat 头序提取网关 Key → sha256 → 内存快照命中 → is_usable()。
-/// 任一环节失败返回 401（OpenAI 协议错误体）。request_id 在函数内自产（契约签名
+/// 任一环节失败返回 401（OpenAI 协议错误体）。request_id 在函数内自产（签名
 /// 冻结为 (state, headers)；主链路/媒体端点各自已有独立 request_id，鉴权失败的
 /// 401 仅在 X-Request-Id 头中出现，无需与请求日志一致）。
 ///
@@ -708,7 +709,7 @@ fn extract_model(
 }
 
 /// 提取 max_tokens / max_completion_tokens（用于 TPM 预检）。
-/// TPM 预检的 max_tokens 提取：按入口协议分派字段名（发布审阅 M4）——
+/// TPM 预检的 max_tokens 提取：按入口协议分派字段名——
 /// Chat: max_tokens/max_completion_tokens；Responses: max_output_tokens；
 /// Anthropic: max_tokens；Gemini: generationConfig.maxOutputTokens。
 fn extract_max_tokens(protocol: Protocol, body: &serde_json::Value) -> Option<u64> {
@@ -726,7 +727,7 @@ fn extract_max_tokens(protocol: Protocol, body: &serde_json::Value) -> Option<u6
     }
 }
 
-/// 别名解析（M10.1）：入口模型命中**启用**的别名 → 返回 (实际模型, Some(入口模型))；
+/// 别名解析：入口模型命中**启用**的别名 → 返回 (实际模型, Some(入口模型))；
 /// 否则原样返回 (model, None)。单跳解析，不链式（管理 API 禁止别名指向别名）。
 fn resolve_alias(snap: &crate::cache::Snapshot, model: &str) -> (String, Option<String>) {
     match snap.aliases.get(model) {
@@ -737,7 +738,7 @@ fn resolve_alias(snap: &crate::cache::Snapshot, model: &str) -> (String, Option<
     }
 }
 
-/// 从请求体检测能力需求（M10.3）：tools 参数 / 图片 part / stream。
+/// 从请求体检测能力需求：tools 参数 / 图片 part / stream。
 /// 覆盖四协议形态：chat messages[].content[]（image_url）、responses input[].content[]
 /// （input_image）、anthropic messages[].content[]（image）、gemini contents[].parts[]
 /// （inline_data/file_data）。
@@ -941,7 +942,7 @@ fn build_outbound(
                 &upstream.param_style(),
                 upstream_model,
             );
-            // PLAN §4.4：OpenAI 系透传流式注入 stream_options.include_usage 用于 usage 采集兜底
+            // OpenAI 系透传流式注入 stream_options.include_usage 用于 usage 采集兜底
             inject_stream_usage_option(&mut b, entry, stream);
             Ok(Outbound {
                 body: b,
@@ -956,7 +957,7 @@ fn build_outbound(
             reject_empty_messages(&ir, &ctx, target)?;
             ir.model = upstream_model.to_string();
             ir.stream = stream;
-            // 流式且目标为 openai 系时注入 stream_options.include_usage（PLAN §4.4）
+            // 流式且目标为 openai 系时注入 stream_options.include_usage
             if stream && matches!(target, Protocol::OpenaiChat | Protocol::OpenaiResponses) {
                 ir.stream_include_usage = true;
             }
@@ -970,7 +971,7 @@ fn build_outbound(
                     &mut ctx,
                 );
             }
-            // 转换路径同样应用用户配置的 body 覆盖（发布审阅 L8：此前仅透传生效）
+            // 转换路径同样应用用户配置的 body 覆盖（此前仅透传生效）
             upstream::rewrite_body(&mut out, None, upstream.overrides().as_ref());
             upstream::params::apply_for_model(
                 &mut out,
@@ -1060,9 +1061,9 @@ fn merge_degraded(a: Option<&str>, b: Option<&str>) -> Option<String> {
     }
 }
 
-/// 构造 SSE 流式响应（degraded 可选：请求侧降级头，发布审阅 L9）。
+/// 构造 SSE 流式响应（degraded 可选：请求侧降级头）。
 ///
-/// M15：统一在此写入 `X-Accel-Buffering: no`（网关所有流式/SSE 出口均经由本函数），
+/// 统一在此写入 `X-Accel-Buffering: no`（网关所有流式/SSE 出口均经由本函数），
 /// 由后端声明该响应不可缓冲；Nginx 见到即对此响应禁用缓冲（与代理层
 /// `proxy_buffering off` 双保险），普通 JSON 响应走 json_rsp 不受影响。
 fn stream_rsp(request_id: &str, body: Body, degraded: Option<&str>) -> Response {
@@ -1090,7 +1091,7 @@ fn stream_rsp(request_id: &str, body: Body, degraded: Option<&str>) -> Response 
     (StatusCode::OK, h, body).into_response()
 }
 
-/// 附加速率限制头（M10.5）：Some((limit, remaining)) 时写入；None（不限流）不写。
+/// 附加速率限制头：Some((limit, remaining)) 时写入；None（不限流）不写。
 fn add_ratelimit_headers(resp: &mut Response, rl: Option<(u32, u32)>) {
     if let Some((limit, remaining)) = rl {
         let h = resp.headers_mut();
@@ -1129,7 +1130,7 @@ fn apply_upstream_response_headers(resp: &mut Response, upstream: &HeaderMap) {
     }
 }
 
-/// 粘性重排（M11.3）：pinned 上游位于**最优优先级组**内才提到首位，否则忽略。
+/// 粘性重排：pinned 上游位于**最优优先级组**内才提到首位，否则忽略。
 /// 纯函数，供测试。
 fn reorder_pinned_first(attempts: &mut Vec<Attempt>, pin: Uuid) {
     let Some(best) = attempts.first().map(|a| a.candidate.route.priority) else {
@@ -1144,7 +1145,7 @@ fn reorder_pinned_first(attempts: &mut Vec<Attempt>, pin: Uuid) {
     }
 }
 
-/// mode 转换后的字符串（contract §12.7）。
+/// mode 转换后的字符串。
 fn mode_str(mode: Mode) -> &'static str {
     match mode {
         Mode::Passthrough => "passthrough",
@@ -1231,7 +1232,7 @@ fn debug_fail_payload(
     Some(obj)
 }
 
-/// 鉴权后的失败统一记账（contract §12.5）。token 恒 None，protocol_out 未知 = protocol_in，
+/// 鉴权后的失败统一记账。token 恒 None，protocol_out 未知 = protocol_in，
 /// convert_mode 未决策 = "none"（已在模板初始化时置 "none"，此处兜底）。
 fn log_fail(
     state: &AppState,
@@ -1283,7 +1284,7 @@ fn nonstream_success(
                 .and_then(|ir| protocol::response_from_ir(entry, &ir, &mut ctx))
             {
                 Ok(out) => {
-                    // 回写网关模型名（与透传路径一致；转换响应会保留上游 model，review P2-6）
+                    // 回写网关模型名（与透传路径一致；转换响应会保留上游 model）
                     let mut out = out;
                     if let Some(obj) = out.as_object_mut() {
                         if obj.contains_key("model") {
@@ -1293,7 +1294,7 @@ fn nonstream_success(
                             );
                         }
                     }
-                    // 响应头合并请求侧 + 响应侧降级（发布审阅 L9）
+                    // 响应头合并请求侧 + 响应侧降级
                     let merged = merge_degraded(req_degraded, ctx.degraded_header().as_deref());
                     NonstreamOutcome {
                         response: json_rsp(
@@ -1356,12 +1357,12 @@ fn entry_error(entry: Protocol, fail: &Fail) -> (u16, serde_json::Value) {
     // 凭证失效（token 失效四项之①）：统一改判 502 `upstream_auth_failed`，
     // 不透出上游 401 原文——对调用方而言网关 Key 没问题，问题在上游凭证。
     if let Fail::Upstream(e) = fail {
-        if let Some((_, code, msg)) = e.auth_failure() {
+        if let Some((_, code, _msg)) = e.auth_failure() {
+            // 不透出上游错误原文（可能含内部 URL/账号提示/内部错误码），
+            // 原文由日志侧记录，调用方只拿到归一化 code 与中性提示。
             let ir = IrError {
                 status: 502,
-                message: format!(
-                    "上游凭证失效（{code}）：{msg}（网关已临时跳过该上游，请在后台更新凭证）"
-                ),
+                message: format!("上游凭证失效（{code}），网关已临时跳过该上游，请在后台更新凭证"),
                 r#type: Some("upstream_auth_failed".into()),
                 code: Some("upstream_auth_failed".into()),
             };
@@ -1417,6 +1418,34 @@ fn metrics_labels(key: &ApiKeyRow, entry: Entry, upstream: &str) -> RequestLabel
     }
 }
 
+/// 鉴权后的失败早退统一打点（requests/errors/latency 全覆盖）。
+fn record_fail(
+    state: &AppState,
+    key: &ApiKeyRow,
+    entry: Entry,
+    start: Instant,
+    resp: Response,
+) -> Response {
+    let lbl = metrics_labels(key, entry, "");
+    record(&state.metrics, &lbl, start, true, resp)
+}
+
+/// 直连入口（无 Entry 枚举）的失败早退打点。
+fn record_fail_protocol(
+    state: &AppState,
+    key: &ApiKeyRow,
+    protocol: Protocol,
+    start: Instant,
+    resp: Response,
+) -> Response {
+    let lbl = RequestLabels {
+        key_prefix: key.prefix.clone(),
+        upstream: String::new(),
+        protocol: protocol.as_str().to_string(),
+    };
+    record(&state.metrics, &lbl, start, true, resp)
+}
+
 fn record(
     metrics: &crate::metrics::Metrics,
     labels: &RequestLabels,
@@ -1459,7 +1488,7 @@ async fn run_gateway(
     };
     let snap = state.cache.snapshot();
 
-    // 鉴权通过后创建记账事件模板（contract §12.1；鉴权前的 401 不记账，避免刷库）。
+    // 鉴权通过后创建记账事件模板（鉴权前的 401 不记账，避免刷库）。
     // model/stream/params 在解析后填充；上游相关字段（upstream_id/protocol_out/convert_mode）按候选填充。
     let mut tmpl = LogEvent {
         request_id: request_id.clone(),
@@ -1485,19 +1514,19 @@ async fn run_gateway(
         degraded: false,
         usage_raw: None,
         debug_payload: None,
-        // M5 计价字段：网关主链路恒 None，由 writer 侧 insert_batch 计价回填。
+        //  计价字段：网关主链路恒 None，由 writer 侧 insert_batch 计价回填。
         cost_cny: None,
         cost_usd: None,
         pricing_source: None,
         price_used: None,
         fx_snapshot: None,
-        // M6 媒体字段：网关主链路（chat/responses/messages/gemini）恒 None，图片端点由 B 填充。
+        //  媒体字段：网关主链路（chat/responses/messages/gemini）恒 None，图片端点由 B 填充。
         images: None,
         image_size: None,
         video_seconds: None,
         video_resolution: None,
         video_task_type: None,
-        // M14.3：白名单请求头摘要（鉴权通过后 headers 仍在作用域内；
+        // 白名单请求头摘要（鉴权通过后 headers 仍在作用域内；
         // 仅 user-agent 等调试头，绝不含 Authorization/Cookie/x-api-key）。
         request_headers: crate::logging::headers::summarize_request_headers(&headers),
     };
@@ -1518,7 +1547,7 @@ async fn run_gateway(
                 Some((m, s)) => (Some(m), Some(s)),
                 None => {
                     log_fail(&state, &tmpl, start, 400, "无效 Gemini action（应为 model:generateContent 或 model:streamGenerateContent）", 0);
-                    return error_resp(entry_protocol, &request_id, 400, "无效 Gemini action（应为 model:generateContent 或 model:streamGenerateContent）");
+                    return record_fail(&state, &key, entry, start, error_resp(entry_protocol, &request_id, 400, "无效 Gemini action（应为 model:generateContent 或 model:streamGenerateContent）"));
                 }
             }
         }
@@ -1529,7 +1558,13 @@ async fn run_gateway(
         Ok(v) => v,
         Err(_) => {
             log_fail(&state, &tmpl, start, 400, "请求体不是合法 JSON", 0);
-            return error_resp(entry_protocol, &request_id, 400, "请求体不是合法 JSON");
+            return record_fail(
+                &state,
+                &key,
+                entry,
+                start,
+                error_resp(entry_protocol, &request_id, 400, "请求体不是合法 JSON"),
+            );
         }
     };
 
@@ -1538,10 +1573,16 @@ async fn run_gateway(
         Err(e) => {
             let msg = e.to_string();
             log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
-            return error_resp(entry_protocol, &request_id, e.status().as_u16(), &msg);
+            return record_fail(
+                &state,
+                &key,
+                entry,
+                start,
+                error_resp(entry_protocol, &request_id, e.status().as_u16(), &msg),
+            );
         }
     };
-    // 别名解析（M10.1）：入口模型命中启用的别名 → 替换为实际模型（单跳，不链式）。
+    // 别名解析：入口模型命中启用的别名 → 替换为实际模型（单跳，不链式）。
     // 白名单/路由匹配/计价均按解析后的实际模型；requested_model 保留客户端原始值入账。
     let (model, requested) = resolve_alias(&snap, &model);
     tmpl.requested_model = requested;
@@ -1566,7 +1607,13 @@ async fn run_gateway(
     // 4. 模型白名单
     if !key.model_allowed(&model) {
         log_fail(&state, &tmpl, start, 403, "禁止访问", 0);
-        return error_resp(entry_protocol, &request_id, 403, "禁止访问");
+        return record_fail(
+            &state,
+            &key,
+            entry,
+            start,
+            error_resp(entry_protocol, &request_id, 403, "禁止访问"),
+        );
     }
 
     // 5. 限流 + TPM 预检 + 配额
@@ -1576,13 +1623,13 @@ async fn run_gateway(
     {
         let msg = e.to_string();
         log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
-        // RPM 429 附 Retry-After（滑窗 60s；M10.5 标准客户端兼容）
+        // RPM 429 附 Retry-After（滑窗 60s； 标准客户端兼容）
         let mut resp = error_resp(entry_protocol, &request_id, e.status().as_u16(), &msg);
         if e.status().as_u16() == 429 {
             resp.headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
         }
-        return resp;
+        return record_fail(&state, &key, entry, start, resp);
     }
     // TPM：按 max_tokens 预占，拿到实际 usage 后结算；失败/断开由句柄 Drop 释放。
     let mut tpm_guard = match state.limiter.check_tpm(&key, max_tokens) {
@@ -1595,10 +1642,10 @@ async fn run_gateway(
                 resp.headers_mut()
                     .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
             }
-            return resp;
+            return record_fail(&state, &key, entry, start, resp);
         }
     };
-    // M10.5：限流通过后读取窗口余量，成功响应附 X-RateLimit-* 头
+    // 限流通过后读取窗口余量，成功响应附 X-RateLimit-* 头
     let rl_status = state
         .limiter
         .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
@@ -1624,22 +1671,29 @@ async fn run_gateway(
                     state.quota_cache.put(key.id, true);
                     true
                 }
-                // 查询失败（DB 抖动等）：block 模式要求 fail-closed（发布审阅 M5），
+                // 查询失败（DB 抖动等）：block 模式要求 fail-closed，
                 // 不缓存否定结果，直接 503。
                 Err(e) => {
                     log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
-                    return error_resp(
-                        entry_protocol,
-                        &request_id,
-                        503,
-                        "配额检查失败，请稍后重试",
+                    return record_fail(
+                        &state,
+                        &key,
+                        entry,
+                        start,
+                        error_resp(entry_protocol, &request_id, 503, "配额检查失败，请稍后重试"),
                     );
                 }
             },
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
-            return error_resp(entry_protocol, &request_id, 429, "请求过于频繁，请稍后再试");
+            return record_fail(
+                &state,
+                &key,
+                entry,
+                start,
+                error_resp(entry_protocol, &request_id, 429, "请求过于频繁，请稍后再试"),
+            );
         }
     }
 
@@ -1656,7 +1710,7 @@ async fn run_gateway(
             error_resp(entry_protocol, &request_id, 404, "模型未配置路由"),
         );
     }
-    // M10.3 能力过滤：显式标记不支持所需能力（stream/tools/vision）的上游跳过，
+    //  能力过滤：显式标记不支持所需能力（stream/tools/vision）的上游跳过，
     // 全部被滤掉时错误信息附原因（后台可在日志看到 detail）。
     let req_caps = required_caps(&body_value, stream);
     let server_tool_use = server_tools::detect(entry_protocol, &body_value);
@@ -1725,7 +1779,7 @@ async fn run_gateway(
         );
     }
 
-    // M11.3 Key 级粘性路由：pinned 上游在最优优先级组内则提到首位；
+    //  Key 级粘性路由：pinned 上游在最优优先级组内则提到首位；
     // 不在（禁用/熔断/缺能力/组外）则忽略，成功路径会更新 pin。
     let mut attempts = attempts;
     if gateway_cfg.sticky_routing {
@@ -1734,7 +1788,7 @@ async fn run_gateway(
         }
     }
 
-    // 6b. 幂等键（M10.2）：仅非流式；登记点在路由决策之后——限流/无路由等未触达上游的
+    // 6b. 幂等键：仅非流式；登记点在路由决策之后——限流/无路由等未触达上游的
     // 失败不占键。重放直接返回缓存响应（不重复计费、不写日志、不计 metrics）。
     let mut idem_rec: Option<Uuid> = None;
     if let Some(ik_raw) = headers
@@ -1752,18 +1806,30 @@ async fn run_gateway(
                     "流式请求不支持 Idempotency-Key",
                     0,
                 );
-                return error_resp(
-                    entry_protocol,
-                    &request_id,
-                    400,
-                    "流式请求不支持 Idempotency-Key",
+                return record_fail(
+                    &state,
+                    &key,
+                    entry,
+                    start,
+                    error_resp(
+                        entry_protocol,
+                        &request_id,
+                        400,
+                        "流式请求不支持 Idempotency-Key",
+                    ),
                 );
             }
             let ik = match crate::idempotency::validate_key(ik_trim) {
                 Ok(k) => k,
                 Err(msg) => {
                     log_fail(&state, &tmpl, start, 400, msg, 0);
-                    return error_resp(entry_protocol, &request_id, 400, msg);
+                    return record_fail(
+                        &state,
+                        &key,
+                        entry,
+                        start,
+                        error_resp(entry_protocol, &request_id, 400, msg),
+                    );
                 }
             };
             let fp = crate::idempotency::fingerprint(&body_value);
@@ -1780,12 +1846,24 @@ async fn run_gateway(
                 }
                 Ok(crate::idempotency::Begin::Conflict(msg)) => {
                     log_fail(&state, &tmpl, start, 409, msg, 0);
-                    return error_resp(entry_protocol, &request_id, 409, msg);
+                    return record_fail(
+                        &state,
+                        &key,
+                        entry,
+                        start,
+                        error_resp(entry_protocol, &request_id, 409, msg),
+                    );
                 }
                 Err(e) => {
                     let msg = format!("幂等键存储失败: {e}");
                     log_fail(&state, &tmpl, start, 500, &msg, 0);
-                    return error_resp(entry_protocol, &request_id, 500, "幂等键存储失败");
+                    return record_fail(
+                        &state,
+                        &key,
+                        entry,
+                        start,
+                        error_resp(entry_protocol, &request_id, 500, "幂等键存储失败"),
+                    );
                 }
             }
         }
@@ -1832,7 +1910,7 @@ async fn run_gateway(
         {
             Ok(o) => o,
             Err(cvt) => {
-                // 注：PLAN §3.2 的 PassthroughFallback 不可达已移除（发布审阅 M3）——
+                // 注：PassthroughFallback 不可达已移除——
                 // Mode::Convert 蕴含入口协议不在该上游支持列表，「转换失败回退透传」
                 // 的前提不成立；转换失败只能转移到下一候选。
                 last_upstream = Some(upstream.name.clone());
@@ -1896,7 +1974,7 @@ async fn run_gateway(
             upstream.forward_openai_beta(),
         );
         upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
-        // no_proxy 合并规则（PLAN §5.9）：目标 URL 命中全局 proxy.no_proxy 或所选代理
+        // no_proxy 合并规则：目标 URL 命中全局 proxy.no_proxy 或所选代理
         // 自身 no_proxy 任一列表 → 直连池。
         // via_proxy：本次请求实际经代理 —— WS 传输 v1 不支持代理，用于传输选择。
         let (client, via_proxy) = {
@@ -1928,7 +2006,7 @@ async fn run_gateway(
         let lock = route.lock_upstream;
         let retry_limit = if lock { 0 } else { route.retries.max(0) as u32 };
         // 流式总超时取 gateway.stream_timeout_secs（默认 600s，0=不设）；
-        // 非流式仍用 per-upstream timeout_ms（review P1-#7：此前流式误用 timeout_ms 且该配置无人引用）。
+        // 非流式仍用 per-upstream timeout_ms（此前流式误用 timeout_ms 且该配置无人引用）。
         let stream_timeout_ms: i32 = {
             let secs = state.hot.load().gateway.stream_timeout_secs;
             if secs == 0 {
@@ -2138,12 +2216,12 @@ async fn run_gateway(
                 }) => {
                     state.breaker.on_success(&state.db, upstream).await;
                     state.clear_auth_failure(upstream.id);
-                    // M11.3：成功即更新粘性 pin（仅开启时；pin 只在成功路径写入）
+                    // 成功即更新粘性 pin（仅开启时；pin 只在成功路径写入）
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
                     let lbl = metrics_labels(&key, entry, &upstream.name);
-                    // 用上游原始 JSON 提取 usage（§12.2）；转换前后 usage 语义等价，取原始值最准。
+                    // 用上游原始 JSON 提取 usage；转换前后 usage 语义等价，取原始值最准。
                     let usage =
                         crate::upstream::usage::extract_json_usage(outbound.protocol, &json);
                     let outcome = nonstream_success(
@@ -2198,7 +2276,7 @@ async fn run_gateway(
                         }) {
                             ev.debug_payload = Some(payload);
                         }
-                        // 幂等登记完成（M10.2）：缓存响应体；失败仅告警不阻断响应
+                        // 幂等登记完成：缓存响应体；失败仅告警不阻断响应
                         if let (Some(rid), Some(fj)) = (idem_rec, outcome.final_json.as_ref()) {
                             if let Err(e) =
                                 crate::idempotency::complete(&state.db, rid, 200, fj, None).await
@@ -2239,7 +2317,7 @@ async fn run_gateway(
                 }) => {
                     state.breaker.on_success(&state.db, upstream).await;
                     state.clear_auth_failure(upstream.id);
-                    // M11.3：成功即更新粘性 pin（仅开启时；pin 只在成功路径写入）
+                    // 成功即更新粘性 pin（仅开启时；pin 只在成功路径写入）
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
@@ -2260,7 +2338,7 @@ async fn run_gateway(
                     ev.upstream_model = (up_model != model).then(|| up_model.clone());
                     ev.protocol_out = outbound.protocol.as_str().to_string();
                     ev.convert_mode = mode_str(outbound.mode).to_string();
-                    // 请求侧降级已知（L9 修复后随 Outbound 传出）；流内帧级降级
+                    // 请求侧降级已知（修复后随 Outbound 传出）；流内帧级降级
                     // 仍无法在此捕获，但请求侧已能正确记账与透传响应头。
                     ev.degraded = outbound.req_degraded.is_some();
                     let collect = Arc::new(Mutex::new(StreamCollect {
@@ -2296,7 +2374,7 @@ async fn run_gateway(
                             .await;
                     }
                     // 客户端成因的 4xx（400/404/422 等）：同一 body 换候选必然同样失败
-                    // 且每个候选都可能计费——不故障转移，直接返回当前错误（发布审阅 L12）。
+                    // 且每个候选都可能计费——不故障转移，直接返回当前错误。
                     let no_failover = e.client_causal();
                     last_upstream = Some(upstream.name.clone());
                     last_upstream_id = Some(upstream.id);
@@ -2502,14 +2580,26 @@ async fn openai_responses_compact(
         Ok(v) => v,
         Err(_) => {
             log_fail(&state, &tmpl, start, 400, "请求体不是合法 JSON", 0);
-            return error_resp(entry_protocol, &request_id, 400, "请求体不是合法 JSON");
+            return record_fail(
+                &state,
+                &key,
+                entry,
+                start,
+                error_resp(entry_protocol, &request_id, 400, "请求体不是合法 JSON"),
+            );
         }
     };
     let model = match body_value["model"].as_str() {
         Some(m) if !m.is_empty() => m.to_string(),
         _ => {
             log_fail(&state, &tmpl, start, 400, "model 缺失", 0);
-            return error_resp(entry_protocol, &request_id, 400, "model 缺失");
+            return record_fail(
+                &state,
+                &key,
+                entry,
+                start,
+                error_resp(entry_protocol, &request_id, 400, "model 缺失"),
+            );
         }
     };
     let (model, requested) = resolve_alias(&snap, &model);
@@ -2531,7 +2621,13 @@ async fn openai_responses_compact(
     // 4. 模型白名单
     if !key.model_allowed(&model) {
         log_fail(&state, &tmpl, start, 403, "禁止访问", 0);
-        return error_resp(entry_protocol, &request_id, 403, "禁止访问");
+        return record_fail(
+            &state,
+            &key,
+            entry,
+            start,
+            error_resp(entry_protocol, &request_id, 403, "禁止访问"),
+        );
     }
 
     // 5. 限流 + TPM + 配额（compact 无 max_tokens 语义，按窗口已用量预检）
@@ -2546,7 +2642,7 @@ async fn openai_responses_compact(
             resp.headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
         }
-        return resp;
+        return record_fail(&state, &key, entry, start, resp);
     }
     // compact 没有 max_tokens 语义：仍按窗口已有 TPM 用量拦截，完成后按实际 usage 回填。
     let mut tpm_guard = match state.limiter.check_tpm(&key, None) {
@@ -2559,7 +2655,7 @@ async fn openai_responses_compact(
                 resp.headers_mut()
                     .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
             }
-            return resp;
+            return record_fail(&state, &key, entry, start, resp);
         }
     };
     let rl_status = state
@@ -2589,18 +2685,25 @@ async fn openai_responses_compact(
                 }
                 Err(e) => {
                     log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
-                    return error_resp(
-                        entry_protocol,
-                        &request_id,
-                        503,
-                        "配额检查失败，请稍后重试",
+                    return record_fail(
+                        &state,
+                        &key,
+                        entry,
+                        start,
+                        error_resp(entry_protocol, &request_id, 503, "配额检查失败，请稍后重试"),
                     );
                 }
             },
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
-            return error_resp(entry_protocol, &request_id, 429, "请求过于频繁，请稍后再试");
+            return record_fail(
+                &state,
+                &key,
+                entry,
+                start,
+                error_resp(entry_protocol, &request_id, 429, "请求过于频繁，请稍后再试"),
+            );
         }
     }
 
@@ -2992,7 +3095,7 @@ async fn openai_responses_compact(
 }
 
 // ---------------------------------------------------------------------------
-// 图片通道（契约 m6-media §4）：图片生成 + 视频占位 + 图片任务查询转发
+// 图片通道（-media）：图片生成 + 视频占位 + 图片任务查询转发
 // ---------------------------------------------------------------------------
 
 /// 图片 API 形状 → 上游协议名（用于 protocol_out / 日志）。
@@ -3219,19 +3322,37 @@ async fn upstream_passthrough(
 
     if !upstream.enabled {
         log_fail(&state, &tmpl, start, 503, "上游已禁用", 0);
-        return error_resp(protocol, &request_id, 503, "上游已禁用");
+        return record_fail_protocol(
+            &state,
+            &key,
+            protocol,
+            start,
+            error_resp(protocol, &request_id, 503, "上游已禁用"),
+        );
     }
     if let Some(f) = state.cred_guard.blocking(&upstream.id) {
         let msg = format!("上游凭证失效（{}）", f.code);
         log_fail(&state, &tmpl, start, 503, &msg, 0);
-        return error_resp(protocol, &request_id, 503, &msg);
+        return record_fail_protocol(
+            &state,
+            &key,
+            protocol,
+            start,
+            error_resp(protocol, &request_id, 503, &msg),
+        );
     }
     if !state
         .breaker
         .allow(&upstream, state.auto_disable_active(&upstream))
     {
         log_fail(&state, &tmpl, start, 503, "上游熔断中", 0);
-        return error_resp(protocol, &request_id, 503, "上游熔断中，请稍后重试");
+        return record_fail_protocol(
+            &state,
+            &key,
+            protocol,
+            start,
+            error_resp(protocol, &request_id, 503, "上游熔断中，请稍后重试"),
+        );
     }
     if !upstream
         .protocols
@@ -3240,7 +3361,13 @@ async fn upstream_passthrough(
     {
         let msg = format!("上游 {} 未声明支持 {}", upstream.name, protocol.as_str());
         log_fail(&state, &tmpl, start, 400, &msg, 0);
-        return error_resp(protocol, &request_id, 400, &msg);
+        return record_fail_protocol(
+            &state,
+            &key,
+            protocol,
+            start,
+            error_resp(protocol, &request_id, 400, &msg),
+        );
     }
     if matches!(upstream.kind.as_str(), "codex" | "devin") {
         log_fail(
@@ -3251,16 +3378,28 @@ async fn upstream_passthrough(
             "codex/devin 渠道有专用 OAuth/Connect 形态，不支持通用直连",
             0,
         );
-        return error_resp(
+        return record_fail_protocol(
+            &state,
+            &key,
             protocol,
-            &request_id,
-            400,
-            "该上游类型不支持通用直连（codex/devin 请使用标准入口）",
+            start,
+            error_resp(
+                protocol,
+                &request_id,
+                400,
+                "该上游类型不支持通用直连（codex/devin 请使用标准入口）",
+            ),
         );
     }
     if !key.model_allowed(&model) {
         log_fail(&state, &tmpl, start, 403, "禁止访问", 0);
-        return error_resp(protocol, &request_id, 403, "禁止访问");
+        return record_fail_protocol(
+            &state,
+            &key,
+            protocol,
+            start,
+            error_resp(protocol, &request_id, 403, "禁止访问"),
+        );
     }
 
     let gateway_cfg = state.hot.load().gateway.clone();
@@ -3275,7 +3414,7 @@ async fn upstream_passthrough(
             resp.headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
         }
-        return resp;
+        return record_fail_protocol(&state, &key, protocol, start, resp);
     }
     let mut tpm_guard = match state
         .limiter
@@ -3290,7 +3429,7 @@ async fn upstream_passthrough(
                 resp.headers_mut()
                     .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
             }
-            return resp;
+            return record_fail_protocol(&state, &key, protocol, start, resp);
         }
     };
     let rl_status = state
@@ -3321,13 +3460,25 @@ async fn upstream_passthrough(
                 Err(e) => {
                     let msg = format!("配额检查失败: {e}");
                     log_fail(&state, &tmpl, start, 503, &msg, 0);
-                    return error_resp(protocol, &request_id, 503, "配额检查失败，请稍后重试");
+                    return record_fail_protocol(
+                        &state,
+                        &key,
+                        protocol,
+                        start,
+                        error_resp(protocol, &request_id, 503, "配额检查失败，请稍后重试"),
+                    );
                 }
             },
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
-            return error_resp(protocol, &request_id, 429, "请求过于频繁，请稍后再试");
+            return record_fail_protocol(
+                &state,
+                &key,
+                protocol,
+                start,
+                error_resp(protocol, &request_id, 429, "请求过于频繁，请稍后再试"),
+            );
         }
     }
 
@@ -3539,7 +3690,7 @@ async fn upstream_passthrough(
     }
 }
 
-/// POST /v1/images/generations：图片生成入口（统一 OpenAI 语义，契约 m6 §4）。
+/// POST /v1/images/generations：图片生成入口（统一 OpenAI 语义）。
 ///
 /// 与 run_gateway 同款鉴权/限流/候选循环/打点，但差异点：
 /// - 无 token、无流式（恒非流式）；
@@ -3597,7 +3748,7 @@ async fn images_generations(
         video_seconds: None,
         video_resolution: None,
         video_task_type: None,
-        // M14.3：白名单请求头摘要（鉴权通过后 headers 仍在作用域内；
+        // 白名单请求头摘要（鉴权通过后 headers 仍在作用域内；
         // 仅 user-agent 等调试头，绝不含 Authorization/Cookie/x-api-key）。
         request_headers: crate::logging::headers::summarize_request_headers(&headers),
     };
@@ -3635,7 +3786,7 @@ async fn images_generations(
             return error_resp(Protocol::OpenaiChat, &request_id, 400, "model 缺失");
         }
     };
-    // 别名解析（M10.1）：同主链路——白名单/路由/计价按解析后的实际模型
+    // 别名解析：同主链路——白名单/路由/计价按解析后的实际模型
     let (model, requested) = resolve_alias(&snap, &model);
     tmpl.requested_model = requested;
     tmpl.model = model.clone();
@@ -3657,7 +3808,7 @@ async fn images_generations(
     {
         let msg = e.to_string();
         log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
-        // RPM 429 附 Retry-After（滑窗 60s；M10.5）
+        // RPM 429 附 Retry-After（滑窗 60s）
         let mut resp = error_resp(Protocol::OpenaiChat, &request_id, e.status().as_u16(), &msg);
         if e.status().as_u16() == 429 {
             resp.headers_mut()
@@ -3665,7 +3816,7 @@ async fn images_generations(
         }
         return resp;
     }
-    // M10.5：限流通过后读取窗口余量，成功响应附 X-RateLimit-* 头
+    // 限流通过后读取窗口余量，成功响应附 X-RateLimit-* 头
     let rl_status = state
         .limiter
         .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
@@ -3691,7 +3842,7 @@ async fn images_generations(
                     state.quota_cache.put(key.id, true);
                     true
                 }
-                // 查询失败（DB 抖动等）：block 模式要求 fail-closed（发布审阅 M5），
+                // 查询失败（DB 抖动等）：block 模式要求 fail-closed，
                 // 不缓存否定结果，直接 503。
                 Err(e) => {
                     log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
@@ -3759,7 +3910,7 @@ async fn images_generations(
     }
     let ordered = order_candidates(candidates);
 
-    // 5b. 幂等键（M10.2）：图片恒非流式；登记点在路由决策之后（无路由/限流不占键）。
+    // 5b. 幂等键：图片恒非流式；登记点在路由决策之后（无路由/限流不占键）。
     // 异步任务完成时缓存 {"task_id":...}，重放返回同一任务。
     let mut idem_rec: Option<Uuid> = None;
     if let Some(ik_raw) = headers
@@ -3920,7 +4071,7 @@ async fn images_generations(
                             image_size,
                             ..
                         }) => {
-                            // M11.1 受控下载：media_download.enabled 时把 URL 图片转 b64_json
+                            //  受控下载：media_download.enabled 时把 URL 图片转 b64_json
                             // 回填（防 CDN URL 过期）；失败保留原 URL 不阻断响应。
                             let mut images = images;
                             if state.hot.load().media_download.enabled {
@@ -3985,7 +4136,7 @@ async fn images_generations(
                             }) {
                                 ev.debug_payload = Some(payload);
                             }
-                            // 幂等登记完成（M10.2）：缓存同步图片响应体
+                            // 幂等登记完成：缓存同步图片响应体
                             if let Some(rid) = idem_rec {
                                 if let Err(e) = crate::idempotency::complete(
                                     &state.db, rid, 200, &body_json, None,
@@ -4002,7 +4153,7 @@ async fn images_generations(
                             return record(&state.metrics, &lbl, start, false, resp);
                         }
                         Ok(ImageOutcome::Task { provider_task_id }) => {
-                            // 异步任务 → 202，插入 media_tasks 供 M6-C 闭环
+                            // 异步任务 → 202，插入 media_tasks 供闭环
                             let billing_key = format!("{}:{}", upstream.id, provider_task_id);
                             // billing_key 唯一约束兜底防重：冲突则返回已存在任务行 id
                             let task_id: Uuid =
@@ -4073,7 +4224,7 @@ async fn images_generations(
                             }) {
                                 ev.debug_payload = Some(payload);
                             }
-                            // 幂等登记完成（M10.2）：异步任务缓存 {"task_id":...}，重放返回同一任务
+                            // 幂等登记完成：异步任务缓存 {"task_id":...}，重放返回同一任务
                             if let Some(rid) = idem_rec {
                                 if let Err(e) = crate::idempotency::complete(
                                     &state.db,
@@ -4192,9 +4343,9 @@ async fn video_tasks_placeholder(_task_id: Path<String>) -> Response {
 }
 
 /// GET /v1/models：网关可用模型列表（OpenAI 格式）。与 OpenAI 语义一致，需网关 Key 鉴权
-/// （review P4：此前公开可枚举模型清单与上游拓扑）。
+/// （此前公开可枚举模型清单与上游拓扑）。
 /// 仅暴露当前 Key 白名单允许、且存在可用路由（非通配 pattern + 上游 enabled）的模型
-/// （PLAN P0：避免向 Key 泄露其无权访问的模型清单）。通配路由无法枚举具体模型，不列出。
+/// （避免向 Key 泄露其无权访问的模型清单）。通配路由无法枚举具体模型，不列出。
 async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let key = match authenticate_gateway_key(&state, &headers) {
         Ok(k) => k,
@@ -4228,7 +4379,7 @@ async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
             }));
         }
     }
-    // M10.1：启用的别名同样对外暴露——要求白名单允许解析后的实际模型，
+    // 启用的别名同样对外暴露——要求白名单允许解析后的实际模型，
     // 且实际模型存在可用路由（含通配命中）+ 上游 enabled。
     for alias in snap.aliases.values() {
         if !alias.enabled || !key.model_allowed(&alias.model) {
@@ -4267,8 +4418,8 @@ async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
 /// - POST /v1beta/models/{*action}    → Gemini（action 形如 "model:generateContent"
 ///   或 "model:streamGenerateContent"，手动解析冒号）
 /// - POST /v1/upstream/{name}         → 按 Key 名单直连指定上游（协议由 body 推断）
-/// - POST /v1/images/generations      → 图片生成（统一 OpenAI 语义，契约 m6 §4）
-/// - GET  /v1/images/tasks/{task_id}  → 异步图片任务查询（M6-C）
+/// - POST /v1/images/generations      → 图片生成（统一 OpenAI 语义）
+/// - GET  /v1/images/tasks/{task_id}  → 异步图片任务查询
 /// - POST /v1/videos/generations      → 视频占位（501，v1.18 未接入）
 /// - GET  /v1/videos/tasks/{*task_id} → 视频任务占位（501）
 pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -4302,7 +4453,7 @@ fn routes() -> Router<Arc<AppState>> {
         .route("/v1/messages", post(anthropic))
         .route("/v1/models", get(list_models))
         .route("/v1beta/models/{*action}", post(gemini))
-        // 图片通道（契约 m6 §4）
+        // 图片通道
         .route("/v1/images/generations", post(images_generations))
         .route(
             "/v1/images/tasks/{task_id}",
@@ -4450,7 +4601,7 @@ mod tests {
         ));
     }
 
-    /// 粘性重排（M11.3）：pinned 在最优组 → 提首；跨组/不存在 → 不动。
+    /// 粘性重排：pinned 在最优组 → 提首；跨组/不存在 → 不动。
     #[test]
     fn sticky_reorder_rules() {
         let mk_route = |priority: i32| crate::entities::ModelRouteRow {
@@ -4530,7 +4681,7 @@ mod tests {
         assert!(v.is_empty());
     }
 
-    /// 能力需求检测（M10.3）：tools 参数、四协议图片 part、stream 标志。
+    /// 能力需求检测：tools 参数、四协议图片 part、stream 标志。
     #[test]
     fn required_caps_detection() {
         // 纯文本非流式 → 无需求
@@ -4562,7 +4713,7 @@ mod tests {
         assert!(!required_caps(&body, false).tools);
     }
 
-    /// 别名解析（M10.1）：启用别名单跳替换并保留入口名；禁用/未命中原样返回。
+    /// 别名解析：启用别名单跳替换并保留入口名；禁用/未命中原样返回。
     #[test]
     fn resolve_alias_rules() {
         let mk = |alias: &str, model: &str, enabled: bool| crate::entities::ModelAliasRow {
@@ -4762,7 +4913,7 @@ mod tests {
 
     #[tokio::test]
     async fn video_placeholder_returns_501() {
-        // 契约 m6 §7-B：视频占位恒 501（不做鉴权/记账）
+        //   -B：视频占位恒 501（不做鉴权/记账）
         let resp = video_generations_placeholder().await;
         assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
@@ -4861,7 +5012,7 @@ mod tests {
         assert!(resp.headers().get("content-length").is_none());
     }
 
-    /// M15：SSE 流式响应必须带 X-Accel-Buffering: no；普通 JSON 响应（json_rsp）不写该头。
+    /// SSE 流式响应必须带 X-Accel-Buffering: no；普通 JSON 响应（json_rsp）不写该头。
     #[test]
     fn stream_rsp_sets_accel_buffering_no() {
         let body = serde_json::json!({}).to_string();

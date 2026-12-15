@@ -1,5 +1,4 @@
-//! 日志队列与记账（PLAN §5.5/§7：有界异步队列 + 批量写库 + WAL 兜底 + request_id 幂等）。
-//! 契约见 contracts/m4-logging.md（M4-A 实现）。
+//! 日志队列与记账（有界异步队列 + 批量写库 + WAL 兜底 + request_id 幂等）。
 
 pub mod headers;
 pub mod partition;
@@ -19,7 +18,7 @@ use uuid::Uuid;
 use crate::error::ApiResult;
 use crate::limit::window_start;
 
-/// 单条记账事件。media/pricing 维度 M5/M6 才填，M4 恒 None/NULL。
+/// 单条记账事件。media/pricing 维度才填；其余恒 None/NULL。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogEvent {
     pub request_id: String,
@@ -27,7 +26,7 @@ pub struct LogEvent {
     pub key_id: Option<Uuid>,
     /// 网关侧模型名（改写前）
     pub model: String,
-    /// 客户端原始入口模型（M10.1 别名；未走别名为 None。旧 WAL 行缺省可反序列化）
+    /// 客户端原始入口模型（别名；未走别名为 None。旧 WAL 行缺省可反序列化）
     #[serde(default)]
     pub requested_model: Option<String>,
     /// 上游实际使用的模型名（路由 override_model 生效且与 model 不同时记录；
@@ -48,7 +47,7 @@ pub struct LogEvent {
     pub completion_tokens: Option<i64>,
     pub cache_write_tokens: Option<i64>,
     pub cache_read_tokens: Option<i64>,
-    /// 媒体维度（M6；旧 WAL 行缺省可反序列化 → None）。图片结构化计费维度。
+    /// 媒体维度（旧 WAL 行缺省可反序列化 → None）。图片结构化计费维度。
     #[serde(default)]
     pub images: Option<i64>,
     #[serde(default)]
@@ -67,10 +66,10 @@ pub struct LogEvent {
     pub usage_raw: Option<serde_json::Value>,
     /// {"request":...,"response":...,"truncated":bool}
     pub debug_payload: Option<serde_json::Value>,
-    /// 计价成本（CNY）。M5 计价引擎回填；未计价 = None（不填 0）。旧 WAL 行缺此字段 → None。
+    /// 计价成本（CNY）。 计价引擎回填；未计价 = None（不填 0）。旧 WAL 行缺此字段 → None。
     #[serde(default)]
     pub cost_cny: Option<Decimal>,
-    /// 计价成本（USD）。M5 计价引擎回填；未计价 = None。
+    /// 计价成本（USD）。 计价引擎回填；未计价 = None。
     #[serde(default)]
     pub cost_usd: Option<Decimal>,
     /// 计价来源（'bound' 表示命中了价格规则）。未计价 = None。
@@ -82,7 +81,7 @@ pub struct LogEvent {
     /// 本次计价实际用到的汇率快照（[{from,to,rate,source,at,inverse}]）。
     #[serde(default)]
     pub fx_snapshot: Option<serde_json::Value>,
-    /// 白名单请求头摘要（M14.3；{\"user-agent\":...}，键小写、值截断）。
+    /// 白名单请求头摘要（{\"user-agent\":...}，键小写、值截断）。
     /// 仅含 headers::ALLOWED_HEADERS 白名单，绝不含 Authorization/Cookie/x-api-key。
     /// 无白名单头 = None（入库 NULL）。旧 WAL 行缺此字段 → serde(default) → None。
     #[serde(default)]
@@ -98,14 +97,14 @@ pub const DEBUG_MAX_BYTES: usize = 64 * 1024;
 pub struct LogSink {
     queue: Arc<Mutex<Option<mpsc::Sender<LogEvent>>>>,
     /// 游离写入任务（队列满→WAL / log_async=false 直写）句柄，优雅关闭时 join，
-    /// 防止 close 后任务随 runtime 丢弃导致溢出事件未落 WAL（发布审阅数据批 #4a）。
+    /// 防止 close 后任务随 runtime 丢弃导致溢出事件未落 WAL。
     pending: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     pool: PgPool,
     wal: wal::WalWriter,
     overflows: prometheus_client::metrics::counter::Counter,
     depth: prometheus_client::metrics::gauge::Gauge,
     billing_tz: String,
-    /// 最近成功汇率在超过该分钟数视为过期不可用（M5 计价；writer 直写分支透传）。
+    /// 最近成功汇率在超过该分钟数视为过期不可用（计价；writer 直写分支透传）。
     fx_stale_max_minutes: u64,
 }
 
@@ -131,7 +130,7 @@ impl LogSink {
         }
     }
 
-    /// 非阻塞记账。队列满 → overflows.inc() + spawn WAL 追加（PLAN：溢出先写 WAL，内存丢弃）；
+    /// 非阻塞记账。队列满 → overflows.inc() + spawn WAL 追加（溢出先写 WAL，内存丢弃）；
     /// 队列关闭 → tracing::warn 丢弃；log_async=false → spawn 立即 insert_batch。
     pub fn log(&self, ev: LogEvent) {
         let queue = self.queue.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -165,9 +164,9 @@ impl LogSink {
                 let billing_tz = self.billing_tz.clone();
                 let fx_stale_max_minutes = self.fx_stale_max_minutes;
                 let h = tokio::spawn(async move {
-                    let batch = [ev];
+                    let mut batch = [ev];
                     if let Err(e) =
-                        insert_batch(&pool, &batch, &billing_tz, fx_stale_max_minutes).await
+                        insert_batch(&pool, &mut batch, &billing_tz, fx_stale_max_minutes).await
                     {
                         tracing::warn!("直写日志失败，写 WAL 兜底: {e}");
                         if let Err(we) = wal.append(&batch).await {
@@ -204,7 +203,7 @@ impl LogSink {
         }
     }
 
-    /// 队列状态（M10.4 运维状态）：Some((已用, 容量))；log_async=false 时为 None。
+    /// 队列状态（运维状态）：Some((已用, 容量))；log_async=false 时为 None。
     pub fn queue_status(&self) -> Option<(usize, usize)> {
         let g = self.queue.lock().unwrap_or_else(|p| p.into_inner());
         g.as_ref()
@@ -340,7 +339,7 @@ struct HourlyAcc {
 }
 
 /// 可选成本累加：仅当 v 非 NULL 才累加（全 NULL 时保持 None，即「全 NULL 保持 NULL」）。
-/// 纯函数，供测试。PLAN v1.10：未定价事件 cost=None 不计入成本聚合。
+/// 纯函数，供测试。 v1.10：未定价事件 cost=None 不计入成本聚合。
 fn add_opt_sum(acc: &mut Option<Decimal>, v: Option<Decimal>) {
     if let Some(x) = v {
         *acc = Some(acc.unwrap_or(Decimal::ZERO) + x);
@@ -464,12 +463,12 @@ async fn upsert_quota_usage(
 /// + usage_hourly upsert + quota_usage tokens/cost 累加 + last_used_at 批量更新。
 ///   任何一步失败 → 整事务回滚，由调用方写 WAL 兜底。返回实际插入 usage_logs 行数。
 ///
-/// 步骤 0：克隆事件为可变副本 → `billing::price_batch` 回填计价字段（cost_cny/cost_usd/
+/// 步骤 0：原地调用 `billing::price_batch` 回填计价字段（cost_cny/cost_usd/
 /// pricing_source/price_used/fx_snapshot）。计价失败 = DB 故障级，按整批失败返回 Err，
 /// 由调用方（writer/flush）走既有 WAL 兜底路径，不特殊处理。
 pub async fn insert_batch(
     pool: &PgPool,
-    events: &[LogEvent],
+    events: &mut [LogEvent],
     billing_tz: &str,
     fx_stale_max_minutes: u64,
 ) -> ApiResult<u64> {
@@ -477,14 +476,15 @@ pub async fn insert_batch(
         return Ok(0);
     }
 
-    // 步骤 0：克隆为可变副本并计价回填（M5 计价引擎只统计成本、不阻断明细落库）。
-    let mut priced: Vec<LogEvent> = events.to_vec();
-    crate::billing::price_batch(pool, &mut priced, billing_tz, fx_stale_max_minutes).await?;
+    // 步骤 0：原地计价回填（计价引擎只统计成本、不阻断明细落库）。
+    // 失败发生在任何字段回填之前，调用方可安全地把原始事件写 WAL 重试。
+    crate::billing::price_batch(pool, events, billing_tz, fx_stale_max_minutes).await?;
+    let priced: &[LogEvent] = events;
 
     let mut tx = pool.begin().await?;
 
     // ---- 1) usage_logs UNNEST 多行 INSERT ----
-    // 幂等守卫（review P1-#10 增强 / review P4）：ON CONFLICT DO NOTHING + RETURNING 只返回
+    // 幂等守卫：ON CONFLICT DO NOTHING + RETURNING 只返回
     // 实际新插入的行。活跃 WAL 文件重放不归档，重复重放会产生「旧事件（已入库）+ 新事件」
     // 混批；旧做法以 rows_affected>0 判定「本批有新行」即对整批做聚合，导致已入库旧事件
     // 的 usage_hourly / quota_usage / last_used_at 被反复累加（配额虚增、统计失真）。
@@ -525,7 +525,7 @@ pub async fn insert_batch(
     let mut fx_snapshot = Vec::with_capacity(n);
     let mut request_headers_col = Vec::with_capacity(n);
 
-    for ev in &priced {
+    for ev in priced {
         request_ids.push(ev.request_id.clone());
         ts_col.push(ev.ts);
         key_ids.push(ev.key_id);
@@ -605,7 +605,7 @@ pub async fn insert_batch(
     for row in rows {
         inserted_ids.insert(row.get::<String, _>("request_id"));
     }
-    // 本批无任何新插入（全部冲突 = 此前已提交）：明细与聚合同事务，明细在则聚合必已做，
+    // 本批无任何新插入（全部冲突 = 此前已提交）：明细与聚事务，明细在则聚合必已做，
     // 直接提交返回，避免重复累加。
     if inserted_ids.is_empty() {
         tx.commit().await?;
@@ -692,7 +692,7 @@ pub async fn insert_batch(
     upsert_quota_usage(&mut tx, "tokens", quota_tokens).await?;
 
     // ---- 3b) 成本配额累加（仅 quota_unit='cost_cny'/'cost_usd'）----
-    // PLAN v1.10：未定价事件 cost=None → 不计入成本配额（但 token 配额照常，见上）。
+    //  v1.10：未定价事件 cost=None → 不计入成本配额（但 token 配额照常，见上）。
     let mut quota_cost_cny: HashMap<(Uuid, String, DateTime<Utc>), Decimal> = HashMap::new();
     let mut quota_cost_usd: HashMap<(Uuid, String, DateTime<Utc>), Decimal> = HashMap::new();
     for ev in priced
@@ -783,11 +783,11 @@ mod tests {
         let sql = usage_logs_insert_sql();
         assert!(sql.starts_with("INSERT INTO usage_logs ("));
         assert!(sql.contains("$1::text[]"));
-        // M5：新增 5 个计价列进入 INSERT 列清单
+        // 新增 5 个计价列进入 INSERT 列清单
         assert!(sql.contains("cost_cny, cost_usd, pricing_source, price_used, fx_snapshot"));
-        // M6：新增 5 个媒体列进入 INSERT 列清单（数值型/文本型/数值型/文本型/文本型）
+        // 新增 5 个媒体列进入 INSERT 列清单（数值型/文本型/数值型/文本型/文本型）
         assert!(sql.contains("cache_read_tokens, images, image_size, video_seconds, video_resolution, video_task_type"));
-        // M10.1：requested_model 紧随 model 之后（$5::text[]）
+        // requested_model 紧随 model 之后（$5::text[]）
         assert!(sql.contains("model, requested_model, upstream_model, upstream_id"));
         // 计价修复：upstream_model=$6::text[]（上游实际模型名），其后位次整体 +1
         assert!(sql.contains("$6::text[]"));
@@ -796,11 +796,11 @@ mod tests {
         assert!(sql.contains("$27::jsonb[]"));
         assert!(sql.contains("$29::numeric[]"));
         assert!(sql.contains("$33::jsonb[]"));
-        // M14.3：request_headers 追加在末尾（$34::jsonb[]），不改变既有列位次
+        // request_headers 追加在末尾（$34::jsonb[]），不改变既有列位次
         assert!(sql.contains("fx_snapshot, request_headers"));
         assert!(sql.contains("$34::jsonb[]"));
         assert!(sql.contains("ON CONFLICT (request_id, ts) DO NOTHING"));
-        // review P4：RETURNING request_id 供聚合侧精确区分新插入行
+        // RETURNING request_id 供聚合侧精确区分新插入行
         assert!(sql.trim_end().ends_with("RETURNING request_id"));
         assert!(sql.contains("usage_logs (request_id, ts, key_id, model,"));
     }
@@ -824,7 +824,7 @@ mod tests {
 
     #[test]
     fn old_wal_line_without_cost_fields_deserializes() {
-        // 契约 §10：旧 WAL 行（M4）不含 M5 的 5 个新字段，靠 #[serde(default)] 兼容 → 全 None。
+        // 旧 WAL 行不含的 5 个新字段，靠 #[serde(default)] 兼容 → 全 None。
         let json = r#"{
             "request_id":"r1","ts":"2024-01-01T00:00:00Z","key_id":null,
             "model":"gpt-4","upstream_id":null,"protocol_in":"openai_chat","protocol_out":"openai_chat",
@@ -839,19 +839,19 @@ mod tests {
         assert_eq!(ev.pricing_source, None);
         assert_eq!(ev.price_used, None);
         assert_eq!(ev.fx_snapshot, None);
-        // M6：旧 WAL 行（M4/M5）不含 5 个媒体字段，靠 #[serde(default)] 兼容 → None
+        // 旧 WAL 行不含 5 个媒体字段，靠 #[serde(default)] 兼容 → None
         assert_eq!(ev.images, None);
         assert_eq!(ev.image_size, None);
         assert_eq!(ev.video_seconds, None);
         assert_eq!(ev.video_resolution, None);
         assert_eq!(ev.video_task_type, None);
-        // M14.3：旧 WAL 行不含 request_headers，靠 #[serde(default)] 兼容 → None
+        // 旧 WAL 行不含 request_headers，靠 #[serde(default)] 兼容 → None
         assert_eq!(ev.request_headers, None);
     }
 
     #[test]
     fn wal_line_with_request_headers_roundtrip() {
-        // M14.3：新 WAL 行携带白名单请求头摘要，序列化/反序列化无损往返。
+        // 新 WAL 行携带白名单请求头摘要，序列化/反序列化无损往返。
         let json = r#"{
             "request_id":"r4","ts":"2024-01-01T00:00:00Z","key_id":null,
             "model":"gpt-4","upstream_id":null,"protocol_in":"openai_chat","protocol_out":"openai_chat",
@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn new_wal_line_with_media_fields_roundtrip() {
-        // M6：新版 WAL 行携带 5 个媒体字段，序列化后再反序列化应无损往返。
+        // 新版 WAL 行携带 5 个媒体字段，序列化后再反序列化应无损往返。
         let json = r#"{
             "request_id":"r3","ts":"2024-01-01T00:00:00Z","key_id":null,
             "model":"qwen-image-2.0-pro","upstream_id":null,"protocol_in":"openai_image","protocol_out":"images_dashscope_async",
@@ -922,7 +922,7 @@ mod tests {
 
     #[test]
     fn add_opt_sum_accumulates_only_non_null() {
-        // 契约 §5：成本累加仅当 EXCLUDED 非 NULL；全 NULL 时保持 None。
+        // 成本累加仅当 EXCLUDED 非 NULL；全 NULL 时保持 None。
         let mut acc: Option<Decimal> = None;
         add_opt_sum(&mut acc, Some(Decimal::from(2)));
         add_opt_sum(&mut acc, None);

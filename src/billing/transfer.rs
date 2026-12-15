@@ -1,10 +1,10 @@
-//! 价格表 XML/JSON 导入导出（PLAN §5.6 v1.9）。契约 contracts/m5-billing.md §7，M5-B 实现。
+//! 价格表 XML/JSON 导入导出。
 //!
-//! - `export_json` / `export_xml`：把聚合后的 `PriceExportItem` 序列化为契约格式
+//! - `export_json` / `export_xml`：把聚合后的 `PriceExportItem` 序列化为格式
 //!   （XML 默认输出两空格缩进的易读格式，导入解析忽略元素间空白，可原样回传）；
 //! - `detect_format`：按首非空白字符识别 `xml` / `json`；
 //! - `parse_json` / `parse_xml`：把导入文件还原为 `Vec<PriceExportItem>`；
-//! - 导入的逐行校验 / upsert 与上游名解析逻辑放 admin/pricing.rs（见契约 §8）。
+//! - 导入的逐行校验 / upsert 与上游名解析逻辑在 admin/pricing.rs。
 //!
 //! XML 扩展格式约定（自洽往返）：
 //! - 四列 token 无分段时 `<input_per_m>3.0</input_per_m>`；有分段时
@@ -38,7 +38,7 @@ pub struct PriceExportItem {
 }
 
 /// JSON 导出的顶层对象（导出侧写入 `schema: nextapi-prices/v1`；导入侧忽略未知键，
-/// 因而不在此声明该字段——契约版本变化不影响解析）。
+/// 因而不在此声明该字段——版本变化不影响解析）。
 #[derive(Debug, Deserialize)]
 struct ExportJson {
     prices: Vec<PriceExportItem>,
@@ -636,7 +636,7 @@ pub fn parse_xml(bytes: &[u8]) -> ApiResult<Vec<PriceExportItem>> {
 }
 
 // ---------------------------------------------------------------------------
-// 单测（契约 §10）：导出→解析往返（xml/json 各一）、detect_format。
+// 单测：导出→解析往返（xml/json 各一）、detect_format。
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {

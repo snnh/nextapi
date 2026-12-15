@@ -70,17 +70,27 @@ async fn list_audit(
 ) -> ApiResult<Json<serde_json::Value>> {
     let page = params.page.unwrap_or(1).max(1);
     let page_size = params.page_size.unwrap_or(50).clamp(1, 200);
-    // page 上限防深 OFFSET 慢查询（review P2-12）
+    // page 上限防深 OFFSET 慢查询
     if page > 100_000 {
         return Err(ApiError::bad_request("page 不能超过 100000"));
     }
     let offset = ((page as i64) - 1) * (page_size as i64);
 
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '31s'")
+        .execute(&mut *tx)
+        .await?;
+
     // 总数（与列表共用同一过滤条件）
     let mut count_qb =
         QueryBuilder::<Postgres>::new("SELECT count(*) FROM admin_audit_logs l WHERE 1 = 1");
     push_filters(&mut count_qb, &params);
-    let total: i64 = count_qb.build_query_scalar().fetch_one(&state.db).await?;
+    let total: i64 = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        count_qb.build_query_scalar().fetch_one(&mut *tx),
+    )
+    .await
+    .map_err(|_| ApiError::internal("审计查询超时（30s），请缩小筛选范围"))??;
 
     // 数据页（LEFT JOIN 附带 admin 用户名）
     let mut qb = QueryBuilder::<Postgres>::new(
@@ -94,7 +104,13 @@ async fn list_audit(
     qb.push(" ORDER BY l.created_at DESC LIMIT ")
         .push_bind(page_size as i64);
     qb.push(" OFFSET ").push_bind(offset);
-    let rows = qb.build_query_as::<AuditRow>().fetch_all(&state.db).await?;
+    let rows = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        qb.build_query_as::<AuditRow>().fetch_all(&mut *tx),
+    )
+    .await
+    .map_err(|_| ApiError::internal("审计查询超时（30s），请缩小筛选范围"))??;
+    let _ = tx.rollback().await;
 
     let items: Vec<AuditItem> = rows
         .into_iter()

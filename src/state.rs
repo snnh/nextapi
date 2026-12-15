@@ -31,7 +31,7 @@ pub struct AppState {
     pub breaker: Breaker,
     /// 上游凭证失效守卫（token 失效：内存隔离 + 后台可见，见 upstream::cred）
     pub cred_guard: crate::upstream::cred::AuthGuard,
-    /// Key 级粘性路由表（M11.3，gateway.sticky_routing 开启时生效）
+    /// Key 级粘性路由表（gateway.sticky_routing 开启时生效）
     pub sticky: crate::routing::StickyMap,
     /// 上游 HTTP 客户端池（按代理/直连分池）
     pub client_pools: ClientPools,
@@ -47,7 +47,7 @@ pub struct AppState {
     pub crypto: Crypto,
     pub jwt: JwtService,
     pub metrics: Metrics,
-    /// M4 日志统计出口句柄（非阻塞记账）。
+    ///  日志统计出口句柄（非阻塞记账）。
     pub log_sink: crate::logging::LogSink,
     pub version: &'static str,
     pub started_at: chrono::DateTime<chrono::Utc>,

@@ -1,5 +1,4 @@
-//! 汇率引擎（PLAN §5.6 双币种：manual 优先 / auto TTL+stale / 逆汇率 / fx_snapshot）。
-//! 契约 contracts/m5-billing.md §4，M5-A 实现。
+//! 汇率引擎（双币种：manual 优先 / auto TTL+stale / 逆汇率 / fx_snapshot）。
 //!
 //! 要点：
 //! - `load_fx_set` 读出 fx_rates 全量并应用「manual 无条件优先 + auto stale 剔除 + 逆汇率展开」。
@@ -339,26 +338,30 @@ pub async fn fetch_and_store(
     };
 
     let mut updated = 0usize;
-    for (from, to, rate) in &prices {
-        sqlx::query(
-            "INSERT INTO fx_rates (currency_from, currency_to, rate, source, fetched_at, updated_at) \
-             VALUES ($1, $2, $3, 'auto', now(), now()) \
-             ON CONFLICT (currency_from, currency_to, source) DO UPDATE SET \
-               rate = EXCLUDED.rate, fetched_at = now(), updated_at = now()",
-        )
-        .bind(from)
-        .bind(to)
-        .bind(rate)
-        .execute(pool)
-        .await?;
-        updated += 1;
+    if !prices.is_empty() {
+        let mut tx = pool.begin().await?;
+        for (from, to, rate) in &prices {
+            sqlx::query(
+                "INSERT INTO fx_rates (currency_from, currency_to, rate, source, fetched_at, updated_at) \
+                 VALUES ($1, $2, $3, 'auto', now(), now()) \
+                 ON CONFLICT (currency_from, currency_to, source) DO UPDATE SET \
+                   rate = EXCLUDED.rate, fetched_at = now(), updated_at = now()",
+            )
+            .bind(from)
+            .bind(to)
+            .bind(rate)
+            .execute(&mut *tx)
+            .await?;
+            updated += 1;
+        }
+        tx.commit().await?;
     }
 
     Ok(serde_json::json!({ "updated": updated, "pairs": pairs }))
 }
 
 // ---------------------------------------------------------------------------
-// 单测（契约 §10）：优先级 / stale / 逆汇率 / from==to / ECB XML 解析。
+// 单测：优先级 / stale / 逆汇率 / from==to / ECB XML 解析。
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {

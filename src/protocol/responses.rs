@@ -10,7 +10,7 @@
 //! - 有状态能力（previous_response_id、store 等）转为其他协议时列为降级能力；
 //! - 流式：response.* 事件序列（response.output_text.delta / response.completed 等）。
 //!
-//! 转换策略（§4.3）：能直接映射的字段直接映射；Responses 无对应能力的字段（如
+//! 转换策略：能直接映射的字段直接映射；Responses 无对应能力的字段（如
 //! seed/n 等）记 `ctx.degrade`；Responses 有状态/专属字段（previous_response_id、
 //! store/include/background、input.reasoning）作为入口转其他协议时列为降级能力，
 //! 值仍原样保留到 `IrRequest.extra` 以便回写。
@@ -78,7 +78,7 @@ fn parse_response_role(role: Option<&str>, ctx: &mut ConvCtx) -> IrRole {
     match role {
         Some("user") => IrRole::User,
         Some("assistant") => IrRole::Assistant,
-        // developer 为 o 系/gpt-5 的系统消息角色（review P5：此前按 user 降级，系统提示语义丢失）
+        // developer 为 o 系/gpt-5 的系统消息角色（此前按 user 降级，系统提示语义丢失）
         Some("system") | Some("developer") => IrRole::System,
         Some(other) => {
             ctx.degrade(
@@ -115,7 +115,7 @@ fn parse_input_content_part(p: &Value, ctx: &mut ConvCtx) -> Option<IrPart> {
             text: p["text"].as_str().unwrap_or_default().to_string(),
         }),
         "input_image" => {
-            // detail（low/high/auto）无 IR 槽位，记降级（review P5：此前静默丢失）
+            // detail（low/high/auto）无 IR 槽位，记降级（此前静默丢失）
             if p.get("detail").is_some_and(|d| !d.is_null()) {
                 ctx.degrade("input_image.detail", "image detail 不支持，丢弃");
             }
@@ -131,7 +131,7 @@ fn parse_input_content_part(p: &Value, ctx: &mut ConvCtx) -> Option<IrPart> {
                 String::new()
             };
             if url.is_empty() {
-                // file_id 引用已上传文件的形态无 IR 槽位（review P5：此前笼统报缺 url）
+                // file_id 引用已上传文件的形态无 IR 槽位（此前笼统报缺 url）
                 if p.get("file_id").and_then(|f| f.as_str()).is_some() {
                     ctx.degrade("input_image.file_id", "file_id 引用图片不支持，丢弃");
                 } else {
@@ -168,7 +168,7 @@ fn parse_input_content_part(p: &Value, ctx: &mut ConvCtx) -> Option<IrPart> {
         }
         other => {
             // 容错：缺/未知 type 但带 text 的 part（含客户端回显 assistant 历史的
-            // output_text / refusal）按文本解析，避免整条消息被掏空（review：直通
+            // output_text / refusal）按文本解析，避免整条消息被掏空（直通
             // 上游能容忍的形态，转换不应丢弃）
             if let Some(t) = p.get("text").and_then(|t| t.as_str()) {
                 ctx.degrade(
@@ -247,7 +247,7 @@ fn parse_input_item(item: &Value, ctx: &mut ConvCtx) -> Result<Option<IrMessage>
                 );
             }
             // output 规范为字符串；结构化数组（output_text 等）序列化兜底并记降级
-            // （review P5：此前非字符串静默变空串）
+            // （此前非字符串静默变空串）
             let output = match &item["output"] {
                 Value::String(s) => s.clone(),
                 Value::Null => String::new(),
@@ -702,7 +702,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
         );
     }
     if let Some(tc) = &req.tool_choice {
-        // 跨协议形状归一（review P5）：Chat 的 {"type":"function","function":{"name":"x"}}
+        // 跨协议形状归一：Chat 的 {"type":"function","function":{"name":"x"}}
         // 转 Responses 需摊平为 {"type":"function","name":"x"}
         let tc = match tc {
             Value::Object(o)
@@ -729,11 +729,11 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
         body.insert("max_output_tokens".into(), Value::from(mt));
     }
     if req.seed.is_some() {
-        // Responses API 不支持 seed（review P5：此前直接写入请求体，与本文件头注释矛盾）
+        // Responses API 不支持 seed（此前直接写入请求体，与本文件头注释矛盾）
         ctx.degrade("seed", "Responses 不支持 seed，忽略");
     }
     if req.stop.is_some() {
-        // Responses API 无 stop 参数（review P5：此前静默丢弃）
+        // Responses API 无 stop 参数（此前静默丢弃）
         ctx.degrade("stop", "Responses 不支持 stop，忽略");
     }
     if let Some(u) = &req.user {
@@ -820,7 +820,7 @@ fn parse_responses_usage(u: &Value) -> IrUsage {
             }
         }
     }
-    // 口径归一（P0 计价修复）：Responses input_tokens「含」缓存命中 token
+    // 口径归一（计价修复）：Responses input_tokens「含」缓存命中 token
     // （cached 是其子集），IR 统一为「未命中缓存的输入 token」→ 扣减 cached；
     // saturating_sub：cached 缺失按 0 不扣，cached > prompt 钳 0，不 panic。
     usage.prompt_tokens = u["input_tokens"]
@@ -961,7 +961,7 @@ pub fn response_to_ir(v: &Value, ctx: &mut ConvCtx) -> Result<IrResponse, Conver
 /// IR usage → Responses usage（input/output_tokens + details）。
 fn usage_from_ir(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
     let mut out = Map::new();
-    // 口径归一（P0 计价修复）：IR prompt_tokens 为「未缓存输入」，而 Responses
+    // 口径归一（计价修复）：IR prompt_tokens 为「未缓存输入」，而 Responses
     // input_tokens 语义为「含缓存命中」的全量输入 → 出站把 cache_read 加回，
     // 保持上游/客户端看到的协议语义不变。
     let input_out = u
@@ -998,7 +998,7 @@ fn usage_from_ir(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
     }
     // Chat 形状 completion_tokens_details 归一消费：子字段并入 output_details
     // （reasoning_tokens 由上方标准槽位优先），该键不再原样透传进 Responses usage
-    // （review P5：跨协议 usage 键形状归一）。
+    // （跨协议 usage 键形状归一）。
     if let Some(d) = u
         .extra
         .get("completion_tokens_details")
@@ -1125,7 +1125,7 @@ pub fn response_from_ir(resp: &IrResponse, ctx: &mut ConvCtx) -> Result<Value, C
     body.insert("created_at".into(), Value::from(resp.created));
     body.insert("model".into(), Value::String(resp.model.clone()));
 
-    // status 由 finish_reason 推导（review P5：此前恒 completed，length/failed 语义被反转）；
+    // status 由 finish_reason 推导（此前恒 completed，length/failed 语义被反转）；
     // extra 里上游原有的 incomplete_details 优先保留。
     let finish = resp
         .choices
@@ -1234,7 +1234,7 @@ pub struct StreamState {
     tool_items: HashMap<u32, FnItemState>,
     /// 已见的最新 usage（OpenAI include_usage 下真实 usage 常在 finish 后的独立尾帧）
     last_usage: Option<crate::protocol::ir::IrUsage>,
-    /// finish 已收但尚无 usage：延迟终止帧至 usage 尾帧或 stream_end（发布审阅 H1）
+    /// finish 已收但尚无 usage：延迟终止帧至 usage 尾帧或 stream_end
     pending_finish: Option<String>,
 }
 
@@ -1273,7 +1273,7 @@ pub fn chunk_to_ir(
             if item["type"].as_str() == Some("function_call") {
                 // 记录 item_id → index（按出现顺序分配），并保存 call_id/name 元数据：
                 // 后续 function_call_arguments.delta 只带 item_id 与参数增量，
-                // 若无此处记录，聚合出的 IrToolCall 将丢失 name/id（review P1-#9）。
+                // 若无此处记录，聚合出的 IrToolCall 将丢失 name/id。
                 let item_id = item["id"].as_str().unwrap_or_default().to_string();
                 let idx = st.fn_index_counter;
                 st.fn_index_counter += 1;
@@ -1349,7 +1349,7 @@ pub fn chunk_to_ir(
             if text.is_empty() {
                 return Ok(None);
             }
-            // 未知 item_id（added 帧未到/不匹配）：此前静默并入工具 0 且无日志（review P5），
+            // 未知 item_id（added 帧未到/不匹配）：此前静默并入工具 0 且无日志，
             // 现记 degrade 并丢弃该增量，避免参数串拼错工具。
             let Some(&index) = st.item_to_index.get(&item_id) else {
                 ctx.degrade(
@@ -1398,7 +1398,7 @@ pub fn chunk_to_ir(
             }
             Ok(Some(chunk))
         }
-        // 上游流式失败（review P5）：此前落入 other 分支记 degrade 后丢弃，下游还会
+        // 上游流式失败：此前落入 other 分支记 degrade 后丢弃，下游还会
         // 补发伪造的 completed，把失败伪装成成功。现显式映射为 finish=failed 的终止 chunk，
         // 由出站侧发 response.failed / 对应协议的失败终止。
         "response.failed" => {
@@ -1432,7 +1432,7 @@ pub fn chunk_to_ir(
             Ok(Some(chunk))
         }
         // 良性生命周期事件：正常流每轮必现，显式无操作跳过（此前全落 other 分支
-        // 产生大量 degrade 噪音，淹没真实降级，review P5）。
+        // 产生大量 degrade 噪音，淹没真实降级）。
         "response.in_progress"
         | "response.queued"
         | "response.output_text.done"
@@ -1485,7 +1485,7 @@ fn json_build_event(type_: &str, payload: Value) -> Value {
 
 /// 构造 message output_item.added 事件。
 fn encode_output_item_added_message(st: &StreamState) -> Result<String, ConvertError> {
-    // item.id 必须与 delta 的 item_id 及 completed 帧内 item.id 一致（review P5）：
+    // item.id 必须与 delta 的 item_id 及 completed 帧内 item.id 一致：
     // 统一使用 st.message_item_id（分配时已带 msg_ 前缀）。
     let mut item = Map::new();
     item.insert("id".into(), Value::String(st.message_item_id.clone()));
@@ -1607,7 +1607,7 @@ fn encode_function_call_arguments_delta(
 }
 
 /// 基于 st 累积状态构建终止帧（completed/incomplete/failed）的 response 对象。
-/// item id 复用 added/delta 阶段的 st 内 id（review P5：此前 completed 帧重新随机生成，
+/// item id 复用 added/delta 阶段的 st 内 id（此前 completed 帧重新随机生成，
 /// 导致同一 item 在 added/delta/completed 三类事件中 id 互不一致）。
 fn build_final_response(
     st: &StreamState,
@@ -1687,7 +1687,7 @@ fn encode_response_completed(
 }
 
 /// 构造终止帧事件：按 finish_reason 选择 completed / incomplete / failed。
-/// failed/incomplete 语义来自上游（review P5：此前无论成败恒发 completed，
+/// failed/incomplete 语义来自上游（此前无论成败恒发 completed，
 /// 上游流式失败被伪装成成功响应）。
 fn encode_response_finished(
     st: &StreamState,
@@ -1781,7 +1781,7 @@ pub fn chunk_from_ir(
     }
 
     // usage 累积：OpenAI include_usage 下内容 chunk 的 usage 为 null（入口已滤除），
-    // 真实 usage 常在 finish 之后的独立尾帧到达（发布审阅 H1）。
+    // 真实 usage 常在 finish 之后的独立尾帧到达。
     if chunk.usage.is_some() {
         st.last_usage = chunk.usage.clone();
     }
@@ -1811,7 +1811,7 @@ pub fn chunk_from_ir(
 /// 注意：本函数仅在「上游流正常 EOF 但无 finish 帧」时触发（上游连接错误走
 impl StreamState {
     /// 流传输中断（上游连接错误）：标记 failed，使 stream_end 发 response.failed
-    /// 而非 completed（发布审阅 L11）。
+    /// 而非 completed。
     pub fn mark_failed(&mut self) {
         if !self.completed {
             self.pending_finish = Some("failed".into());
@@ -1849,7 +1849,7 @@ mod tests {
     #[test]
     fn typeless_message_items_are_kept() {
         // 容错：客户端省略 type:"message" 的输入项不应被整条丢弃
-        //（否则 messages 为空被上游拒绝——ernie-5.1 实测 "messages cannot be empty"）
+        // （否则 messages 为空被上游拒绝——ernie-5.1 实测 "messages cannot be empty"）
         let j = serde_json::json!({
             "model": "ernie-5.1",
             "input": [
@@ -2173,7 +2173,7 @@ mod tests {
             Some(IrContent::Text("hi there".into()))
         );
         let usage = resp.usage.as_ref().unwrap();
-        // 口径归一（P0）：input_tokens=10 含缓存 3 → IR prompt=7、cache_read=3
+        // 口径归一：input_tokens=10 含缓存 3 → IR prompt=7、cache_read=3
         assert_eq!(usage.prompt_tokens, 7);
         assert_eq!(usage.completion_tokens, 5);
         assert_eq!(usage.total_tokens, Some(15));
@@ -2188,7 +2188,7 @@ mod tests {
         assert_eq!(back["output"][0]["type"], "message");
         assert_eq!(back["output"][0]["content"][0]["type"], "output_text");
         assert_eq!(back["output"][0]["content"][0]["text"], "hi there");
-        // 出站把 cache_read 加回（P0 口径归一）：IR prompt=7 + cached=3 → input_tokens=10
+        // 出站把 cache_read 加回（口径归一）：IR prompt=7 + cached=3 → input_tokens=10
         assert_eq!(back["usage"]["input_tokens"], 10);
         assert_eq!(back["usage"]["output_tokens"], 5);
         assert_eq!(back["usage"]["total_tokens"], 15);
@@ -2199,7 +2199,7 @@ mod tests {
         );
     }
 
-    /// P0 计价修复：Responses 口径归一。入站 input_tokens（含缓存）扣减 cached 得
+    ///  计价修复：Responses 口径归一。入站 input_tokens（含缓存）扣减 cached 得
     /// 未缓存输入（非流式与流式 response.completed 共用同一解析路径）。
     #[test]
     fn usage_cached_tokens_normalized() {
@@ -2256,7 +2256,7 @@ mod tests {
         assert_eq!(u3.cache_read_tokens, Some(9));
     }
 
-    /// review P5 回归：Chat 形状 usage（completion_tokens_details）转 Responses 时
+    ///   回归：Chat 形状 usage（completion_tokens_details）转 Responses 时
     /// 归一进 output_tokens_details，不再原样透传 Chat 专属键。
     #[test]
     fn usage_completion_details_normalized_to_responses() {
@@ -2276,7 +2276,7 @@ mod tests {
         assert!(out.get("completion_tokens_details").is_none());
     }
 
-    /// review P5 回归：Chat 形状 tool_choice 转 Responses 时摊平 name。
+    ///   回归：Chat 形状 tool_choice 转 Responses 时摊平 name。
     #[test]
     fn tool_choice_chat_shape_flattened() {
         let mut c = ctx();
@@ -2434,7 +2434,7 @@ mod tests {
         assert_eq!(event_types(&ev4), ["response.completed"]);
         let completed = serde_json::from_str::<Value>(&ev4[0]).unwrap();
         assert_eq!(completed["response"]["status"], "completed");
-        // 口径归一（P0）：IR prompt=10（未缓存）+ cache_read=3 → 出站 input_tokens=13
+        // 口径归一：IR prompt=10（未缓存）+ cache_read=3 → 出站 input_tokens=13
         assert_eq!(completed["response"]["usage"]["input_tokens"], 13);
         assert_eq!(completed["response"]["usage"]["output_tokens"], 5);
         assert_eq!(
@@ -2493,7 +2493,7 @@ mod tests {
         assert_eq!(ev["type"], "response.completed");
     }
 
-    /// review P5 回归：同一 message item 在 added/delta/completed 三类事件中 id 一致，
+    ///   回归：同一 message item 在 added/delta/completed 三类事件中 id 一致，
     /// 且带 msg_ 前缀（此前三处各自随机生成，客户端按 item_id 关联事件会失配）。
     #[test]
     fn stream_item_ids_consistent_across_events() {
@@ -2519,7 +2519,7 @@ mod tests {
                 evs.push(serde_json::from_str(&e).unwrap());
             }
         }
-        // 无 usage 的 finish 帧延迟终止（发布审阅 H1）：completed 在 stream_end 补发
+        // 无 usage 的 finish 帧延迟终止：completed 在 stream_end 补发
         for e in stream_end(&mut st, &mut c).unwrap() {
             evs.push(serde_json::from_str(&e).unwrap());
         }
@@ -2547,7 +2547,7 @@ mod tests {
         );
     }
 
-    /// 发布审阅 L11：流传输中断 mark_failed → stream_end 发 response.failed（非 completed）。
+    /// 流传输中断 mark_failed → stream_end 发 response.failed（非 completed）。
     #[test]
     fn stream_fail_end_emits_failed() {
         let mut c = ctx();
@@ -2576,7 +2576,7 @@ mod tests {
         assert!(stream_end(&mut st, &mut c).unwrap().is_empty());
     }
 
-    /// 发布审阅 H1 回归：OpenAI include_usage 模式——finish 帧 usage=null（入口已滤除），
+    ///   回归：OpenAI include_usage 模式——finish 帧 usage=null（入口已滤除），
     /// 真实 usage 在独立尾帧。completed 必须在 usage 尾帧发出且携带真实 usage。
     #[test]
     fn stream_completed_waits_for_usage_tail() {
@@ -2643,7 +2643,7 @@ mod tests {
         assert_eq!(v["type"], "response.incomplete"); // finish=length → incomplete
     }
 
-    /// review P5 回归：上游 response.failed 不再被丢弃后伪装成 completed，
+    ///   回归：上游 response.failed 不再被丢弃后伪装成 completed，
     /// 入站映射为 finish=failed，出站立发 response.failed 帧。
     #[test]
     fn stream_failed_event_propagates() {
@@ -2683,7 +2683,7 @@ mod tests {
         assert_eq!(failed_ev["response"]["status"], "failed");
     }
 
-    /// 入站工具链（review P1-#9）：output_item.added 后随 arguments delta，
+    /// 入站工具链：output_item.added 后随 arguments delta，
     /// 聚合出的 IR delta 必须携带 name 与 call_id。
     #[test]
     fn inbound_function_call_keeps_name_and_id() {

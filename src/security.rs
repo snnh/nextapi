@@ -46,8 +46,10 @@ fn csp() -> &'static str {
             })
             .unwrap_or_default();
         format!(
-            "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; \
-             script-src 'self' {hash}; form-action 'self'"
+            "default-src 'self'; script-src 'self' {hash}; \
+             style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+             font-src 'self' data:; connect-src 'self'; frame-src 'none'; \
+             frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
         )
     })
 }
@@ -136,6 +138,9 @@ mod tests {
         assert!(header(&resp, "permissions-policy").is_some());
         let csp = header(&resp, "content-security-policy").unwrap();
         assert!(csp.contains("frame-ancestors 'none'"));
+        assert!(csp.contains("default-src 'self'"));
+        assert!(csp.contains("connect-src 'self'"));
+        assert!(csp.contains("frame-src 'none'"));
         // 首屏内联主题脚本的哈希必须与 web/index.html 一致；XSS 注入的内联脚本
         // 没有匹配哈希，会被 script-src 拦截。
         assert!(csp.contains("script-src 'self' 'sha256-"));

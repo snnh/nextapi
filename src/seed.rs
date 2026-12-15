@@ -13,7 +13,7 @@ use rand::RngExt;
 use sqlx::{PgPool, Postgres, Transaction};
 
 /// 若 app_meta.seeded_at 不存在，则执行种子写入并设置标记；否则直接返回。
-/// 种子内容（M1 范围）：
+/// 种子内容（范围）：
 /// - admin_users：admin.username + （password_hash 优先，其次 initial_password /
 ///   env NEXTAPI_ADMIN_INITIAL_PASSWORD，皆空则生成随机密码写入仅属主可读的文件，
 ///   不再写入日志）；

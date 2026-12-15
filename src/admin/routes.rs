@@ -92,7 +92,7 @@ async fn replace_routes(
     admin: AdminUsername,
     Json(routes): Json<Vec<RouteItem>>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    // 1. 校验 weight > 0 与字段边界（长度/数量上限，review P2）
+    // 1. 校验 weight > 0 与字段边界（长度/数量上限）
     if routes.len() > 5000 {
         return Err(ApiError::bad_request("路由总数不能超过 5000"));
     }
@@ -145,7 +145,7 @@ async fn replace_routes(
         return Err(ApiError::bad_request("存在无效的 upstream_id"));
     }
 
-    // 2b. 别名冲突检测（M10.1）：非通配 pattern 不得等于现有别名（同名歧义）
+    // 2b. 别名冲突检测：非通配 pattern 不得等于现有别名（同名歧义）
     let literal_patterns: Vec<&str> = routes
         .iter()
         .map(|r| r.model_pattern.as_str())

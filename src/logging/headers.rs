@@ -1,6 +1,6 @@
-//! 请求头白名单摘要（M14.3 调试头记录，usage_logs.request_headers JSONB）。
+//! 请求头白名单摘要（调试头记录，usage_logs.request_headers JSONB）。
 //!
-//! 安全约束（发布审阅级）：
+//! 安全约束（级）：
 //! - 仅记录 [`ALLOWED_HEADERS`] 白名单内的头；Authorization / Cookie / x-api-key /
 //!   proxy-authorization / set-cookie 等敏感头绝不入库；
 //! - key 一律规范化为小写（http::HeaderName 本身已小写，这里显式 to_lowercase 兜底）；

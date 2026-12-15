@@ -172,7 +172,6 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ElMessage } from 'element-plus'
 import { Coin, CopyDocument, Plus } from '@element-plus/icons-vue'
 import CopyText from '@/components/common/CopyText.vue'
 import { copyText } from '@/utils/clipboard'
@@ -262,8 +261,7 @@ const curlExample = computed(() => {
 })
 
 function copyCurl() {
-  copyText(curlExample.value)
-  ElMessage.success('已复制调用示例')
+  void copyText(curlExample.value, '已复制调用示例')
 }
 </script>
 

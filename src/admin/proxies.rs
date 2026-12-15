@@ -203,7 +203,7 @@ async fn update_proxy(
     validate_proxy(&name, &kind, &host, port)?;
 
     let username = match body.username {
-        // 显式空串 = 清空用户名；None = 保持原值（review P3：原实现无法清空）
+        // 显式空串 = 清空用户名；None = 保持原值（原实现无法清空）
         Some(ref u) if u.trim().is_empty() => None,
         Some(u) => Some(u.trim().to_string()),
         None => row.username.clone(),
@@ -339,7 +339,13 @@ async fn test_proxy(
             })));
         }
     };
-    let client = match reqwest::Client::builder().proxy(proxy).build() {
+    let client = match reqwest::Client::builder()
+        .proxy(proxy)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_gzip()
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+    {
         Ok(c) => c,
         Err(e) => {
             return Ok(Json(serde_json::json!({
@@ -422,7 +428,7 @@ fn valid_proxy_host(host: &str) -> bool {
     true
 }
 
-/// username/no_proxy 边界校验（review P2）：防存储膨胀。
+/// username/no_proxy 边界校验：防存储膨胀。
 fn validate_proxy_extras(
     username: Option<&str>,
     no_proxy: Option<&[String]>,
@@ -478,7 +484,7 @@ fn encrypt_password_option(
 ) -> Result<Option<String>, ApiError> {
     match password {
         Some(pw) if !pw.is_empty() => {
-            // 掩码字面量是「保持原值」的保留语义，创建路径无旧值可保持 → 拒绝（review P2-13）
+            // 掩码字面量是「保持原值」的保留语义，创建路径无旧值可保持 → 拒绝
             if pw == "***" {
                 return Err(ApiError::bad_request(
                     "\"***\" 为掩码保留值，不能作为真实密码",
@@ -557,7 +563,7 @@ mod tests {
         };
         assert_eq!(row.proxy_url(), "http://user:pass@proxy.example.com:8080");
 
-        // 特殊字符凭据（@ : # / 与非 ASCII）需百分号编码，否则 URL 解析错位（review P4）
+        // 特殊字符凭据（@ : # / 与非 ASCII）需百分号编码，否则 URL 解析错位
         let row3 = crate::entities::ProxyRow {
             id: uuid::Uuid::new_v4(),
             name: "s".into(),

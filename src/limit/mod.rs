@@ -154,7 +154,7 @@ impl RateLimiter {
         }
     }
 
-    /// 读取当前 RPM 窗口状态（只读不变更，M10.5 rate-limit 响应头）：
+    /// 读取当前 RPM 窗口状态（只读不变更， rate-limit 响应头）：
     /// None = 不限流；Some((limit, remaining))。
     pub fn rpm_status(&self, key: &ApiKeyRow, default_rpm: u32) -> Option<(u32, u32)> {
         let limit = match key.rpm {
@@ -231,7 +231,7 @@ impl RateLimiter {
         }))
     }
 
-    /// 移除某 Key 的滑动窗口（删除 Key 时调用，防残留，review P3）。
+    /// 移除某 Key 的滑动窗口（删除 Key 时调用，防残留）。
     pub fn remove_key(&self, key_id: Uuid) {
         self.windows
             .lock()
@@ -291,7 +291,7 @@ pub async fn check_quota(
 
     let period_start = window_start(window, billing_timezone, Utc::now());
 
-    // 成本类配额 fail-closed（发布审阅数据 #5 根治）：窗口内存在「已计价但该币种
+    // 成本类配额 fail-closed（数据 #5 根治）：窗口内存在「已计价但该币种
     // 成本缺失」（汇率不可换算）的事件时，quota_usage 计数被低估——block 模式按
     // 超限阻断；warn 模式仅告警。USD↔CNY 已有内置兜底 6.73，此分支仅在其它币种对
     // 缺汇率时触发。
@@ -425,7 +425,7 @@ impl QuotaCache {
             .insert(key_id, (exceeded, Instant::now()));
     }
 
-    /// 移除某 Key 的判定缓存（删除 Key 时调用，防残留，review P3）。
+    /// 移除某 Key 的判定缓存（删除 Key 时调用，防残留）。
     pub fn remove(&self, key_id: Uuid) {
         self.inner
             .lock()
@@ -472,7 +472,7 @@ mod tests {
             .expect("构建 UTC")
     }
 
-    /// RPM 窗口余量只读（M10.5）：不限流 → None；限流 → (limit, remaining) 随计数递减。
+    /// RPM 窗口余量只读：不限流 → None；限流 → (limit, remaining) 随计数递减。
     #[test]
     fn rpm_status_readonly() {
         let lim = RateLimiter::new();

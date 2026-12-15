@@ -12,7 +12,7 @@
         <el-input v-model="form.old_password" type="password" show-password autocomplete="current-password" />
       </el-form-item>
       <el-form-item label="新密码" prop="new_password">
-        <el-input v-model="form.new_password" type="password" show-password autocomplete="new-password" />
+        <el-input v-model="form.new_password" type="password" show-password autocomplete="new-password" data-lpignore="true" data-1p-ignore />
         <div v-if="pwdStrength !== null" class="pwd-strength">
           <el-progress
             :percentage="pwdStrength.pct"
@@ -25,7 +25,7 @@
         </div>
       </el-form-item>
       <el-form-item label="确认新密码" prop="confirm">
-        <el-input v-model="form.confirm" type="password" show-password autocomplete="new-password" />
+        <el-input v-model="form.confirm" type="password" show-password autocomplete="new-password" data-lpignore="true" data-1p-ignore />
       </el-form-item>
     </el-form>
     <template #footer>

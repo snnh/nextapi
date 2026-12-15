@@ -1,5 +1,4 @@
-//! 异步媒体任务：poller 轮询计费闭环 + 任务查询端点（PLAN §5.4）。
-//! 契约 contracts/m6-media.md §5，M6-C 实现。
+//! 异步媒体任务：poller 轮询计费闭环 + 任务查询端点。
 
 use std::sync::Arc;
 
@@ -72,7 +71,7 @@ pub async fn get_image_task(
 
 /// 后台轮询：pending/processing → fetch_task_status → 完成态单事务 UPDATE + 计价 + sink.log。
 /// 每次循环从 `state.hot.load().media_poller` 重读 interval_secs；
-/// =0 时暂停（不退出），重新置 >0 自动恢复（发布审阅运维 P2-1：此前置 0 永久退出）。
+/// =0 时暂停（不退出），重新置 >0 自动恢复（此前置 0 永久退出）。
 /// 启动时无论是否为 0 都由 main 常驻拉起，避免「启动时为 0 后改 >0 也不工作」。
 pub async fn run_media_poller(state: Arc<AppState>) {
     loop {
@@ -161,7 +160,7 @@ async fn poll_once(
     let tasks = sqlx::query_as::<_, MediaTaskRow>(
         "SELECT * FROM media_tasks \
          WHERE media_type='image' AND status IN ('pending','processing') \
-         ORDER BY created_at LIMIT 100",
+         ORDER BY updated_at, created_at LIMIT 100",
     )
     .fetch_all(&state.db)
     .await?;
@@ -170,8 +169,18 @@ async fn poll_once(
         if let Err(e) = process_task(state, &task, &snap, max_age_hours, billing_tz, fx_stale).await
         {
             tracing::warn!("处理媒体任务失败 {task_id}: {e}", task_id = task.id);
+            let _ = touch_task(state, task.id).await;
         }
     }
+    Ok(())
+}
+
+/// 轮转队首：仅更新 updated_at，让本轮跳过的任务排到同状态任务之后。
+async fn touch_task(state: &AppState, task_id: Uuid) -> ApiResult<()> {
+    sqlx::query("UPDATE media_tasks SET updated_at=now() WHERE id=$1 AND status IN ('pending','processing')")
+        .bind(task_id)
+        .execute(&state.db)
+        .await?;
     Ok(())
 }
 
@@ -198,17 +207,35 @@ async fn process_task(
         return Ok(());
     }
 
-    // 上游被删/禁用 → skip 留到下轮。
+    // 上游被删 → 永久失败；上游禁用/缺少 provider_task_id → 仅推进 updated_at 轮转到队尾，
+    // 避免长期占满 LIMIT 100 队首导致新任务饿死。
     let Some(up) = snap.upstreams.get(&task.upstream_id) else {
-        tracing::warn!("媒体任务上游不存在，跳过: {}", task.id);
+        tracing::warn!("媒体任务上游不存在，标记失败: {}", task.id);
+        sqlx::query(
+            "UPDATE media_tasks SET status='failed', error='上游已删除', \
+             finished_at=now(), updated_at=now() \
+             WHERE id=$1 AND status IN ('pending','processing')",
+        )
+        .bind(task.id)
+        .execute(&state.db)
+        .await?;
         return Ok(());
     };
     if !up.enabled {
-        tracing::warn!("媒体任务上游已禁用，跳过: {}", task.id);
+        tracing::warn!("媒体任务上游已禁用，跳过并轮转: {}", task.id);
+        touch_task(state, task.id).await?;
         return Ok(());
     }
     let Some(provider_task_id) = task.provider_task_id.as_deref() else {
-        tracing::warn!("媒体任务缺少 provider_task_id，跳过: {}", task.id);
+        tracing::warn!("媒体任务缺少 provider_task_id，标记失败: {}", task.id);
+        sqlx::query(
+            "UPDATE media_tasks SET status='failed', error='缺少上游任务 ID', \
+             finished_at=now(), updated_at=now() \
+             WHERE id=$1 AND status IN ('pending','processing')",
+        )
+        .bind(task.id)
+        .execute(&state.db)
+        .await?;
         return Ok(());
     };
 
@@ -255,6 +282,7 @@ async fn process_task(
                 "媒体任务状态查询失败（留待下轮） {task_id}: {e}",
                 task_id = task.id
             );
+            touch_task(state, task.id).await?;
             return Ok(());
         }
     };
@@ -482,16 +510,11 @@ fn json_response(status: u16, body: serde_json::Value) -> Response {
 fn err_response(status: u16, message: &str) -> Response {
     let status =
         axum::http::StatusCode::from_u16(status).unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
-    let request_id = uuid::Uuid::new_v4().to_string();
-    (
-        status,
-        Json(crate::error::error_body(message, None, &request_id)),
-    )
-        .into_response()
+    (status, Json(crate::error::error_body(message, None))).into_response()
 }
 
 // ---------------------------------------------------------------------------
-// 单测（contracts/m6-media.md §7 / §10）
+// 单测
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {

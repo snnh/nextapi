@@ -17,7 +17,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: nextapi
-      POSTGRES_PASSWORD: nextapi
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?请在 .env 或环境变量中设置 POSTGRES_PASSWORD（数据库密码）}"
       POSTGRES_DB: nextapi
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -53,7 +53,7 @@ services:
       - "3220:3220"
     environment:
       # 数据库连接（启动类参数，env 优先于 YAML 的 database.url）
-      DATABASE_URL: postgres://nextapi:nextapi@postgres:5432/nextapi
+      DATABASE_URL: "postgres://nextapi:${POSTGRES_PASSWORD:?请在 .env 或环境变量中设置 POSTGRES_PASSWORD（数据库密码）}@postgres:5432/nextapi"
       # ⚠️ 必填：敏感字段 AES-256-GCM 加密密钥（env-only，不落 DB/YAML）。
       #    `openssl rand -base64 48` 生成；留空则加密字段不可用，占位值会拒绝启动。
       NEXTAPI_SECRET_KEY: "${NEXTAPI_SECRET_KEY:-}"

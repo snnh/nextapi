@@ -5,11 +5,11 @@
 //! 要点：
 //! - 模型在 URL 路径而非请求体（本适配器只处理 body；model 字段留空由上层从路径提取/注入）；
 //! - 系统提示 → `systemInstruction`；图片 → parts.inline_data（base64 内联）；
-//!   URL 图片需降级或交由上层受控下载（media_download 开关，M3 接线）；
+//!   URL 图片需降级或交由上层受控下载（media_download 开关， 接线）；
 //! - 工具 → tools[functionDeclarations]；工具调用 parts.functionCall / functionResponse；
 //! - usage → usageMetadata；流式为 data: 增量块（与 generateContent 响应同构）。
 //!
-//! 依赖 IR 枢轴（N→1→N），无法映射能力记 `ctx.degrade`（§4.3）。
+//! 依赖 IR 枢轴（N→1→N），无法映射能力记 `ctx.degrade`。
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -85,7 +85,7 @@ fn parse_generation_config(gc: &Value, req: &mut IrRequest, ctx: &mut ConvCtx) {
             );
         }
     }
-    // candidateCount → n；seed → seed（review P5：此前整体消费却静默丢弃）
+    // candidateCount → n；seed → seed（此前整体消费却静默丢弃）
     if let Some(cc) = gc["candidateCount"].as_u64() {
         match u32::try_from(cc) {
             Ok(n) => req.n = Some(n),
@@ -118,7 +118,7 @@ fn parse_generation_config(gc: &Value, req: &mut IrRequest, ctx: &mut ConvCtx) {
         }
     }
     // responseMimeType/responseSchema → response_format
-    // （review P5：json_schema 需 {name, schema} 包装，此前裸 schema 直接塞入，
+    // （json_schema 需 {name, schema} 包装，此前裸 schema 直接塞入，
     // 转 OpenAI 后形状非法）
     let mime = gc["responseMimeType"].as_str();
     let schema = gc.get("responseSchema");
@@ -214,7 +214,7 @@ fn parse_content(
             } else if let Some(id) = p.get("inlineData") {
                 let mime = id["mimeType"].as_str().unwrap_or_default();
                 // IR 仅有图片内联槽位；audio/* 等非图片类型记降级并丢弃
-                // （review P5：此前不区分 mimeType 一律按图片，跨协议语义错误）
+                // （此前不区分 mimeType 一律按图片，跨协议语义错误）
                 if !mime.is_empty() && !mime.starts_with("image/") {
                     ctx.degrade(
                         "content.part.inlineData",
@@ -302,7 +302,7 @@ fn parse_content(
 
     // functionResponse → 独立 Tool 消息（role=Tool，content=Text(response JSON 串)）。
     // tool_call_id 与对应 functionCall 的合成 id 配对（按 name + 出现顺序出队）；
-    // 无配对记录时回退为 name 并记 degrade（review P5：此前恒填 name，跨协议桥接断裂）。
+    // 无配对记录时回退为 name 并记 degrade（此前恒填 name，跨协议桥接断裂）。
     for (name, response) in function_responses {
         let paired = call_ids.get_mut(&name).and_then(|q| q.pop_front());
         if paired.is_none() {
@@ -391,7 +391,7 @@ pub fn request_to_ir(v: &Value, ctx: &mut ConvCtx) -> Result<IrRequest, ConvertE
             .ok_or_else(|| ConvertError::Parse("contents 不是数组".into()))?;
         // functionCall 合成 id 登记表（name → 未配对的调用 id 队列）：Gemini 的
         // functionResponse 只带 name 不带调用 id，跨协议桥接（OpenAI/Anthropic 要求
-        // tool_call_id 与调用 id 一致）时按 name+出现顺序配对（review P5：此前
+        // tool_call_id 与调用 id 一致）时按 name+出现顺序配对（此前
         // tool_call_id 直接填 name，与调用侧 `{name}_{seq}` 不匹配，工具链断裂）。
         let mut call_ids: HashMap<String, VecDeque<String>> = HashMap::new();
         for c in arr {
@@ -797,7 +797,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
                     Value::String("application/json".into()),
                 );
                 // Gemini 需要裸 schema：解包 OpenAI 的 {name, schema} 包装；
-                // 无内层 schema（如直接裸传）则原样使用（review P5）
+                // 无内层 schema（如直接裸传）则原样使用
                 if let Some(s) = rf.get("json_schema") {
                     let bare = s.get("schema").cloned().unwrap_or_else(|| s.clone());
                     gc.insert("responseSchema".into(), bare);
@@ -828,7 +828,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
 
 fn parse_usage_metadata(u: &Value) -> IrUsage {
     let mut usage = IrUsage::default();
-    // 口径归一（review P5）：Gemini candidatesTokenCount 不含 thoughtsTokenCount，
+    // 口径归一：Gemini candidatesTokenCount 不含 thoughtsTokenCount，
     // 而 OpenAI completion_tokens / Anthropic output_tokens 均含思考 token；
     // 计价与统计按 completion 计量，故 completion = candidates + thoughts，
     // 思考量同时入标准槽位 reasoning_tokens（供跨协议转出）。
@@ -837,7 +837,7 @@ fn parse_usage_metadata(u: &Value) -> IrUsage {
     usage.completion_tokens = candidates.saturating_add(thoughts);
     usage.cache_read_tokens = u["cachedContentTokenCount"].as_u64();
     usage.total_tokens = u["totalTokenCount"].as_u64();
-    // 口径归一（P0 计价修复）：Gemini promptTokenCount「含」缓存命中 token
+    // 口径归一（计价修复）：Gemini promptTokenCount「含」缓存命中 token
     // （cachedContentTokenCount 是其子集），IR 统一为「未命中缓存的输入 token」
     // → 扣减 cached；saturating_sub：cached 缺失按 0 不扣，cached > prompt 钳 0。
     usage.prompt_tokens = u["promptTokenCount"]
@@ -958,7 +958,7 @@ pub fn response_to_ir(v: &Value, ctx: &mut ConvCtx) -> Result<IrResponse, Conver
                 .and_then(|x| u32::try_from(x).ok())
                 .unwrap_or(i as u32);
             // 候选无 content 时容错（保留空 assistant 消息）；
-            // role 恒为 Assistant（review P5：此前缺 content 时保持 IrMessage::default()
+            // role 恒为 Assistant（此前缺 content 时保持 IrMessage::default()
             // 的 User 角色，SAFETY 拦截等场景转出后语义错误）。
             ch.message.role = IrRole::Assistant;
             if let Some(content) = c.get("content") {
@@ -1009,11 +1009,11 @@ fn reverse_finish_reason(fr: &str) -> String {
 
 fn usage_metadata_to_json(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
     let mut out = u.extra.clone();
-    // reasoning_tokens 是 IR 标准槽位（review P5 口径归一）：回写为 thoughtsTokenCount，
+    // reasoning_tokens 是 IR 标准槽位（口径归一）：回写为 thoughtsTokenCount，
     // candidatesTokenCount 需扣减（completion = candidates + thoughts），防双计。
     let reasoning = u.extra.get("reasoning_tokens").and_then(|v| v.as_u64());
     out.remove("reasoning_tokens");
-    // 口径归一（P0 计价修复）：IR prompt_tokens 为「未缓存输入」，而 Gemini
+    // 口径归一（计价修复）：IR prompt_tokens 为「未缓存输入」，而 Gemini
     // promptTokenCount 语义为「含缓存命中」的全量输入 → 出站把 cache_read 加回，
     // 保持上游/客户端看到的协议语义不变。
     let prompt_out = u
@@ -1153,7 +1153,7 @@ pub fn chunk_to_ir(
     let mut finish_reason: Option<String> = None;
 
     if let Some(arr) = v.get("candidates").and_then(|c| c.as_array()) {
-        // 流式多候选（candidateCount>1）只取首个，其余增量丢弃（review P5：记一次降级）
+        // 流式多候选（candidateCount>1）只取首个，其余增量丢弃（记一次降级）
         if arr.len() > 1 && !st.multi_candidate_noted {
             st.multi_candidate_noted = true;
             ctx.degrade("stream.candidates", "流式多候选仅取首个，其余候选增量丢弃");
@@ -1645,9 +1645,9 @@ mod tests {
         assert_eq!(resp.extra["gemini_finish_reason"], "STOP");
 
         let u = resp.usage.as_ref().unwrap();
-        // 口径归一（P0）：promptTokenCount=10 含缓存 3 → IR prompt=7、cache_read=3
+        // 口径归一：promptTokenCount=10 含缓存 3 → IR prompt=7、cache_read=3
         assert_eq!(u.prompt_tokens, 7);
-        // 口径归一（review P5）：completion = candidates(5) + thoughts(2)
+        // 口径归一：completion = candidates(5) + thoughts(2)
         assert_eq!(u.completion_tokens, 7);
         assert_eq!(u.cache_read_tokens, Some(3));
         assert_eq!(u.total_tokens, Some(15));
@@ -1671,7 +1671,7 @@ mod tests {
             "hi there"
         );
         assert_eq!(back["candidates"][0]["finishReason"], "STOP");
-        // 出站把 cache_read 加回（P0 口径归一）：IR prompt=7 + cached=3 → 10
+        // 出站把 cache_read 加回（口径归一）：IR prompt=7 + cached=3 → 10
         assert_eq!(back["usageMetadata"]["promptTokenCount"], 10);
         assert_eq!(back["usageMetadata"]["cachedContentTokenCount"], 3);
         // 回写防双计：candidates = completion(7) - reasoning(2) = 5

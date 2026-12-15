@@ -233,7 +233,7 @@ pub struct IrRequest {
 
 /// token 用量（cache 读/写单列；total 可选）。
 ///
-/// 口径归一约定（P0 计价修复）：
+/// 口径归一约定（计价修复）：
 /// - `prompt_tokens` 语义统一为「未命中缓存的输入 token」，与 `cache_read_tokens`
 ///   互不重叠（配额/计价口径 = 未缓存输入 + 输出 + 缓存写 + 缓存读）；
 /// - OpenAI Chat `prompt_tokens`、Responses `input_tokens`、Gemini `promptTokenCount`

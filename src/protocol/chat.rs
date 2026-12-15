@@ -57,7 +57,7 @@ const KNOWN_CHUNK_FIELDS: [&str; 5] = ["id", "model", "created", "choices", "usa
 /// 解析角色字符串为 IR 角色；未知角色记降级，缺省按 User 容错。
 fn parse_role(role: Option<&str>, ctx: &mut ConvCtx) -> IrRole {
     match role {
-        // developer 为 o 系/gpt-5 的系统消息角色（review P5：此前按 user 降级）
+        // developer 为 o 系/gpt-5 的系统消息角色（此前按 user 降级）
         Some("system") | Some("developer") => IrRole::System,
         Some("user") => IrRole::User,
         Some("assistant") => IrRole::Assistant,
@@ -99,7 +99,7 @@ fn parse_image_url(url_val: &Value, ctx: &mut ConvCtx) -> Option<IrPart> {
     let url = if let Some(s) = url_val.as_str() {
         s.to_string()
     } else if let Some(o) = url_val.as_object() {
-        // detail（low/high/auto）无 IR 槽位，记降级（review P5：此前静默丢失）
+        // detail（low/high/auto）无 IR 槽位，记降级（此前静默丢失）
         if o.get("detail").is_some_and(|d| !d.is_null()) {
             ctx.degrade("content.image_url.detail", "image detail 不支持，丢弃");
         }
@@ -248,7 +248,7 @@ fn parse_message(v: &Value, ctx: &mut ConvCtx) -> Result<IrMessage, ConvertError
         }
     }
     // message 级已知但无 IR 槽位的字段（few-shot 历史中可能出现）：记降级而非静默丢弃
-    // （review P5：refusal 是安全拒绝的唯一载体，annotations 携带 URL 引用）。
+    // （refusal 是安全拒绝的唯一载体，annotations 携带 URL 引用）。
     for k in ["refusal", "annotations", "audio", "function_call"] {
         if v.get(k).is_some_and(|x| !x.is_null()) {
             ctx.degrade(
@@ -564,7 +564,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
         );
     }
     if let Some(tc) = &req.tool_choice {
-        // 跨协议形状归一（review P5）：Responses 的 {"type":"function","name":"x"}
+        // 跨协议形状归一：Responses 的 {"type":"function","name":"x"}
         // 转 Chat 需包装为 {"type":"function","function":{"name":"x"}}
         let tc = match tc {
             Value::Object(o)
@@ -590,7 +590,7 @@ pub fn request_from_ir(req: &IrRequest, ctx: &mut ConvCtx) -> Result<Value, Conv
     if let Some(mt) = req.max_tokens {
         // 字段名回写策略：Chat 入口记录了原字段名 → 原样回写（round-trip 保真）；
         // 跨协议转换（无原字段名）→ 默认 max_tokens（第三方 OpenAI 兼容服务商
-        // 普遍只认此字段；o 系/gpt-5 场景的按上游配置覆盖待 M10 能力矩阵）。
+        // 普遍只认此字段；o 系/gpt-5 场景的按上游配置覆盖待能力矩阵）。
         let key = match req.max_tokens_field {
             Some(MaxTokensField::MaxCompletionTokens) => "max_completion_tokens",
             Some(MaxTokensField::MaxTokens) | None => "max_tokens",
@@ -658,7 +658,7 @@ fn parse_usage(u: &Value) -> IrUsage {
             usage.cache_read_tokens = Some(cached);
         }
     }
-    // 口径归一（P0 计价修复）：OpenAI prompt_tokens「含」缓存命中 token
+    // 口径归一（计价修复）：OpenAI prompt_tokens「含」缓存命中 token
     // （cached 是其子集），而 IrUsage.prompt_tokens 统一为「未命中缓存的输入
     // token」，故入站扣减 cached；saturating_sub：cached 缺失按 0 不扣，
     // cached > prompt 钳 0，不 panic。
@@ -755,14 +755,21 @@ fn choice_to_json(c: &IrChoice) -> Value {
     m.insert("index".into(), Value::from(c.index));
     m.insert("message".into(), message_to_json(&c.message));
     if let Some(fr) = &c.finish_reason {
-        m.insert("finish_reason".into(), Value::String(fr.clone()));
+        // Chat 协议约定：消息含工具调用时 finish_reason 应为 tool_calls，
+        // 部分上游（Responses completed / Gemini STOP）归一后为 stop，这里统一修正。
+        let fr = if fr == "stop" && !c.message.tool_calls.is_empty() {
+            "tool_calls"
+        } else {
+            fr.as_str()
+        };
+        m.insert("finish_reason".into(), Value::String(fr.to_string()));
     }
     Value::Object(m)
 }
 
 fn usage_to_json(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
     let mut out = u.extra.clone();
-    // reasoning_tokens 归一槽位移入 completion_tokens_details（review P5：跨协议归一，
+    // reasoning_tokens 归一槽位移入 completion_tokens_details（跨协议归一，
     // 此前来自 Responses 的顶层 reasoning_tokens 原样铺底成 Chat 非法 usage 键）；
     // Responses 专属 details 键不属于 Chat usage，丢弃并记 degrade。
     let rt = out.remove("reasoning_tokens");
@@ -773,7 +780,7 @@ fn usage_to_json(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
             "Responses 专属 usage details 已按 Chat 形状归一",
         );
     }
-    // 口径归一（P0 计价修复）：IR prompt_tokens 为「未缓存输入」，而 OpenAI
+    // 口径归一（计价修复）：IR prompt_tokens 为「未缓存输入」，而 OpenAI
     // prompt_tokens 语义为「含缓存命中」的全量输入 → 出站把 cache_read 加回，
     // 保持上游/客户端看到的协议语义不变。
     let prompt_out = u
@@ -832,7 +839,8 @@ pub fn response_from_ir(resp: &IrResponse, ctx: &mut ConvCtx) -> Result<Value, C
 /// OpenAI Chat 流式状态（无跨事件状态需求，保留占位）。
 #[derive(Debug, Default)]
 pub struct StreamState {
-    _private: (),
+    /// 出站流式：是否已见到工具调用增量（用于把 finish_reason=stop 修正为 tool_calls）。
+    saw_tool_calls: bool,
 }
 
 /// 非流式响应的思考文本：兼容 `reasoning_content`（DeepSeek/Qwen/vLLM）与
@@ -955,7 +963,7 @@ pub fn chunk_to_ir(
         }
     }
     // include_usage 下内容 chunk 会带 "usage": null——null 不是 usage，
-    // 否则下游（Responses/Anthropic 出口）会把首个 chunk 误判为终止帧（发布审阅 H1）。
+    // 否则下游（Responses/Anthropic 出口）会把首个 chunk 误判为终止帧。
     if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
         chunk.usage = Some(parse_usage(u));
     }
@@ -1023,17 +1031,25 @@ fn chunk_choice_to_json(c: &IrChunkChoice) -> Value {
 /// IR chunk → SSE data 载荷列表。
 pub fn chunk_from_ir(
     chunk: &IrChunk,
-    _st: &mut StreamState,
+    st: &mut StreamState,
     ctx: &mut ConvCtx,
 ) -> Result<Vec<String>, ConvertError> {
     let mut obj = chunk.extra.clone();
     obj.insert("id".into(), Value::String(chunk.id.clone()));
     obj.insert("model".into(), Value::String(chunk.model.clone()));
     obj.insert("created".into(), Value::from(chunk.created));
-    obj.insert(
-        "choices".into(),
-        Value::Array(chunk.choices.iter().map(chunk_choice_to_json).collect()),
-    );
+    let mut choices = Vec::with_capacity(chunk.choices.len());
+    for c in &chunk.choices {
+        if !c.delta.tool_calls.is_empty() {
+            st.saw_tool_calls = true;
+        }
+        let mut j = chunk_choice_to_json(c);
+        if c.finish_reason.as_deref() == Some("stop") && st.saw_tool_calls {
+            j["finish_reason"] = Value::String("tool_calls".into());
+        }
+        choices.push(j);
+    }
+    obj.insert("choices".into(), Value::Array(choices));
     if let Some(u) = &chunk.usage {
         obj.insert("usage".into(), usage_to_json(u, ctx));
     }
@@ -1360,8 +1376,11 @@ mod tests {
         assert_eq!(c3.choices[0].finish_reason.as_deref(), Some("stop"));
         let u = c3.usage.as_ref().unwrap();
         assert_eq!(u.cache_read_tokens, Some(3));
-        let out3 = chunk_from_ir(&c3, &mut st, &mut c).unwrap();
-        let c3b = chunk_to_ir(&out3[0], &mut st, &mut c).unwrap().unwrap();
+        // 出站使用独立状态：同一流已出现工具调用时 finish_reason 会修正为 tool_calls。
+        let mut out_st = StreamState::default();
+        let out3 = chunk_from_ir(&c3, &mut out_st, &mut c).unwrap();
+        let mut in_st = StreamState::default();
+        let c3b = chunk_to_ir(&out3[0], &mut in_st, &mut c).unwrap().unwrap();
         assert_eq!(c3, c3b);
 
         // [DONE]
@@ -1448,7 +1467,7 @@ mod tests {
         assert_eq!(resp.choices[0].finish_reason.as_deref(), Some("stop"));
     }
 
-    /// review P5 回归：usage 跨协议归一。Chat 入站把 reasoning_tokens 提升到标准槽位；
+    ///   回归：usage 跨协议归一。Chat 入站把 reasoning_tokens 提升到标准槽位；
     /// 出站移入 completion_tokens_details，Responses 专属 details 键不泄漏进 Chat usage。
     #[test]
     fn usage_reasoning_tokens_normalized() {
@@ -1491,7 +1510,7 @@ mod tests {
         assert!(out.get("output_tokens_details").is_none());
     }
 
-    /// P0 计价修复：口径归一。Chat 入站 prompt_tokens（含缓存）扣减 cached 得
+    ///  计价修复：口径归一。Chat 入站 prompt_tokens（含缓存）扣减 cached 得
     /// 未缓存输入；出站把 cached 加回，保持协议语义不变；cached > prompt 钳 0。
     #[test]
     fn usage_cached_tokens_normalized() {
@@ -1536,7 +1555,7 @@ mod tests {
         assert_eq!(u3.cache_read_tokens, Some(9));
     }
 
-    /// review P5 回归：Responses 形状 tool_choice 转 Chat 时包装 function 对象。
+    ///   回归：Responses 形状 tool_choice 转 Chat 时包装 function 对象。
     #[test]
     fn tool_choice_responses_shape_wrapped() {
         let mut c = ctx();

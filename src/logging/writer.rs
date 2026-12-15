@@ -1,4 +1,4 @@
-//! 后台批量写者（契约 contracts/m4-logging.md §7，M4-A 实现）。
+//! 后台批量写者。
 //!
 //! 从 rx 收事件，按 `batch_insert_interval_ms`（每次 flush 前读 hot 配置）或攒满 BATCH_MAX
 //! 触发 flush → insert_batch。失败 → wal.append(整批) + 指数退避 1s→30s。
@@ -31,11 +31,18 @@ async fn flush(
     if batch.is_empty() {
         return;
     }
-    // billing_tz 与 fx_stale_max_minutes 每次从 hot 热读（契约 §5：run_writer 签名不变）。
+    // billing_tz 与 fx_stale_max_minutes 每次从 hot 热读（run_writer 签名不变）。
     let gw = hot.load().gateway.clone();
     let billing_tz = gw.billing_timezone.clone();
     let fx_stale_max_minutes = gw.fx_stale_max_minutes;
-    match insert_batch(pool, batch, &billing_tz, fx_stale_max_minutes).await {
+    match insert_batch(
+        pool,
+        batch.as_mut_slice(),
+        &billing_tz,
+        fx_stale_max_minutes,
+    )
+    .await
+    {
         Ok(_) => {
             batch.clear();
             *backoff = 1;
@@ -120,10 +127,10 @@ pub async fn run_writer(
         }
     }
 
-    // rx 关闭：排空剩余批做最后 flush 再退出（PLAN 关闭流程）。
+    // rx 关闭：排空剩余批做最后 flush 再退出（关闭流程）。
     // flush 双失败（DB+WAL 均不可写）时批次保留在内存——此处重试 3 轮
     // （退避由 flush 内部负责，1+2+4≈7s，落在主流程 10s 等待窗口内），
-    // 仍失败才报错丢弃（发布审阅数据批 #4b：此前单轮即静默丢批）。
+    // 仍失败才报错丢弃（此前单轮即静默丢批）。
     let mut drain_attempts = 0;
     while !batch.is_empty() && drain_attempts < 3 {
         drain_attempts += 1;

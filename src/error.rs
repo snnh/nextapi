@@ -63,12 +63,7 @@ impl ApiError {
 ///
 /// 供 `IntoResponse` 与少数需要自定义状态码/request_id 的中间件复用，
 /// 避免各处手工拼同一个 JSON 结构。
-pub fn error_body(
-    message: impl Into<String>,
-    code: Option<&str>,
-    request_id: &str,
-) -> serde_json::Value {
-    let _ = request_id;
+pub fn error_body(message: impl Into<String>, code: Option<&str>) -> serde_json::Value {
     serde_json::json!({
         "error": { "message": message.into(), "type": "nextapi_error", "code": code }
     })
@@ -85,14 +80,14 @@ impl IntoResponse for ApiError {
             _ => None,
         };
         // 500 不对外泄露内部细节（sqlx/reqwest 原文含约束名/URL 等实现信息，
-        // 发布审阅 L1）：响应固定通用文案 + request_id，明细进 tracing 日志关联排查。
+        // 响应固定通用文案 + request_id，明细进 tracing 日志关联排查。
         let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::warn!(%request_id, "内部错误: {}", self);
             format!("内部错误（request_id: {request_id}）")
         } else {
             self.to_string()
         };
-        let mut response = (status, Json(error_body(message, code, &request_id))).into_response();
+        let mut response = (status, Json(error_body(message, code))).into_response();
         if let Ok(value) = axum::http::HeaderValue::from_str(&request_id) {
             response.headers_mut().insert("x-request-id", value);
         }
@@ -112,7 +107,7 @@ impl From<sqlx::Error> for ApiError {
             sqlx::Error::Database(ref dbe) if dbe.is_unique_violation() => {
                 Self::Conflict("唯一键冲突".into())
             }
-            // 外键违反（如引用不存在的 upstream）→ 400 参数错误而非 500（review P3）
+            // 外键违反（如引用不存在的 upstream）→ 400 参数错误而非 500
             sqlx::Error::Database(ref dbe) if dbe.is_foreign_key_violation() => {
                 Self::bad_request("引用的资源不存在")
             }

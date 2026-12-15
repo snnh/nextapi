@@ -351,7 +351,7 @@ fn apply_thinking_style(body: &mut Value, protocol: Protocol, kind: &str, style:
             }
             remove_path(body, "enable_thinking");
             match body.get("thinking") {
-                // 未表达思考意图时不注入，保留模型默认值（M3 默认关闭）。
+                // 未表达思考意图时不注入，保留模型默认值（默认关闭）。
                 None => {}
                 Some(t)
                     if t.get("type")

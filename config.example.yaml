@@ -61,11 +61,8 @@ gateway:
   log_queue_capacity: 10000         # 有界队列容量；溢出先写 WAL 再丢弃内存条目。⚠️ 仅启动时生效
   log_wal_dir: "/data/wal"          # WAL 落盘目录
   log_wal_file_max_mb: 128          # WAL 单文件上限
-  log_wal_archive_tail_mb: 64       # （保留字段，当前未实现尾部语义；WAL 重放成功即整体归档）
   log_partition_days: 30            # usage_logs 每分区覆盖天数；首次建分区时固化到 app_meta，
                                     # 此后以固化值为准（改此项仅对未固化过的空库生效）
-  log_detail_retention_days: 0      # 明细不自动清理；仅作手动清理默认 before（0=永久）
-  log_aggregate_retention_days: 365 # 汇总表保留建议值，不自动删除（0=永久）
   log_debug_ttl_minutes: 60         # 按 Key debug 模式最长开启时长（分钟）
   admin_login_rate_limit_per_min: 10 # 登录接口防爆破限速（次/分钟）
   admin_login_expire_minutes: 1440  # 管理端登录 JWT 有效期（分钟，1–43200）。到期需重新登录

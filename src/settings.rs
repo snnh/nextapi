@@ -48,7 +48,7 @@ pub struct SettingsEngine {
     yaml_startup: Arc<RwLock<HashMap<String, String>>>,
     /// 生效中的 hot 配置（与 AppState.hot 共享同一 Arc）
     effective: Arc<ArcSwap<HotConfig>>,
-    /// 敏感字段（server.admin_jwt_secret）落库前 AES-256-GCM 加密（review P4：DB 明文
+    /// 敏感字段（server.admin_jwt_secret）落库前 AES-256-GCM 加密（DB 明文
     /// 泄露即可伪造管理员 JWT，与上游 api_key / 代理密码的落库加密约定保持一致）
     crypto: Crypto,
 }
@@ -299,7 +299,7 @@ impl SettingsEngine {
             let secret = key_is_secret(&key);
             let restart = is_startup;
             // 敏感键保存：要求落库前可加密（与上游 api_key 等语义一致）；
-            // 若 NEXTAPI_SECRET_KEY 未配置则拒绝，避免 JWT secret 明文落库（review P4）。
+            // 若 NEXTAPI_SECRET_KEY 未配置则拒绝，避免 JWT secret 明文落库。
             if secret
                 && value.is_string()
                 && !value.as_str().unwrap_or_default().is_empty()
@@ -474,7 +474,7 @@ fn startup_yaml_map(cfg: &ConfigFile) -> HashMap<String, String> {
 fn is_writable_key(key: &str, hot_keys: &std::collections::HashSet<String>) -> bool {
     if key == "database.url" {
         // 自举矛盾：DB 连接串必须在设置引擎（落库）之前读取，
-        // UI 保存值永远不会生效——禁止写入（review P1-#6）。
+        // UI 保存值永远不会生效——禁止写入。
         return false;
     }
     hot_keys.contains(key) || crate::config::RESTART_REQUIRED_KEYS.contains(&key)
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn secret_seal_open_roundtrip() {
-        // review P4：JWT secret 落库前加密、读取解密；旧明文行兼容
+        // JWT secret 落库前加密、读取解密；旧明文行兼容
         let c = Crypto::from_secret("test-key");
         let sealed = seal_secret_value(&c, "server.admin_jwt_secret", "jwt-abc");
         assert!(sealed.starts_with("enc1:"));

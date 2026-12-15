@@ -172,13 +172,13 @@ mod tests {
         assert_eq!(e.message, "Overloaded");
         let out = error_from_ir(Protocol::Gemini, &e);
         assert_eq!(out["error"]["message"], "Overloaded");
-        // Anthropic 的 type 非合法 gRPC 枚举 → 按 HTTP 状态映射（review P5）
+        // Anthropic 的 type 非合法 gRPC 枚举 → 按 HTTP 状态映射
         assert_eq!(out["error"]["status"], "UNAVAILABLE");
     }
 
     #[test]
     fn error_non_json_body_fallback() {
-        // body 非预期形状（纯文本/空对象）时 message 取 body 整体而非空串（review P5）
+        // body 非预期形状（纯文本/空对象）时 message 取 body 整体而非空串
         let plain = serde_json::json!("upstream exploded");
         let e = error_to_ir(Protocol::Anthropic, 502, &plain);
         assert_eq!(e.message, "upstream exploded");

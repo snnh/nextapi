@@ -172,6 +172,9 @@
               type="textarea"
               :rows="5"
               class="mono"
+              autocomplete="off"
+              data-lpignore="true"
+              data-1p-ignore
               :placeholder="
                 isEdit && form.hasOauth
                   ? '留空保持现有凭证；粘贴新的 auth.json 覆盖'
@@ -1834,7 +1837,7 @@ async function submit(afterTest = false) {
     dirty.disarm()
     if (body.clear_balance_key) form.hasBalanceKey = false
     else if (body.balance_key) form.hasBalanceKey = true
-    form.api_key = '' // 敏感字段用完即清（发布审阅前端 M3）
+    form.api_key = '' // 敏感字段用完即清
     form.auth_json = ''
     form.balance_key = ''
     emit('saved')

@@ -26,7 +26,7 @@ export function errMsg(e: unknown): string {
 }
 
 const http = axios.create({
-  // 子路径部署（M15 §6.4）：API 前缀随部署前缀变化，不再写死 /api
+  // 子路径部署：API 前缀随部署前缀变化，不再写死 /api
   baseURL: apiBase(),
   timeout: 30000,
   // HttpOnly Cookie 需要 withCredentials；自定义头同时作为 Cookie 认证的 CSRF 标记。

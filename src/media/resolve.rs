@@ -1,4 +1,4 @@
-//! 请求侧 URL 图片解析（M10 收尾）：跨协议转换目标为 Gemini 时，Gemini 仅接受
+//! 请求侧 URL 图片解析（收尾）：跨协议转换目标为 Gemini 时，Gemini 仅接受
 //! inlineData（或 Files API/gs:// 的 fileData），任意 http(s) URL 图片需先受控下载
 //! 转 base64 内联。实现参考 new-api（`ResolveBase64Data` 路径：URL 一律下载转
 //! inlineData，而非 fileData.fileUri 直传——兼容性最广，旧模型/中转均可用）。
@@ -28,7 +28,7 @@ const GEMINI_IMAGE_MIMES: &[&str] = &[
 ];
 
 /// 单请求 URL 图片数量上限（防外连放大：16MB body 可容纳数千 URL，
-/// 每个都触发一次受控下载——发布审阅 M2）。
+/// 每个都触发一次受控下载——）。
 pub const MAX_URL_IMAGES_PER_REQUEST: usize = 10;
 
 /// 下载结果缓存：url → 成功 (b64, mime) 或失败原因（失败也缓存，避免候选间重复外连）。

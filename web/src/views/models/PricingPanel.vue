@@ -625,7 +625,7 @@ const page = ref(1)
 const pageSize = ref(20)
 const togglingSet = reactive(new Set<string>())
 
-// 请求序号：防筛选并发时旧响应覆盖（发布审阅前端 M2）
+// 请求序号：防筛选并发时旧响应覆盖
 let rulesSeq = 0
 
 async function loadRules() {

@@ -21,7 +21,7 @@ pub struct Snapshot {
     pub upstream_ids: HashMap<String, Uuid>,
     pub routes: Vec<ModelRouteRow>,
     pub proxies: HashMap<Uuid, ProxyRow>,
-    /// alias → ModelAliasRow（含禁用项；使用处自行判 enabled，M10.1）
+    /// alias → ModelAliasRow（含禁用项；使用处自行判 enabled）
     pub aliases: HashMap<String, ModelAliasRow>,
 }
 
@@ -38,7 +38,7 @@ impl EntityCache {
 
     /// 读取当前快照（请求路径用，零锁读）。
     pub fn snapshot(&self) -> Arc<Snapshot> {
-        self.inner.read().unwrap().clone()
+        self.inner.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// 更新单个上游的 `extra.quota` 快照（额度探测成功后调用，避免全量 reload）。

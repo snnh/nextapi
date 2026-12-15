@@ -4,7 +4,7 @@
 //! - 响应：GetChatMessageResponse 信封帧 → 标准 Responses SSE 事件 / 非流式 JSON
 //!
 //! 字段号全部来自一手逆向 + 真实流量实证（含 CLI exec 工具循环捕获），
-//! 映射表见 `.owc/devin-ref/RESEARCH.md` §6/§7/§11。usage 口径（实测两轮自洽）：
+//! 映射表见 `.owc/devin-ref/RESEARCH.md`  口径（实测两轮自洽）：
 //! f2 = 未缓存输入、f5 = 缓存命中、f3 = 输出（f6=6 常量忽略）。
 
 use bytes::{Bytes, BytesMut};

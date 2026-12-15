@@ -46,7 +46,7 @@ const AUTH_CODES: &[&str] = &[
 
 /// 从上游错误文本识别凭证失效，返回归一化错误码（命中首个匹配）。
 ///
-/// 覆盖形态（实测见 `.owc/devin-ref/RESEARCH.md` §13）：
+/// 覆盖形态（实测见 `.owc/devin-ref/RESEARCH.md`）：
 /// - devin 流式：HTTP 200 + end 帧 `{"error":{"code":"unauthenticated",…}}`
 /// - devin unary：HTTP 401 + `{"code":"unauthenticated","message":…}`
 /// - OpenAI 系 / Anthropic：401 `invalid_api_key`、`invalid_token` 等

@@ -1,5 +1,4 @@
-//! usage_logs 分区管理（PLAN §5.5：30 天分文件存储 + 手动整分区 DROP）。
-//! 契约 contracts/m4-logging.md §5，M4-A 实现。
+//! usage_logs 分区管理（30 天分文件存储 + 手动整分区 DROP）。
 //!
 //! 索引：idx = floor(unix_days / days)，边界 = 1970-01-01 + idx*days 天（epoch 对齐）。
 //! days=0 做防御处理，视为 30。分区边界 SQL 不能参数化，用 `to_timestamp(epoch)` 字面量拼接，
@@ -36,16 +35,16 @@ pub fn partition_index(ts: DateTime<Utc>, days: u32) -> i64 {
 }
 
 /// 纯函数：分区边界（[1970-01-01 + idx*days 天, +days 天））。
-pub fn partition_range(index: i64, days: u32) -> (DateTime<Utc>, DateTime<Utc>) {
+pub fn partition_range(index: i64, days: u32) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let days = effective_days(days) as i64;
-    let from_secs = index.saturating_mul(days).saturating_mul(86_400);
+    let from_secs = index.checked_mul(days)?.checked_mul(86_400)?;
     let to_secs = index
-        .saturating_add(1)
-        .saturating_mul(days)
-        .saturating_mul(86_400);
-    let from = DateTime::<Utc>::from_timestamp(from_secs, 0).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
-    let to = DateTime::<Utc>::from_timestamp(to_secs, 0).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
-    (from, to)
+        .checked_add(1)?
+        .checked_mul(days)?
+        .checked_mul(86_400)?;
+    let from = DateTime::<Utc>::from_timestamp(from_secs, 0)?;
+    let to = DateTime::<Utc>::from_timestamp(to_secs, 0)?;
+    Some((from, to))
 }
 
 pub fn partition_name(index: i64) -> String {
@@ -105,7 +104,7 @@ async fn real_partition_bounds(
 
 /// app_meta 固化键：分区天数。首次建分区时写入，此后一律以固化值为准。
 ///
-/// 背景（全局 review P4）：分区名序号与边界都按「epoch 对齐 + days 跨度」计算，若 days 随
+/// 背景：分区名序号与边界都按「epoch 对齐 + days 跨度」计算，若 days 随
 /// hot 配置热改（UI 可改），名称反推的边界与既有分区（按旧 days 建）实际边界错位 →
 /// 清理可能误删仍含活数据的分区、预热会建重叠分区失败、越界行落入 DEFAULT 不可清理。
 /// 因此首次（建分区前）固化到 app_meta，运行期改配置只影响「尚未固化过的空库」。
@@ -128,7 +127,7 @@ async fn resolve_or_init_days(ex: &mut sqlx::PgConnection, cfg_days: u32) -> Api
     }
     // 尚未固化但已有分区（迁移 0003 预建或手工建）：按真实分区跨度推导 days 再固化——
     // 否则首启配置非 30 时名称反推的边界与既有分区错位，清理会误删/漏删
-    // （发布审阅数据 #6）。
+    // （数据 #6）。
     let bounds = real_partition_bounds(ex).await?;
     let derived = bounds.values().next().and_then(|(from, to)| {
         let d = (*to - *from).num_days();
@@ -175,13 +174,13 @@ async fn existing_partition_names(pool: &sqlx::PgPool) -> ApiResult<HashSet<Stri
 }
 
 /// 启动/定时：确保覆盖 [now-1个窗口, now+ahead个窗口] 的分区存在（幂等），返回新建名。
-/// cfg_days 仅为「首次固化建议值」；已固化的库一律以 app_meta 固化值为准（review P4）。
+/// cfg_days 仅为「首次固化建议值」；已固化的库一律以 app_meta 固化值为准。
 pub async fn ensure_partitions(
     pool: &sqlx::PgPool,
     cfg_days: u32,
     ahead: i64,
 ) -> ApiResult<Vec<String>> {
-    // advisory 锁（固定键）：防多实例/重启并发 CREATE PARTITION / 首次固化竞态（review P2-3）
+    // advisory 锁（固定键）：防多实例/重启并发 CREATE PARTITION / 首次固化竞态
     const LOCK_KEY: i64 = 794_724_262_143_070; // 任意固定键（'nextapi' 语义占位）
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -204,7 +203,9 @@ pub async fn ensure_partitions(
         if existing.contains(&name) {
             continue;
         }
-        let (from, to) = partition_range(idx, days);
+        let Some((from, to)) = partition_range(idx, days) else {
+            continue;
+        };
         // 分区边界字面量（to_timestamp(epoch)），数值来自纯函数，非用户输入。
         let sql = format!(
             "CREATE TABLE IF NOT EXISTS {name} PARTITION OF usage_logs \
@@ -227,7 +228,7 @@ pub async fn list_partitions(pool: &sqlx::PgPool, cfg_days: u32) -> ApiResult<Ve
     let mut conn = pool.acquire().await?;
     let days = resolve_or_init_days(&mut conn, cfg_days).await?;
     // 真实边界（pg_get_expr）优先；解析失败才回退按固化 days 由 idx 推算
-    // （发布审阅数据 #6：推算边界在 days 变更/预建错位场景不可靠）。
+    // （数据 #6：推算边界在 days 变更/预建错位场景不可靠）。
     let real_bounds = real_partition_bounds(&mut conn).await?;
     let rows = sqlx::query(
         "SELECT c.relname AS name, \
@@ -253,7 +254,11 @@ pub async fn list_partitions(pool: &sqlx::PgPool, cfg_days: u32) -> ApiResult<Ve
                 let Some(idx) = name_to_index(&name) else {
                     continue;
                 };
-                partition_range(idx, days)
+                // 解析失败且推算溢出/非法：跳过该分区（宁可少列，不可误判可删）。
+                let Some(range) = partition_range(idx, days) else {
+                    continue;
+                };
+                range
             }
         };
         out.push(PartitionInfo {
@@ -350,11 +355,11 @@ mod tests {
     #[test]
     fn partition_range_matches_index() {
         // idx=0 → [1970-01-01, +30 天)
-        let (from, to) = partition_range(0, 30);
+        let (from, to) = partition_range(0, 30).unwrap();
         assert_eq!(from, EPOCH);
         assert_eq!(to, Utc.timestamp_opt(30 * 86_400, 0).unwrap());
         // idx=1 → [30 天, 60 天)
-        let (from1, to1) = partition_range(1, 30);
+        let (from1, to1) = partition_range(1, 30).unwrap();
         assert_eq!(from1, Utc.timestamp_opt(30 * 86_400, 0).unwrap());
         assert_eq!(to1, Utc.timestamp_opt(60 * 86_400, 0).unwrap());
     }

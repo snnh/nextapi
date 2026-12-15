@@ -1,4 +1,4 @@
-//! 模型别名管理 API（/api/aliases，M10.1）。
+//! 模型别名管理 API（/api/aliases）。
 //!
 //! - GET /：全量别名列表；
 //! - POST /：新建（alias 唯一；与非通配路由 model_pattern 冲突 → 409；禁止链式：model
@@ -70,7 +70,7 @@ fn validate_fields(alias: &str, model: &str) -> ApiResult<(String, String)> {
     Ok((alias.to_string(), model.to_string()))
 }
 
-/// 冲突检测（M10.1）：别名不得与非通配路由 pattern 冲突、不得指向另一别名（禁链式）。
+/// 冲突检测：别名不得与非通配路由 pattern 冲突、不得指向另一别名（禁链式）。
 /// exclude_id 用于更新时排除自身。
 async fn check_conflicts(
     state: &AppState,
@@ -177,14 +177,15 @@ async fn update_alias(
     check_conflicts(&state, &alias, &model, Some(id)).await?;
 
     let row = sqlx::query_as::<_, ModelAliasRow>(
-        "UPDATE model_aliases SET alias = $2, model = $3, enabled = $4, updated_at = now() \
+        "UPDATE model_aliases SET alias = $2, model = $3, enabled = COALESCE($4, enabled), \
+         updated_at = now() \
          WHERE id = $1 \
          RETURNING id, alias, model, enabled, created_at, updated_at",
     )
     .bind(id)
     .bind(&alias)
     .bind(&model)
-    .bind(input.enabled.unwrap_or(true))
+    .bind(input.enabled)
     .fetch_optional(&state.db)
     .await
     .map_err(|e| {

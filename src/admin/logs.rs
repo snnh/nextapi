@@ -1,4 +1,4 @@
-//! 日志查询 / 手动清理 / CSV 导出（PLAN §7.2）。契约 contracts/m4-logging.md §10，M4-B 实现。
+//! 日志查询 / 手动清理 / CSV 导出。
 //!
 //! - `GET /api/logs`：usage_logs 分页 + 过滤，附 key/upstream 名称（内存快照 join）。
 //! - `GET /api/logs/export.csv`：同过滤，上限 100 000 行，超出截断并尾部追加注释行。
@@ -30,7 +30,7 @@ use crate::logging::partition;
 use crate::state::AppState;
 use rust_decimal::Decimal;
 
-/// 日志查询超时（M11.2 资源治理）：30s 未返回 → 503，防慢查询拖垮连接池。
+/// 日志查询超时（资源治理）：30s 未返回 → 500，防慢查询拖垮连接池。
 const LOG_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn with_log_timeout<F, T, E>(fut: F) -> Result<Result<T, E>, ApiError>
@@ -74,7 +74,7 @@ struct LogItem {
 struct LogQuery {
     page: Option<u32>,
     page_size: Option<u32>,
-    /// 游标分页（M14 §5.2）：(ts,id) keyset，提供时忽略 page/OFFSET
+    /// 游标分页：(ts,id) keyset，提供时忽略 page/OFFSET
     cursor: Option<String>,
     from_ts: Option<String>,
     to_ts: Option<String>,
@@ -112,7 +112,7 @@ struct CleanupReq {
     dry_run: bool,
 }
 
-/// dry-run 预览汇总：待删明细规模与用量/成本合计（M14 清理口径）。
+/// dry-run 预览汇总：待删明细规模与用量/成本合计（清理口径）。
 #[derive(Debug, Serialize, Default)]
 struct CleanupSummary {
     log_rows: i64,
@@ -170,7 +170,7 @@ async fn list_logs(
     let (page, page_size) = validate_pagination(q.page, q.page_size)?;
     let f = build_log_filter(&q, &tz)?;
     let offset = ((page as i64) - 1) * (page_size as i64);
-    // 游标模式（M14 §5.2）：提供 cursor 时走 (ts,id) keyset 分页，跳过深页 OFFSET 与总数统计
+    // 游标模式：提供 cursor 时走 (ts,id) keyset 分页，跳过深页 OFFSET 与总数统计
     let cursor = match q.cursor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => Some(decode_cursor(s)?),
         None => None,
@@ -178,13 +178,13 @@ async fn list_logs(
     let cursor_mode = cursor.is_some();
 
     // 事务 + SET LOCAL：服务端 statement_timeout 与客户端 30s 超时对齐，
-    // 超时后服务端查询被取消而非继续占用连接（发布审阅数据批 #7）。
+    // 超时后服务端查询被取消而非继续占用连接。
     let mut tx = state.db.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '31s'")
         .execute(&mut *tx)
         .await?;
 
-    // 总数（与列表共用同一过滤条件；M11.2：30s 查询超时治理）。
+    // 总数（与列表共用同一过滤条件；30s 查询超时治理）。
     // 游标模式下跳过：深页 count(*) 代价高，且翻页过程中总数无意义。
     let total: Option<i64> = if cursor_mode {
         None
@@ -292,7 +292,7 @@ async fn get_log(
     _admin: AdminUsername,
     Path(request_id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    // 与列表/导出一致（M14.1）：事务内 SET LOCAL statement_timeout，
+    // 与列表/导出一致：事务内 SET LOCAL statement_timeout，
     // 客户端 30s 超时触发时服务端查询同步取消，不再占用连接。
     let mut tx = state.db.begin().await?;
     sqlx::query("SET LOCAL statement_timeout = '31s'")
@@ -324,14 +324,14 @@ async fn cleanup_logs(
     Json(req): Json<CleanupReq>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let before = parse_rfc3339(&req.before)?;
-    // 防误删当前/未来分区：before 晚于现在时仅按时间也必然覆盖当前分区（review P3）
+    // 防误删当前/未来分区：before 晚于现在时仅按时间也必然覆盖当前分区
     if before > chrono::Utc::now() {
         return Err(ApiError::bad_request("before 不能晚于当前时间"));
     }
     let days = state.hot.load().gateway.log_partition_days;
     let dropped = partition::drop_covered(&state.db, before, days, req.dry_run).await?;
 
-    // 边界归一化（M14 §5.4）：明细按整分区 DROP，聚合表按同一截止时间删除。
+    // 边界归一化：明细按整分区 DROP，聚合表按同一截止时间删除。
     // effective_before = 被删分区的最大 to_ts（分区边界对齐），两者口径一致；
     // 无可删分区时不清理 usage_hourly（避免明细还在、聚合已被删的背离）。
     let effective_before = effective_cut(&dropped);
@@ -521,7 +521,7 @@ fn push_log_where(qb: &mut QueryBuilder<Postgres>, f: &LogFilter) {
 
 /// 分页参数校验：page 缺省 1（<1 钳制为 1）；page_size 缺省 20，须在 1..=200 内。
 fn validate_pagination(page: Option<u32>, page_size: Option<u32>) -> ApiResult<(u32, u32)> {
-    // page 上限防深 OFFSET 慢查询（review P2-12）：200/页 × 10 万页封顶
+    // page 上限防深 OFFSET 慢查询：200/页 × 10 万页封顶
     const MAX_PAGE: u32 = 100_000;
     let page = page.unwrap_or(1).max(1);
     let page_size = page_size.unwrap_or(20);
@@ -584,7 +584,7 @@ fn attach_names(row: UsageLogRow, idx: &NameIndex<'_>) -> LogItem {
     }
 }
 
-/// 组装 CSV 单行（列序固定，按契约 §10）。
+/// 组装 CSV 单行（列序固定）。
 fn csv_record(row: &UsageLogRow, idx: &NameIndex<'_>) -> String {
     let key = row.key_id.and_then(|id| idx.key(id));
     let upstream = row.upstream_id.and_then(|id| idx.upstream(id));

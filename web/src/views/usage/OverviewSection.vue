@@ -246,7 +246,7 @@
 </template>
 
 <script setup lang="ts">
-// 统计报表页（M8 §4.8）：汇总卡 + 趋势图 + 维度明细 + CSV 导出
+// 统计报表页：汇总卡 + 趋势图 + 维度明细 + CSV 导出
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
@@ -309,7 +309,7 @@ const { resolved: themeResolved } = useTheme()
 /** 并排布局：>1400 且有维度明细（与 CSS 的 min-width: 1401px 对齐） */
 const splitLayout = computed(() => !!dimension.value && !isTablet.value)
 
-// —— 模型排行（P5-a）——
+// —— 模型排行（-a）——
 const route = useRoute()
 
 const emit = defineEmits<{ 'drill-logs': [] }>()
@@ -703,13 +703,12 @@ async function loadRank() {
   }
 }
 
-/** 并发触发两路查询，互不阻塞（各自维护 loading 与错误态） */
-function loadData() {
+/** 并发触发两路查询，互不阻塞（各自维护 loading 与错误态）；返回 Promise 供刷新按钮等待 */
+function loadData(): Promise<void> {
   // 先推进滚动区间，再写 URL 与发起查询，避免 URL 记录旧结束时间。
   refreshRollingRange(false)
   syncUrlOnly()
-  void loadMain()
-  void loadRank()
+  return Promise.all([loadMain(), loadRank()]).then(() => undefined)
 }
 
 let autoTimer: ReturnType<typeof setTimeout> | null = null
@@ -978,7 +977,7 @@ const chartOption = computed<EChartsOption>(() => {
 
   // 分组：按维度聚合，取请求数 Top 8，当前指标单独成线
   // 维度分组返回的是 (bucket × dimension) 逐行展开：labels 必须先按 bucket 去重，
-  // 否则同一时间点渲染 N 次且各线数据错位（发布审阅前端 M1）。
+  // 否则同一时间点渲染 N 次且各线数据错位。
   const buckets = [...new Set(pts.map((p) => p.bucket))]
   const dimLabels = buckets.map(fmtBucket)
 

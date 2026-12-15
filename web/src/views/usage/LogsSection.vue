@@ -727,7 +727,7 @@ function buildQuery(): LogListQuery {
 
 let suppressPageEvent = false
 
-// 请求序号：旧响应到达时丢弃，防乱序覆盖新条件的结果（发布审阅前端 M2）
+// 请求序号：旧响应到达时丢弃，防乱序覆盖新条件的结果
 let loadSeq = 0
 
 async function loadLogs() {
@@ -751,7 +751,7 @@ async function loadLogs() {
   }
 }
 
-/** 游标模式（M14 §5.2）：加载首页（不带 cursor），重置已加载列表 */
+/** 游标模式：加载首页（不带 cursor），重置已加载列表 */
 async function loadCursorFirstPage() {
   refreshRollingRange(false)
   const seq = ++loadSeq
@@ -939,18 +939,23 @@ const detailOpen = ref(['usage_raw'])
 const drawerSize = computed(() => (isMobile.value ? '100%' : '60%'))
 const descColumn = computed(() => (isMobile.value ? 1 : 2))
 
+let detailSeq = 0
 async function fetchDetail() {
   const rid = detailRequestId.value
   if (!rid) return
+  const seq = ++detailSeq
   detailLoading.value = true
   detail.value = null
   detailError.value = ''
   try {
-    detail.value = await logApi.detail(rid)
+    const row = await logApi.detail(rid)
+    if (seq !== detailSeq) return
+    detail.value = row
   } catch (e) {
+    if (seq !== detailSeq) return
     detailError.value = errMsg(e)
   } finally {
-    detailLoading.value = false
+    if (seq === detailSeq) detailLoading.value = false
   }
 }
 
@@ -1013,7 +1018,7 @@ async function exportCsv() {
 // —— 清理旧日志 ——
 /** 最近一次列表加载完成时间（提示异步落库延迟） */
 const lastLoadedAt = ref('')
-/** 游标浏览模式（M14 §5.2 深页 keyset 分页）：与页码模式互斥 */
+/** 游标浏览模式（深页 keyset 分页）：与页码模式互斥 */
 const cursorMode = ref(false)
 const cursorRows = ref<LogItem[]>([])
 const cursorNext = ref<string | null>(null)
@@ -1069,7 +1074,7 @@ async function confirmCleanup() {
     message:
       `将删除 ${cleanupPreview.value.length} 个完整分区` +
       `${rows != null ? `（约 ${fmtInt(rows)} 行明细）` : ''}，` +
-      '按分区边界整分区 DROP，明细与滚动聚合表同步清理，**数据不可恢复**；' +
+      '按分区边界整分区 DROP，明细与滚动聚合表同步清理，数据不可恢复；' +
       '独立配额计数器 quota_usage 不受影响。',
     confirmText: '确认删除',
   })
@@ -1090,12 +1095,12 @@ async function confirmCleanup() {
   }
 }
 /** 供 /usage 页头「刷新全部」调用：兼容分页与游标两种模式 */
-function refresh() {
+async function refresh() {
   refreshRollingRange(false)
   resetPage()
   syncQueryToUrl()
-  if (cursorMode.value) loadCursorFirstPage()
-  else loadLogs()
+  if (cursorMode.value) await loadCursorFirstPage()
+  else await loadLogs()
 }
 defineExpose({ refresh })
 </script>

@@ -1,4 +1,4 @@
-//! 价格规则管理 API（/api/pricing/*，PLAN §7.2）。契约 contracts/m5-billing.md §8，M5-B 实现。
+//! 价格规则管理 API（/api/pricing/*）。
 //!
 //! - CRUD：unit/currency/context_basis 白名单、base_price>=0、dimensions/segments 为合法 JSON，
 //!   dimension_key 由服务端 `normalize_dimension_key` 重算（不信任客户端）；唯一键冲突 → 409；
@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
+use super::deserialize_present;
 use crate::auth::{self, AdminUsername};
 use crate::billing::transfer::{self, PriceExportItem};
 use crate::billing::{normalize_dimension_key, price_one, PricingInput, PricingResult};
@@ -200,16 +201,16 @@ struct UpdateRuleReq {
     #[serde(default)]
     base_price: Option<Decimal>,
     /// 显式 null 可清空维度。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     dimensions: Option<Option<serde_json::Value>>,
     /// 显式 null 可清空分段。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     segments: Option<Option<serde_json::Value>>,
     #[serde(default)]
     context_basis: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     effective_from: Option<Option<DateTime<Utc>>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     effective_to: Option<Option<DateTime<Utc>>>,
     #[serde(default)]
     priority: Option<i32>,
@@ -669,7 +670,7 @@ fn build_export_items(
             }
         }
     }
-    // 确定性输出：按 (upstream, model_id, currency) 排序（review P3：HashMap 顺序不稳定）
+    // 确定性输出：按 (upstream, model_id, currency) 排序（HashMap 顺序不稳定）
     let mut items: Vec<PriceExportItem> = map
         .into_values()
         .map(|agg| PriceExportItem {
@@ -871,7 +872,7 @@ async fn import_rules(
 }
 
 /// URL 渠道：allow_url 开关 + 仅 https + SSRF 防护 + 大小/超时限制 + 代理矩阵。
-/// SSRF/禁重定向/大小超时读取走共享 netguard 模块（M11 抽取，行为不变）。
+/// SSRF/禁重定向/大小超时读取走共享 netguard 模块（抽取，行为不变）。
 async fn fetch_url(state: &AppState, url: &str) -> ApiResult<Vec<u8>> {
     let hot = state.hot.load();
     let cfg = hot.price_import.clone();
@@ -884,7 +885,7 @@ async fn fetch_url(state: &AppState, url: &str) -> ApiResult<Vec<u8>> {
     }
     let pinned = crate::netguard::check_outbound_url(url).await?;
 
-    // 一次性 client：禁重定向（重定向目标不复查会绕过 SSRF 校验，review P2-5）。
+    // 一次性 client：禁重定向（重定向目标不复查会绕过 SSRF 校验）。
     let client = crate::netguard::onetime_client_via_matrix(
         state,
         cfg.use_proxy,
@@ -898,7 +899,7 @@ async fn fetch_url(state: &AppState, url: &str) -> ApiResult<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------
-// import 校验（纯函数，契约 §7/§10：幂等键去重、非法行报告）
+// import 校验（纯函数：幂等键去重、非法行报告）
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -1159,7 +1160,7 @@ fn validate_create_fields(body: &CreateRuleReq) -> ApiResult<()> {
     )
 }
 
-/// JSON 嵌套深度（对象/数组递归；防深嵌套 DoS，review P2）。
+/// JSON 嵌套深度（对象/数组递归；防深嵌套 DoS）。
 fn json_depth(v: &serde_json::Value) -> usize {
     match v {
         serde_json::Value::Array(a) => 1 + a.iter().map(json_depth).max().unwrap_or(0),
@@ -1218,7 +1219,7 @@ fn validate_fields(
 }
 
 // ---------------------------------------------------------------------------
-// 单测（契约 §10）：导入校验纯函数（幂等键去重、非法行报告）。
+// 单测：导入校验纯函数（幂等键去重、非法行报告）。
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {

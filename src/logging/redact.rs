@@ -1,4 +1,4 @@
-//! debug_payload 脱敏 + 截断（PLAN §5.5）。契约 contracts/m4-logging.md §6，M4-A 实现。
+//! debug_payload 脱敏 + 截断。
 //!
 //! 规则（JSON 递归遍历）：
 //! - key ∈ {"data","b64_json","image","base64","file","file_data"} 且字符串值长度 > 256 → "[redacted]"；

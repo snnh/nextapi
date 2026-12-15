@@ -1,7 +1,6 @@
 //! usage 提取（4 协议，非流式 JSON / 流式 SSE / 请求参数元数据）。
-//! 契约 contracts/m4-logging.md §11，M4-C 实现。
 //!
-//! 口径归一（P0 计价修复）：提取结果 `Usage.prompt_tokens` 统一为「未命中缓存的
+//! 口径归一（计价修复）：提取结果 `Usage.prompt_tokens` 统一为「未命中缓存的
 //! 输入 token」，与 `cache_read_tokens` 互不重叠。OpenAI Chat `prompt_tokens`、
 //! Responses `input_tokens`、Gemini `promptTokenCount` 的上游语义均为「含缓存命中」
 //! 的全量输入（cached 是其子集），故对这三个协议在此扣减 cached；Anthropic
@@ -26,7 +25,7 @@ fn token(v: &serde_json::Value) -> Option<i64> {
     v.as_i64().or_else(|| v.as_u64().map(|u| u as i64))
 }
 
-/// 口径归一（P0 计价修复）：由「含缓存命中」的全量输入得出「未命中缓存的输入」。
+/// 口径归一（计价修复）：由「含缓存命中」的全量输入得出「未命中缓存的输入」。
 /// saturating_sub 防溢出、max(0) 钳位：cached 缺失按 0 不扣；cached > prompt 钳 0，
 /// 不 panic。负数的脏数据 cached 按 0 处理；prompt 缺失（None）保持 None。
 fn uncached_prompt(prompt: Option<i64>, cached: Option<i64>) -> Option<i64> {
@@ -62,7 +61,7 @@ pub fn extract_json_usage(p: Protocol, v: &serde_json::Value) -> Usage {
                 .and_then(|u| u.get("prompt_tokens_details"))
                 .and_then(|d| d.get("cached_tokens"))
                 .and_then(token);
-            // 口径归一（P0）：prompt_tokens 含缓存命中 → 扣减为未缓存输入
+            // 口径归一：prompt_tokens 含缓存命中 → 扣减为未缓存输入
             u.prompt_tokens = uncached_prompt(u.prompt_tokens, u.cache_read_tokens);
             u.raw = usage.cloned();
         }
@@ -74,7 +73,7 @@ pub fn extract_json_usage(p: Protocol, v: &serde_json::Value) -> Usage {
                 .and_then(|u| u.get("input_tokens_details"))
                 .and_then(|d| d.get("cached_tokens"))
                 .and_then(token);
-            // 口径归一（P0）：input_tokens 含缓存命中 → 扣减为未缓存输入
+            // 口径归一：input_tokens 含缓存命中 → 扣减为未缓存输入
             u.prompt_tokens = uncached_prompt(u.prompt_tokens, u.cache_read_tokens);
             u.raw = usage.cloned();
         }
@@ -95,7 +94,7 @@ pub fn extract_json_usage(p: Protocol, v: &serde_json::Value) -> Usage {
             u.prompt_tokens = usage
                 .and_then(|u| u.get("promptTokenCount"))
                 .and_then(token);
-            // 口径归一（review P5）：completion = candidatesTokenCount + thoughtsTokenCount
+            // 口径归一：completion = candidatesTokenCount + thoughtsTokenCount
             // （Gemini 的 candidates 不含思考 token；OpenAI/Anthropic 的输出计数均含思考，
             // 计价按 completion 计量，口径必须对齐，否则思考模型少计费）
             let cand = usage
@@ -111,7 +110,7 @@ pub fn extract_json_usage(p: Protocol, v: &serde_json::Value) -> Usage {
             u.cache_read_tokens = usage
                 .and_then(|u| u.get("cachedContentTokenCount"))
                 .and_then(token);
-            // 口径归一（P0）：promptTokenCount 含缓存命中 → 扣减为未缓存输入
+            // 口径归一：promptTokenCount 含缓存命中 → 扣减为未缓存输入
             u.prompt_tokens = uncached_prompt(u.prompt_tokens, u.cache_read_tokens);
             u.raw = usage.cloned();
         }
@@ -223,7 +222,7 @@ pub fn extract_sse_usage(p: Protocol, sse_text: &str) -> Usage {
     last
 }
 
-/// 请求参数元数据（PLAN §5.5 默认只记参数，不记正文）
+/// 请求参数元数据（默认只记参数，不记正文）
 pub fn request_params_meta(p: Protocol, v: &serde_json::Value) -> serde_json::Value {
     let mut obj = serde_json::Map::new();
     if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
@@ -316,7 +315,7 @@ mod tests {
             "prompt_tokens_details": { "cached_tokens": 5 }
         }});
         let u = extract_json_usage(Protocol::OpenaiChat, &v);
-        // 口径归一（P0）：prompt_tokens=100 含缓存 5 → 未缓存输入 95
+        // 口径归一：prompt_tokens=100 含缓存 5 → 未缓存输入 95
         assert_eq!(u.prompt_tokens, Some(95));
         assert_eq!(u.completion_tokens, Some(20));
         assert_eq!(u.cache_read_tokens, Some(5));
@@ -333,7 +332,7 @@ mod tests {
             "input_tokens_details": { "cached_tokens": 3 }
         }});
         let u = extract_json_usage(Protocol::OpenaiResponses, &v);
-        // 口径归一（P0）：input=8 含缓存 3 → prompt=5、cache_read=3
+        // 口径归一：input=8 含缓存 3 → prompt=5、cache_read=3
         assert_eq!(u.prompt_tokens, Some(5));
         assert_eq!(u.completion_tokens, Some(4));
         assert_eq!(u.cache_read_tokens, Some(3));
@@ -362,13 +361,13 @@ mod tests {
             "cachedContentTokenCount": 1
         }});
         let u = extract_json_usage(Protocol::Gemini, &v);
-        // 口径归一（P0）：promptTokenCount=12 含缓存 1 → 未缓存输入 11
+        // 口径归一：promptTokenCount=12 含缓存 1 → 未缓存输入 11
         assert_eq!(u.prompt_tokens, Some(11));
         assert_eq!(u.completion_tokens, Some(6));
         assert_eq!(u.cache_read_tokens, Some(1));
     }
 
-    /// P0 口径归一边界：cached 缺失不扣；cached > prompt 钳 0；Anthropic 不扣。
+    ///  口径归一边界：cached 缺失不扣；cached > prompt 钳 0；Anthropic 不扣。
     #[test]
     fn json_usage_cached_normalization_edges() {
         // cached 缺失 → 不扣
@@ -408,7 +407,7 @@ mod tests {
                    data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":2}}}\n\n\
                    data: [DONE]\n\n";
         let u = extract_sse_usage(Protocol::OpenaiChat, sse);
-        // 口径归一（P0）：prompt_tokens=10 含缓存 2 → 未缓存输入 8
+        // 口径归一：prompt_tokens=10 含缓存 2 → 未缓存输入 8
         assert_eq!(u.prompt_tokens, Some(8));
         assert_eq!(u.completion_tokens, Some(5));
         assert_eq!(u.cache_read_tokens, Some(2));
@@ -432,7 +431,7 @@ mod tests {
         let sse = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}\n\n\
                    data: {\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":6,\"cachedContentTokenCount\":1}}\n\n";
         let u = extract_sse_usage(Protocol::Gemini, sse);
-        // 口径归一（P0）：promptTokenCount=12 含缓存 1 → 未缓存输入 11
+        // 口径归一：promptTokenCount=12 含缓存 1 → 未缓存输入 11
         assert_eq!(u.prompt_tokens, Some(11));
         assert_eq!(u.completion_tokens, Some(6));
         assert_eq!(u.cache_read_tokens, Some(1));
@@ -443,7 +442,7 @@ mod tests {
         let sse = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n\
                    data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":8,\"output_tokens\":4,\"input_tokens_details\":{\"cached_tokens\":3}}}}\n\n";
         let u = extract_sse_usage(Protocol::OpenaiResponses, sse);
-        // 口径归一（P0）：input=8 含缓存 3 → prompt=5、cache_read=3
+        // 口径归一：input=8 含缓存 3 → prompt=5、cache_read=3
         assert_eq!(u.prompt_tokens, Some(5));
         assert_eq!(u.completion_tokens, Some(4));
         assert_eq!(u.cache_read_tokens, Some(3));

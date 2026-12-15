@@ -10,7 +10,7 @@
 //! - 流式事件：message_start / content_block_* / message_delta / message_stop；
 //! - usage：input/output/cache_read_input/cache_creation_input tokens。
 //!
-//! 转换策略（§4.3）：能直接映射的字段直接映射；Anthropic 无对应能力的字段（如
+//! 转换策略：能直接映射的字段直接映射；Anthropic 无对应能力的字段（如
 //! response_format/seed/n/联网搜索等）记 `ctx.degrade`；Anthropic 原生扩展字段
 //! （thinking/top_k/cache_control）通过 `req.ext`/`IrExt` 透传。
 
@@ -257,7 +257,7 @@ fn parse_anth_message(
                     signature: None,
                 }),
                 "tool_result" => {
-                    // is_error 与非 text 内容（如 image 块）无 IR 槽位（review P5：此前静默丢弃）。
+                    // is_error 与非 text 内容（如 image 块）无 IR 槽位（此前静默丢弃）。
                     // tool_reference（延迟加载工具）同样无 IR 槽位；server_tools 会
                     // 强制同协议透传，避免在转换中被丢弃。
                     if block["is_error"].as_bool().unwrap_or(false) {
@@ -284,7 +284,7 @@ fn parse_anth_message(
                 }
                 "thinking" => {
                     reasoning = Some(block["thinking"].as_str().unwrap_or_default().to_string());
-                    // signature 原样保留（IR 无 per-message ext，暂存请求级 ext.extra，PLAN §4.4 防工具链断裂）
+                    // signature 原样保留（IR 无 per-message ext，暂存请求级 ext.extra，防工具链断裂）
                     if let Some(sig) = block["signature"].as_str() {
                         ext.extra
                             .insert("thinking_signature".into(), Value::String(sig.to_string()));
@@ -328,7 +328,7 @@ fn parse_tools(v: &Value, ctx: &mut ConvCtx) -> Result<Vec<IrTool>, ConvertError
         if !t.is_object() {
             continue;
         }
-        // 工具级 cache_control 无 IR 槽位（review P5：此前静默丢弃）
+        // 工具级 cache_control 无 IR 槽位（此前静默丢弃）
         if t.get("cache_control").is_some() {
             ctx.degrade("tools.cache_control", "工具级 cache_control 不支持，丢弃");
         }
@@ -351,7 +351,7 @@ fn parse_tool_choice(tc: &Value) -> Option<Value> {
     match t {
         "auto" => Some(Value::String("auto".into())),
         "any" => Some(Value::String("required".into())),
-        // none 归一为字符串（review P5：此前原样透传 Anthropic 形状对象，转到
+        // none 归一为字符串（此前原样透传 Anthropic 形状对象，转到
         // OpenAI 系成为非法 tool_choice）
         "none" => Some(Value::String("none".into())),
         "tool" => Some(serde_json::json!({
@@ -414,7 +414,7 @@ pub fn request_to_ir(v: &Value, ctx: &mut ConvCtx) -> Result<IrRequest, ConvertE
     }
     req.tool_choice = v.get("tool_choice").and_then(parse_tool_choice);
 
-    // metadata.user_id → user；metadata 其余键无 IR 槽位（review P5：此前静默丢弃）
+    // metadata.user_id → user；metadata 其余键无 IR 槽位（此前静默丢弃）
     req.user = v["metadata"]["user_id"].as_str().map(String::from);
     if let Some(md) = v.get("metadata").and_then(|m| m.as_object()) {
         for k in md.keys() {
@@ -959,7 +959,7 @@ fn tool_to_json(t: &IrTool) -> Value {
 
 /// usage：input_tokens→prompt_tokens、output_tokens→completion_tokens、
 /// cache_read_input_tokens→cache_read_tokens、cache_creation_input_tokens→cache_write_tokens。
-/// 口径归一（P0 计价修复）：Anthropic input_tokens 本身「不含」cache_read（缓存命中
+/// 口径归一（计价修复）：Anthropic input_tokens 本身「不含」cache_read（缓存命中
 /// 单列），与 IR「未命中缓存的输入 token」语义天然一致，进出站均不加减。
 fn parse_usage(u: &Value) -> IrUsage {
     let mut usage = IrUsage::default();
@@ -1108,7 +1108,7 @@ fn reverse_finish_reason(fr: &str) -> String {
 
 fn usage_to_anthropic(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
     let mut o = u.extra.clone();
-    // 口径归一（P0 计价修复）：Anthropic input_tokens 本身不含缓存命中，
+    // 口径归一（计价修复）：Anthropic input_tokens 本身不含缓存命中，
     // 与 IR prompt_tokens（未缓存输入）语义一致 → 直接写，不加回 cache_read。
     o.insert("input_tokens".into(), Value::from(u.prompt_tokens));
     o.insert("output_tokens".into(), Value::from(u.completion_tokens));
@@ -1169,7 +1169,7 @@ pub fn response_from_ir(resp: &IrResponse, ctx: &mut ConvCtx) -> Result<Value, C
         None => (&IrMessage::default(), None),
     };
     if resp.choices.len() > 1 {
-        // Anthropic 响应单候选语义（review P5：此前静默截断）
+        // Anthropic 响应单候选语义（此前静默截断）
         ctx.degrade(
             "choices",
             format!("多候选（{}）仅取首个，其余丢弃", resp.choices.len()),
@@ -1181,7 +1181,7 @@ pub fn response_from_ir(resp: &IrResponse, ctx: &mut ConvCtx) -> Result<Value, C
     );
     body.insert("model".into(), Value::String(resp.model.clone()));
 
-    // stop_reason：优先用入站保留的原始值（stop_sequence 等；review P5 修复语义回写丢失）；
+    // stop_reason：优先用入站保留的原始值（stop_sequence 等；  修复语义回写丢失）；
     // 无 finish 信息时不伪造 end_turn（此前 unwrap_or_else 恒补 end_turn）。
     let raw_sr = resp
         .extra
@@ -1234,7 +1234,7 @@ pub struct StreamState {
     pub message_stop_emitted: bool,
     message_delta_emitted: bool,
     pub next_block_index: u32,
-    /// 当前唯一打开的内容块（review P5：Anthropic 协议要求任一时刻至多一个块打开，
+    /// 当前唯一打开的内容块（Anthropic 协议要求任一时刻至多一个块打开，
     /// 严格 start→delta*→stop 顺序；此前 text/thinking/tool 块可并行打开，产生
     /// index N 未 stop 即 start N+1 的非法序列）。
     open_block: Option<OpenBlock>,
@@ -1243,7 +1243,7 @@ pub struct StreamState {
     /// 工具调用序号 → (id, name) 元数据（后续增量不再携带，重开块时兜底）
     tool_meta: HashMap<u32, (String, String)>,
     /// finish 已收但本帧无 usage：延迟 message_delta 至 usage 尾帧或 stream_end
-    /// （OpenAI include_usage 下 usage 在 finish 后的独立尾帧，发布审阅 H2）
+    /// （OpenAI include_usage 下 usage 在 finish 后的独立尾帧）
     pending_finish: Option<String>,
 }
 
@@ -1361,7 +1361,7 @@ pub fn chunk_to_ir(
                 }
                 "input_json_delta" => {
                     // 未登记的内容块 index（content_block_start 未到/不匹配）：此前静默归入
-                    // 工具 0 且无日志（review P5），现记 degrade 并丢弃该增量，避免拼错工具。
+                    // 工具 0 且无日志，现记 degrade 并丢弃该增量，避免拼错工具。
                     let Some(&tool_idx) = st.block_to_tool.get(&idx) else {
                         ctx.degrade(
                             "stream.content_block_delta",
@@ -1408,7 +1408,7 @@ pub fn chunk_to_ir(
         }
         "message_delta" => {
             if let Some(u) = v.get("usage") {
-                // output_tokens 为「截至当前累计」值：多次 delta 用 max 而非累加，防虚增（review P2-5）
+                // output_tokens 为「截至当前累计」值：多次 delta 用 max 而非累加，防虚增
                 let ot = u["output_tokens"].as_u64().unwrap_or(0);
                 st.usage.completion_tokens = st.usage.completion_tokens.max(ot);
                 if let Some(c) = u["cache_read_input_tokens"].as_u64() {
@@ -1435,7 +1435,7 @@ pub fn chunk_to_ir(
             Ok(None)
         }
         "ping" => Ok(None),
-        // 上游流式错误（review P5）：此前返回 Err 被上层 warn 后丢弃，下游收不到任何
+        // 上游流式错误：此前返回 Err 被上层 warn 后丢弃，下游收不到任何
         // 失败信号。现映射为 finish=failed 的终止 chunk，由出站侧发各协议的失败终止。
         "error" => {
             let msg = v["error"]["message"].as_str().unwrap_or("未知错误");
@@ -1679,7 +1679,7 @@ pub fn chunk_from_ir(
         events.push(event_str(content_block_delta_input_json(block_idx, tc))?);
     }
 
-    // usage 累积（IR usage 为截至该 chunk 的累计值 → 取 max，防多次携带时翻倍；review P2-5）
+    // usage 累积（IR usage 为截至该 chunk 的累计值 → 取 max，防多次携带时翻倍）
     if let Some(u) = &chunk.usage {
         st.usage.prompt_tokens = u.prompt_tokens;
         st.usage.completion_tokens = st.usage.completion_tokens.max(u.completion_tokens);
@@ -1689,12 +1689,12 @@ pub fn chunk_from_ir(
 
     // finish_reason：关闭当前打开的块，再发 message_delta。
     // 本帧无 usage（OpenAI 系 usage 尾帧未至）时延迟到 usage 尾帧或 stream_end，
-    // 用最终累计值发出——否则 input/output 恒 0，计费与客户端统计全丢（发布审阅 H2）。
+    // 用最终累计值发出——否则 input/output 恒 0，计费与客户端统计全丢。
     if let Some(fr) = finish_reason {
         if let Some(ev) = close_open_block(st) {
             events.push(event_str(ev)?);
         }
-        // failed 无 Anthropic 合法 stop_reason（ inbound 侧已记 degrade），stop_reason 置 null
+        // failed 无 Anthropic 合法 stop_reason（inbound 侧已记 degrade），stop_reason 置 null
         if fr == "failed" {
             events.push(event_str(message_delta_end_event(st))?);
             st.message_delta_emitted = true;
@@ -1715,7 +1715,7 @@ pub fn chunk_from_ir(
 }
 
 impl StreamState {
-    /// 流传输中断（上游连接错误）：标记 failed（发布审阅 L11）。
+    /// 流传输中断（上游连接错误）：标记 failed。
     pub fn mark_failed(&mut self) {
         if !self.message_delta_emitted {
             self.pending_finish = Some("failed".into());
@@ -1723,7 +1723,7 @@ impl StreamState {
     }
 }
 
-/// 流终止：补全终止序列（review P5：此前只发 message_stop，流截断时打开的块与
+/// 流终止：补全终止序列（此前只发 message_stop，流截断时打开的块与
 /// message_delta 缺失，事件序列不完整、下游解析器可能挂起）。
 pub fn stream_end(st: &mut StreamState, _ctx: &mut ConvCtx) -> Result<Vec<String>, ConvertError> {
     let mut events: Vec<String> = Vec::new();
@@ -1777,7 +1777,7 @@ mod stream_usage_tests {
         }
     }
 
-    /// 发布审阅 H2 回归：OpenAI 源 include_usage——finish 帧无 usage，
+    ///   回归：OpenAI 源 include_usage——finish 帧无 usage，
     /// message_delta 必须延迟到 usage 尾帧并携带最终累计值（input+output 非 0）。
     #[test]
     fn message_delta_waits_for_usage_tail() {
@@ -1800,7 +1800,7 @@ mod stream_usage_tests {
         assert_eq!(delta["delta"]["stop_reason"], "end_turn");
     }
 
-    /// 发布审阅 L11：流传输中断 mark_failed → message_delta(stop_reason=null) + message_stop。
+    /// 流传输中断 mark_failed → message_delta(stop_reason=null) + message_stop。
     #[test]
     fn stream_fail_end_emits_null_stop_delta() {
         let mut c = ctx();
@@ -2313,7 +2313,7 @@ mod tests {
         assert_eq!(resp, resp2);
     }
 
-    /// P0 计价修复：Anthropic input_tokens 本身不含缓存命中，与 IR 口径一致。
+    ///  计价修复：Anthropic input_tokens 本身不含缓存命中，与 IR 口径一致。
     /// 入站不扣减；出站 IR prompt_tokens 直接写 input_tokens（不加回 cache_read）。
     #[test]
     fn usage_cached_tokens_not_double_counted() {
@@ -2604,7 +2604,7 @@ mod tests {
         assert!(stream_end(&mut st, &mut c).unwrap().is_empty());
     }
 
-    /// review P5 回归：text→tool→text 交错序列中，任何 content_block_start 前
+    ///   回归：text→tool→text 交错序列中，任何 content_block_start 前
     /// 前一个块必须已 stop（任一时刻至多一个块打开）。
     #[test]
     fn stream_blocks_never_overlap() {

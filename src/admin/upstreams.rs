@@ -57,6 +57,12 @@ async fn devin_pkce_start() -> Json<serde_json::Value> {
     }))
 }
 
+/// PKCE 兑换/重授权共用的出站 client：校验 base_url（仅 https + 公网地址 + DNS 钉住）。
+async fn pkce_client(state: &AppState, base: &str) -> ApiResult<reqwest::Client> {
+    let pinned = crate::netguard::check_outbound_url(base).await?;
+    crate::netguard::onetime_client_via_matrix(state, false, "", base, &pinned)
+}
+
 /// POST /devin/pkce/exchange：授权码 + code_verifier → session token。
 ///
 /// token 即上游凭证（`devin-session-token$…`），由前端填入 api_key 字段加密保存；
@@ -85,7 +91,7 @@ async fn devin_pkce_exchange(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(crate::upstream::devin::DEFAULT_BASE_URL);
-    let client = state.client_pools.direct_client();
+    let client = pkce_client(&state, base).await?;
     let r = crate::upstream::devin::exchange_pkce(&client, base, code, verifier, 15000)
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
@@ -138,7 +144,7 @@ async fn devin_reauth(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(crate::upstream::devin::DEFAULT_BASE_URL);
-    let client = state.client_pools.direct_client();
+    let client = pkce_client(&state, base).await?;
     let r = crate::upstream::devin::exchange_pkce(&client, base, code, verifier, 15000)
         .await
         .map_err(|e| match e.auth_failure() {
@@ -785,7 +791,7 @@ async fn delete_upstream(
         return Err(ApiError::NotFound);
     }
 
-    // 清理熔断状态（删除上游后不再保留冷却/半开残留，review P3）
+    // 清理熔断状态（删除上游后不再保留冷却/半开残留）
     state.breaker.reset(id);
 
     state
@@ -1221,7 +1227,7 @@ fn note_probe_auth(
     }
 }
 
-/// 校验模型同步策略与排除名单边界（review P2 风格：长度/数量上限）。
+/// 校验模型同步策略与排除名单边界（长度/数量上限）。
 fn validate_model_sync(sync: &str, exclude: &[String]) -> Result<(), ApiError> {
     if sync != "manual" && sync != "auto" {
         return Err(ApiError::bad_request("model_sync 必须为 manual 或 auto"));
@@ -1237,7 +1243,7 @@ fn validate_model_sync(sync: &str, exclude: &[String]) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 图片上游协议值（契约 m6：upstreams.protocols 新增四个 images_* 值，其余校验不变）。
+/// 图片上游协议值（upstreams.protocols 新增四个 images_* 值，其余校验不变）。
 fn is_images_protocol(p: &str) -> bool {
     matches!(
         p,
@@ -1329,7 +1335,7 @@ fn encrypt_create_api_key(
 ) -> Result<Option<String>, ApiError> {
     match api_key {
         Some(ak) if !ak.is_empty() => {
-            // 掩码字面量是「保持原值」的保留语义，创建路径无旧值可保持 → 拒绝（review P2-13）
+            // 掩码字面量是「保持原值」的保留语义，创建路径无旧值可保持 → 拒绝
             if ak == "***" {
                 return Err(ApiError::bad_request(
                     "\"***\" 为掩码保留值，不能作为真实密钥",
@@ -1618,7 +1624,7 @@ mod tests {
 
     #[test]
     fn validate_upstream_accepts_images_protocols() {
-        // 契约 m6：新增四个 images_* 协议值放行
+        // 新增四个 images_* 协议值放行
         for p in [
             "images_openai",
             "images_gemini",

@@ -1,4 +1,4 @@
-//! 汇率管理 API（/api/fx/*，PLAN §7.2）。契约 contracts/m5-billing.md §9，M5-B 实现。
+//! 汇率管理 API（/api/fx/*）。
 //!
 //! - GET /：fx_rates 全量（manual+auto 分行），附 stale 判定；
 //! - PUT /：body [{from,to,rate}] 手动 upsert（source='manual'，rate>0，仅 CNY/USD 之间的对）；

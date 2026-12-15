@@ -17,7 +17,8 @@
       <span class="hint">管理端操作审计（登录 / 增删改 / 清理等）。</span>
     </div>
 
-    <el-card shadow="never" class="section-card">
+    <ErrorState v-if="listError" :message="`审计日志加载失败：${listError}`" @retry="load" />
+    <el-card v-else shadow="never" class="section-card">
       <!-- 卡片视图：窄屏默认；宽屏可切换，时间、管理员与对象信息更集中 -->
       <div v-if="showCards" v-loading="loading" class="audit-cards">
         <EmptyState v-if="!rows.length" title="暂无审计日志" description="调整筛选条件或稍后再试" />
@@ -123,6 +124,7 @@ import { fmtTime } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
 import CopyText from '@/components/common/CopyText.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ErrorState from '@/components/common/ErrorState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
@@ -138,6 +140,7 @@ const pageSize = ref(50)
 const action = ref('')
 const objectType = ref('')
 const loading = ref(false)
+const listError = ref('')
 
 const summaryVisible = ref(false)
 const summaryJson = ref<Record<string, unknown> | null>(null)
@@ -159,7 +162,7 @@ function copySummary() {
   copyText(JSON.stringify(summaryJson.value, null, 2))
 }
 
-// 请求序号：防翻页/筛选并发时旧响应覆盖（发布审阅前端 M2）
+// 请求序号：防翻页/筛选并发时旧响应覆盖
 let loadSeq = 0
 
 async function load() {
@@ -175,8 +178,10 @@ async function load() {
     if (seq !== loadSeq) return
     rows.value = r.items
     total.value = r.total
+    listError.value = ''
   } catch (e) {
     if (seq !== loadSeq) return
+    listError.value = errMsg(e)
     ElMessage.error(errMsg(e))
   } finally {
     if (seq === loadSeq) loading.value = false

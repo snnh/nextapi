@@ -100,9 +100,9 @@ async fn put_config(
     let new_cfg: ConfigFile = serde_json::from_value(value.clone())
         .map_err(|e| ApiError::bad_request(format!("配置解析失败: {e}")))?;
 
-    // 写回配置文件（YAML）：先写同目录临时文件再 rename，原子替换防半写损坏（review P2-10）。
+    // 写回配置文件（YAML）：先写同目录临时文件再 rename，原子替换防半写损坏。
     // 只读挂载（docker-compose `config.yaml:ro`）下写入必失败——前置探测并给出
-    // 明确指引，而不是 EROFS 500（发布审阅运维 P2-4）。
+    // 明确指引，而不是 EROFS 500。
     let yaml_str = serde_yaml::to_string(&new_cfg).map_err(ApiError::internal)?;
     let path = state.config_path.as_path();
     let tmp = path.with_extension("yaml.tmp");

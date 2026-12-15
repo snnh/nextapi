@@ -9,7 +9,12 @@ pub struct SseParser {
     buf: Vec<u8>,
     /// 当前事件累积的 data 行
     data_lines: Vec<String>,
+    /// 当前行超过上限后进入丢弃模式，直到遇到下一个换行
+    skipping_line: bool,
 }
+
+/// 单行缓冲上限：异常/恶意上游持续输出无换行字节时避免内存无界增长。
+const MAX_LINE_BYTES: usize = 1024 * 1024;
 
 impl SseParser {
     pub fn new() -> Self {
@@ -18,8 +23,25 @@ impl SseParser {
 
     /// 喂入字节块，返回本次解析出的完整事件 data 载荷列表。
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
+        if self.skipping_line {
+            if let Some(pos) = bytes.iter().position(|&b| b == b'\n') {
+                self.skipping_line = false;
+                let rest = &bytes[pos + 1..];
+                if !rest.is_empty() {
+                    let mut tail = self.feed(rest);
+                    out.append(&mut tail);
+                }
+            }
+            return out;
+        }
+        self.buf.extend_from_slice(bytes);
+        if self.buf.len() > MAX_LINE_BYTES && !self.buf.contains(&b'\n') {
+            // 超长单行：丢弃并跳过到下一个换行，防止缓冲无限增长。
+            self.buf.clear();
+            self.skipping_line = true;
+            return out;
+        }
         // 游标推进：逐行处理但只在末尾一次性 drain（旧实现每行 drain 一次，
         // 剩余缓冲被反复 memmove，大 chunk 下退化为 O(n²)）
         let mut cursor = 0usize;
@@ -90,7 +112,7 @@ pub fn encode_event(data: &str) -> String {
 
 /// 编码单条 SSE 事件，并按 data 的 JSON `type` 补 `event:` 行。
 ///
-/// 背景（全局 review）：Anthropic Messages / OpenAI Responses 流式规范以 `event:` 行分派事件，
+/// 背景：Anthropic Messages / OpenAI Responses 流式规范以 `event:` 行分派事件，
 /// 而事件名与其 data JSON 的 `type` 字段一致（如 `message_start` / `response.created`）；
 /// OpenAI Chat / Gemini 的 data 无 `type`，按其规范不应输出 `event:` 行。
 /// 透传重编码与转换出站统一走本函数：有 type 补事件名，无 type 退化为纯 data。

@@ -1,5 +1,5 @@
 // ============================================================================
-// NextAPI 管理后端 API 类型（唯一事实源，来自后端 serde 结构实测，M8 契约冻结）
+// NextAPI 管理后端 API 类型（唯一事实源，来自后端 serde 结构实测，接口已冻结）
 // 约定：
 // - 字段一律 snake_case（wire 名），禁止臆测改名；
 // - Decimal（价格/成本/汇率）序列化为 JSON 字符串，如 "3.0"；
@@ -40,7 +40,7 @@ export interface LoginResp {
   username: string
 }
 
-/** GET /api/auth/me：当前登录用户名（登录响应已带 username，此契约供会话自检/后续调用） */
+/** GET /api/auth/me：当前登录用户名（登录响应已带 username，此接口供会话自检/后续调用） */
 export interface MeResp {
   username: string
 }
@@ -80,7 +80,8 @@ export interface ApiKeyRow {
   models: string[] | null
   rpm: number | null
   tpm: number | null
-  quota_limit: number | null
+  /** 后端 Decimal 序列化为字符串 */
+  quota_limit: string | null
   quota_unit: QuotaUnit | null
   quota_window: QuotaWindow | null
   allow_upstream_passthrough: boolean
@@ -97,7 +98,7 @@ export interface KeyCreateReq {
   models?: string[] | null
   rpm?: number | null
   tpm?: number | null
-  quota_limit?: number | null
+  quota_limit?: number | string | null
   quota_unit?: QuotaUnit | null
   quota_window?: QuotaWindow | null
   allow_upstream_passthrough?: boolean | null
@@ -569,7 +570,7 @@ export interface RouteOut {
 }
 
 // ---------------------------------------------------------------------------
-// model aliases（/api/aliases，M10.1）
+// model aliases（/api/aliases）
 // ---------------------------------------------------------------------------
 
 export interface ModelAliasRow {
@@ -1088,7 +1089,7 @@ export interface AuditRow {
 }
 
 // ---------------------------------------------------------------------------
-// system（/api/system，M8 后端补丁）
+// system（/api/system）
 // ---------------------------------------------------------------------------
 
 /** 运维状态摘要（/api/system/status，M10.4） */
@@ -1120,7 +1121,7 @@ export interface VersionResp {
   started_at: string
 }
 
-/** 反向代理与部署诊断（/api/system/diagnostics，M15 §6.5） */
+/** 反向代理与部署诊断（/api/system/diagnostics） */
 export interface DiagnosticsResp {
   version: string
   request_id: string

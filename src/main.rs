@@ -190,9 +190,9 @@ async fn main() -> anyhow::Result<()> {
     }
     info!(%listen, listen_src, jwt_src, "启动类参数解析完成");
 
-    // 5.5 日志统计接线（M4-C）：WAL / 有界队列 / 分区预热。失败只 warn，不阻塞启动。
+    // 5.5 日志统计接线：WAL / 有界队列 / 分区预热。失败只 warn，不阻塞启动。
     // 注意：这里必须取「引擎合并后」的 hot（UI > YAML），不能读原始 cfg.hot()，
-    // 否则 log_wal_dir/log_queue_capacity/log_async 等 UI 覆盖重启后失效（review P1-#5）。
+    // 否则 log_wal_dir/log_queue_capacity/log_async 等 UI 覆盖重启后失效。
     let gw = hot.load().gateway.clone();
     let (log_tx, log_rx) = tokio::sync::mpsc::channel(gw.log_queue_capacity.clamp(16, 1_000_000));
     let wal = logging::wal::WalWriter::new(gw.log_wal_dir.clone().into(), gw.log_wal_file_max_mb);
@@ -337,7 +337,7 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    // M10.2：幂等键过期清理（每 10 分钟）
+    // 幂等键过期清理（每 10 分钟）
     {
         let pool_idem = pool.clone();
         tokio::spawn(async move {
@@ -352,7 +352,7 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    // M5：fx 自动刷新（常驻监督循环）。
+    // fx 自动刷新（常驻监督循环）。
     // 每轮重读 hot 配置：enabled=false 或 interval=0 时暂停；重新打开后无需重启进程。
     // 每 interval 分钟按代理矩阵构建 client → billing::fx::fetch_and_store；失败 warn 且保留旧值。
     {
@@ -400,14 +400,14 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(admin::model_sync::run_model_sync_task(state_ms));
     }
 
-    // M6：媒体任务轮询（图片异步任务闭环计费）。常驻启动：interval_secs=0 时
+    // 媒体任务轮询（图片异步任务闭环计费）。常驻启动：interval_secs=0 时
     // 内部每 30s 重读配置，改回 >0 后自动恢复，无需重启进程。
     {
         let state_poller = state.clone();
         tokio::spawn(media::tasks::run_media_poller(state_poller));
     }
 
-    // M8：定时更新检查（内部按 update_check.enabled/interval_hours/repo 条件执行）。
+    // 定时更新检查（内部按 update_check.enabled/interval_hours/repo 条件执行）。
     admin::system::spawn_scheduled_check(state.clone());
 
     // 6. 配置文件热加载监听（仅 hot 类生效；不覆盖 UI 保存值与 DB 业务实体）
@@ -423,7 +423,7 @@ async fn main() -> anyhow::Result<()> {
                 while rx.recv().await.is_some() {
                     // 文件被删/短暂不可读（编辑器原子替换、ConfigMap 抖动）时保持
                     // last-good——load_file 对 NotFound 回落默认值，若直接采用会把
-                    // 全部文件级 hot 参数静默重置（发布审阅运维 P2-3）。
+                    // 全部文件级 hot 参数静默重置。
                     if !std::path::Path::new(&path2).exists() {
                         error!("配置文件不存在，保持当前配置（last-good）: {path2}");
                         continue;
@@ -452,7 +452,7 @@ async fn main() -> anyhow::Result<()> {
     let mut app = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        // /metrics 纳入管理员鉴权（发布审阅运维 P1-4：公开暴露上游名/Key 前缀
+        // /metrics 纳入管理员鉴权（运维：公开暴露上游名/Key 前缀
         // 用量属租户级信息泄露）。Prometheus 抓取配置 bearer_token 即可。
         .route(
             "/metrics",
@@ -473,11 +473,11 @@ async fn main() -> anyhow::Result<()> {
             )),
         )
         .merge(gateway::router(state.clone()))
-        // M8：管理后台静态资源（web/dist 内嵌；SPA fallback）
+        // 管理后台静态资源（web/dist 内嵌；SPA fallback）
         .fallback(embed::spa_fallback)
         .layer(tower_http::trace::TraceLayer::new_for_http())
         // 单请求体上限：gateway.max_body_mb（默认 100 MiB，见 config.example.yaml；
-        // 发布审阅 M7：16MiB 会误拒多图 base64 请求）。请求体是整体读入内存的，
+        // 16MiB 会误拒多图 base64 请求）。请求体是整体读入内存的，
         // 内存吃紧可调低。取「引擎合并后」的 hot（UI > YAML），启动时生效；
         // 413 文案用同一个值，避免与实际生效上限不一致。
         // map_response 把提取器产生的 413（纯文本、无 request_id）塑形为统一
@@ -498,13 +498,13 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("监听地址非法 {listen}: {e}"))?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     info!(%addr, "NextAPI 已启动");
-    // 优雅关闭（发布审阅运维 P1-2）：HTTP drain 无上限会等所有活动连接
+    // 优雅关闭：HTTP drain 无上限会等所有活动连接
     // （含最长 600s 的上游 SSE），超过编排宽限被 SIGKILL 时日志全丢。
     // 信号到达即先 close 日志队列（此后新事件按「队列关闭」语义处理），
     // drain 设 25s 上限（与 docker/K8s 默认 10-30s 宽限对齐），超时放弃残留连接。
     let drain_notify = Arc::new(tokio::sync::Notify::new());
     // WithGracefulShutdown 实现的是 IntoFuture，需显式转换。
-    // M15：into_make_service_with_connect_info 把 TCP 对端地址以
+    // into_make_service_with_connect_info 把 TCP 对端地址以
     // ConnectInfo<SocketAddr> 注入每个请求的扩展，auth::resolve_client_ip
     // 据此判断对端是否命中 server.trusted_proxies，决定是否采信转发头。
     let serve = std::future::IntoFuture::into_future(
@@ -539,7 +539,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// 413 塑形（map_response）：提取器拒绝产生的纯文本 413 → 统一 JSON 错误体
-/// + x-request-id（发布审阅 M7）。其余状态原样放行。
+/// + x-request-id。其余状态原样放行。
 fn shape_payload_too_large(
     resp: axum::response::Response,
     max_body_mb: u64,
@@ -556,7 +556,6 @@ fn shape_payload_too_large(
         axum::Json(crate::error::error_body(
             format!("请求体超过大小限制 {mb} MiB"),
             None,
-            &request_id,
         )),
     )
         .into_response();

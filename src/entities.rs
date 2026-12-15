@@ -219,7 +219,7 @@ impl UpstreamRow {
             .and_then(|v| serde_json::from_value(v.clone()).ok())
     }
 
-    /// 能力矩阵（M10.3）：extra.capabilities 子对象，未配置 = 假设支持（向后兼容）。
+    /// 能力矩阵：extra.capabilities 子对象，未配置 = 假设支持（向后兼容）。
     pub fn capabilities(&self) -> Capabilities {
         let c = &self.extra["capabilities"];
         Capabilities {
@@ -257,7 +257,7 @@ pub fn auto_disable_allowed_in(extra: &serde_json::Value) -> bool {
     extra.get(AUTO_DISABLE_EXTRA_KEY).and_then(|v| v.as_bool()) != Some(false)
 }
 
-/// 上游能力矩阵（M10.3）。三态：None = 未配置（假设支持）；Some(false) = 明确不支持
+/// 上游能力矩阵。三态：None = 未配置（假设支持）；Some(false) = 明确不支持
 /// → 路由候选过滤；Some(true) = 显式支持（与 None 行为相同，仅作管理标记）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Capabilities {
@@ -268,7 +268,7 @@ pub struct Capabilities {
     pub max_context: Option<u64>,
 }
 
-/// 请求所需能力（M10.3），由 gateway 从请求体检测。
+/// 请求所需能力，由 gateway 从请求体检测。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RequiredCaps {
     pub stream: bool,
@@ -293,7 +293,7 @@ impl Capabilities {
     }
 }
 
-/// 模型别名（model_aliases 表，M10.1）：alias → model 单跳映射。
+/// 模型别名（model_aliases 表）：alias → model 单跳映射。
 #[derive(Debug, Clone, FromRow, Serialize)]
 pub struct ModelAliasRow {
     pub id: Uuid,
@@ -342,7 +342,7 @@ pub struct ProxyRow {
 
 impl ProxyRow {
     /// 生成代理 URL（http://user:pass@host:port / socks5://...）。
-    /// 用户名/密码做百分号编码（review P4：含 `@ : # /` 或非 ASCII 的凭据此前会拼出
+    /// 用户名/密码做百分号编码（含 `@ : # /` 或非 ASCII 的凭据此前会拼出
     /// 非法 URL，凭据静默失效甚至被截断）。
     pub fn proxy_url(&self) -> String {
         let scheme = match self.kind.as_str() {
@@ -380,12 +380,12 @@ fn urlencode_credential(s: &str) -> String {
 }
 
 // ===========================================================================
-// M4 日志统计（contracts/m4-logging.md §8）：usage_logs / usage_hourly 行结构。
+// 日志统计：usage_logs / usage_hourly 行结构。
 // 仅追加到文件末尾，不改动任何既有内容。
 // ===========================================================================
 
 /// usage_logs 明细行（与 migrations/0003_logging.sql 表结构全字段对齐）。
-/// NUMERIC → `rust_decimal::Decimal`，JSONB → `serde_json::Value`；仅 M4-B 查询侧使用。
+/// NUMERIC → `rust_decimal::Decimal`，JSONB → `serde_json::Value`；仅查询侧使用。
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct UsageLogRow {
     pub id: i64,
@@ -393,7 +393,7 @@ pub struct UsageLogRow {
     pub ts: chrono::DateTime<chrono::Utc>,
     pub key_id: Option<Uuid>,
     pub model: String,
-    /// 客户端原始入口模型（M10.1；经别名解析时与 model 不同，未走别名为 NULL）
+    /// 客户端原始入口模型（经别名解析时与 model 不同，未走别名为 NULL）
     pub requested_model: Option<String>,
     /// 上游实际使用的模型名（override_model 生效且与 model 不同时记录；NULL=与 model 相同。计价修复）
     pub upstream_model: Option<String>,
@@ -430,12 +430,12 @@ pub struct UsageLogRow {
     pub usage_raw: Option<serde_json::Value>,
     #[sqlx(default)]
     pub debug_payload: Option<serde_json::Value>,
-    /// 白名单请求头摘要（M14.3；仅 user-agent 等调试头，绝不含敏感头；旧行为 NULL）
+    /// 白名单请求头摘要（仅 user-agent 等调试头，绝不含敏感头；旧行为 NULL）
     #[sqlx(default)]
     pub request_headers: Option<serde_json::Value>,
 }
 
-/// price_rules 行（M5；PLAN §6。dimension_key 为 dimensions 归一化串，参与唯一键）。
+/// price_rules 行（。dimension_key 为 dimensions 归一化串，参与唯一键）。
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct PriceRuleRow {
     pub id: Uuid,
@@ -469,7 +469,7 @@ pub struct FxRateRow {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// media_tasks 行（M6；PLAN §6。异步图片任务 + 计费幂等）。
+/// media_tasks 行（。异步图片任务 + 计费幂等）。
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct MediaTaskRow {
     pub id: Uuid,

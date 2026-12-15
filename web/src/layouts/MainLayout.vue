@@ -144,7 +144,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
-// M20 信息架构：4 个模块平铺，菜单项与路由表同源（router/index.ts 的 meta.title/icon）
+//  信息架构：4 个模块平铺，菜单项与路由表同源（router/index.ts 的 meta.title/icon）
 interface MenuItem {
   path: string
   title: string

@@ -232,10 +232,6 @@ const settingsSourceText = computed(() => {
     .join(' · ')
 })
 
-/**
- * 秒级运行时长人性化。@/utils/format 无等价函数（fmtDur 按毫秒、fmtInt 仅千分位），故保留本地实现。
- */
-
 async function loadStatus() {
   if (statusLoading.value) return // 防连点
   statusLoading.value = true

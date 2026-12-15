@@ -140,7 +140,7 @@ pub fn is_fresh(snapshot: &serde_json::Value, ttl_secs: i64) -> bool {
 pub async fn store(db: &PgPool, upstream_id: Uuid, snapshot: &serde_json::Value) {
     let res = sqlx::query(
         "UPDATE upstreams SET extra = jsonb_set(coalesce(extra, '{}'::jsonb), '{quota}', $2::jsonb, \
-         true) WHERE id = $1",
+         true), updated_at = now() WHERE id = $1",
     )
     .bind(upstream_id)
     .bind(snapshot)
@@ -180,9 +180,12 @@ pub fn capture_codex_headers(state: &AppState, upstream_id: Uuid, headers: &Head
             return;
         }
     }
+    let cache_snap = snap.clone();
     tokio::spawn(async move {
         store(&db, upstream_id, &snap).await;
     });
+    // 同步更新内存快照，避免后台渠道列表的额度摘要长期陈旧。
+    state.cache.update_upstream_quota(upstream_id, cache_snap);
 }
 
 /// 侧面节流表：per-upstream 最近一次写入时间戳 + 内容指纹（仅用于减少无谓 UPDATE）。

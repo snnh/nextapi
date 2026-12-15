@@ -183,7 +183,7 @@ async fn login(
     Json(body): Json<LoginReq>,
 ) -> ApiResult<Response> {
     // 1. 防爆破：来源 IP 预检 + username 失败桶
-    // M15：审计 IP 结合 TCP 对端（ConnectInfo）判定——仅对端命中 trusted_proxies
+    // 审计 IP 结合 TCP 对端（ConnectInfo）判定——仅对端命中 trusted_proxies
     // 时才解析转发头，否则一律使用对端 IP（转发头视为可伪造，直接忽略）。
     let peer_ip = peer.as_ref().map(|Extension(c)| c.0.ip());
     let ip = client_ip(&state, &headers, peer_ip);
@@ -269,7 +269,7 @@ async fn login(
             .and_then(|b32| totp::secret_from_base32(&b32));
         let now = Utc::now().timestamp().max(0) as u64;
         let step = secret.as_deref().and_then(|s| totp::verify(s, &code, now));
-        // 防重放（RFC 6238 §5.2）：命中步必须大于上次消费步，且原子占用——
+        // 防重放（RFC 6238）：命中步必须大于上次消费步，且原子占用——
         // 并发/重放同码只会有一个请求把 last_totp_step 推进成功。
         let consumed = match step {
             Some(st) => {
@@ -383,7 +383,7 @@ async fn change_password(
     sensitive_rate_check(&state, &username)?;
     let ip = client_ip(&state, &headers, peer.map(|Extension(c)| c.0.ip()));
 
-    // 强度校验（review P4）：≥8 字符且不得与旧密码相同（避免误操作/弱口令）
+    // 强度校验：≥8 字符且不得与旧密码相同（避免误操作/弱口令）
     if body.new_password.chars().count() < 8 {
         return Err(ApiError::bad_request("新密码至少 8 个字符"));
     }
@@ -469,7 +469,7 @@ async fn totp_status(
 /// 机密仅本次展示；已启用时须先禁用才能重新设置。
 #[derive(Debug, Deserialize)]
 struct TotpSetupReq {
-    /// 当前密码——setup 可覆盖 pending 机密，必须验密防持会话者锁死管理员（发布审阅 M5）。
+    /// 当前密码——setup 可覆盖 pending 机密，必须验密防持会话者锁死管理员。
     password: String,
 }
 
@@ -556,7 +556,7 @@ async fn totp_enable(
     )?;
     let now = Utc::now().timestamp().max(0) as u64;
     let step = totp::verify(&secret, &body.code, now).ok_or(ApiError::TotpInvalid)?;
-    // 启用即吊销全部会话（session_version+1，与改密一致，发布审阅 M4）——
+    // 启用即吊销全部会话（session_version+1，与改密一致）——
     // 当前会话的旧 token 也失效，前端启用成功后跳回登录页重新登录。
     sqlx::query(
         "UPDATE admin_users SET totp_enabled = true, last_totp_step = $2,          session_version = session_version + 1 WHERE username = $1",
@@ -652,7 +652,7 @@ async fn totp_disable(
 }
 
 /// 敏感端点（改密/TOTP 管理）限速：与登录共用滑窗限速器，
-/// 键加 `sens:` 前缀隔离——防持会话者爆破旧密码/验证码（发布审阅 M5）。
+/// 键加 `sens:` 前缀隔离——防持会话者爆破旧密码/验证码。
 fn sensitive_rate_check(state: &AppState, username: &str) -> ApiResult<()> {
     let limit = state.hot.load().gateway.admin_login_rate_limit_per_min;
     if !login_rate_limiter().check(&format!("sens:{username}"), limit) {
@@ -744,7 +744,7 @@ fn should_precheck_login_ip(peer: Option<IpAddr>, trusted_proxies: &[String]) ->
     !crate::netguard::is_internal_ip(peer)
 }
 
-/// 审计用客户端 IP：读取 trusted_proxies 配置并结合 TCP 对端解析（M15）。
+/// 审计用客户端 IP：读取 trusted_proxies 配置并结合 TCP 对端解析。
 /// `peer` 来自 `ConnectInfo<SocketAddr>`（由 main.rs 的
 /// `into_make_service_with_connect_info` 注入每个请求的扩展）。
 fn client_ip(state: &AppState, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
@@ -781,7 +781,7 @@ pub async fn require_admin(
 }
 
 // ---------------------------------------------------------------------------
-// M15：可信代理核心修复——真实客户端 IP 解析
+// 可信代理核心修复——真实客户端 IP 解析
 // ---------------------------------------------------------------------------
 
 /// 解析后的可信代理网段。裸 IP 视为 /32（IPv4）或 /128（IPv6）。
@@ -836,7 +836,7 @@ fn ip_in_trusted(ip: &IpAddr, nets: &[TrustedNet]) -> bool {
     })
 }
 
-/// M15 §6.5 诊断：返回解析后的客户端 IP 与「TCP 对端是否命中 trusted_proxies」。
+///   诊断：返回解析后的客户端 IP 与「TCP 对端是否命中 trusted_proxies」。
 /// 供 `/api/system/diagnostics` 展示转发头是否被采信（不返回任何敏感信息）。
 pub(crate) fn diagnose_client_ip(
     headers: &HeaderMap,
@@ -851,7 +851,7 @@ pub(crate) fn diagnose_client_ip(
     )
 }
 
-/// M15 核心：结合 TCP 对端（ConnectInfo）与 trusted_proxies 判定真实客户端 IP。
+///  核心：结合 TCP 对端（ConnectInfo）与 trusted_proxies 判定真实客户端 IP。
 ///
 /// 安全语义（X-Forwarded-For/X-Real-IP 均可由直连客户端伪造）：
 /// - 无对端信息（不应发生：ConnectInfo 由 serve 注入）→ 不信任转发头，返回 None；
@@ -1008,7 +1008,7 @@ pub async fn require_cookie_csrf(req: Request, next: Next) -> Result<Response, A
 /// 不会把会话发到明文链路；反向代理应正确设置该头。
 fn request_is_https(headers: &HeaderMap, peer: Option<IpAddr>, trusted_proxies: &[String]) -> bool {
     // 只有 TCP 对端命中 trusted_proxies 时才采信转发协议头；直连客户端可以
-    // 伪造 X-Forwarded-Proto，不能据此决定 Secure（M15 与客户端 IP 同语义）。
+    // 伪造 X-Forwarded-Proto，不能据此决定 Secure（与客户端 IP 同语义）。
     let nets = parse_trusted_nets(trusted_proxies);
     if !peer.is_some_and(|ip| ip_in_trusted(&ip, &nets)) {
         return false;
@@ -1115,7 +1115,7 @@ fn hash_password(password: &str, memory_kib: u32) -> anyhow::Result<String> {
 }
 
 /// 内存滑动窗口限速器：`username -> (最近请求时间戳队列, 最近活动时间)`。
-/// 条目设上限并闲置淘汰，防随机用户名无界增长（review P4）。
+/// 条目设上限并闲置淘汰，防随机用户名无界增长。
 struct LoginRateLimiter(Mutex<HashMap<String, RateEntry>>);
 
 struct RateEntry {
@@ -1287,7 +1287,7 @@ mod tests {
 
     #[test]
     fn evicts_idle_rate_entries() {
-        // review P4：限速器条目闲置淘汰（防随机用户名无界增长）
+        // 限速器条目闲置淘汰（防随机用户名无界增长）
         let now = Instant::now();
         let idle = Duration::from_secs(IDLE_EVICT_SECS);
         let mut map = HashMap::new();
@@ -1307,7 +1307,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // M15：可信代理核心修复——客户端 IP 解析单测
+    // 可信代理核心修复——客户端 IP 解析单测
     // ------------------------------------------------------------------
 
     /// 便捷构造：字符串切片 → Vec<String> 配置。
@@ -1354,7 +1354,7 @@ mod tests {
 
     #[test]
     fn resolve_ip_empty_trusted_uses_peer() {
-        // M15：trusted_proxies 为空 → 不信任转发头，审计 IP = TCP 对端
+        // trusted_proxies 为空 → 不信任转发头，审计 IP = TCP 对端
         let mut h = HeaderMap::new();
         h.insert("x-forwarded-for", "1.2.3.4".parse().unwrap());
         h.insert("x-real-ip", "5.6.7.8".parse().unwrap());
@@ -1366,7 +1366,7 @@ mod tests {
 
     #[test]
     fn resolve_ip_untrusted_peer_ignores_forward_headers() {
-        // M15：对端不在可信网段（如客户端直连伪造 XFF）→ 一律用对端 IP
+        // 对端不在可信网段（如客户端直连伪造 XFF）→ 一律用对端 IP
         let trusted = cfgs(&["10.0.0.0/8"]);
         let mut h = HeaderMap::new();
         h.insert("x-forwarded-for", "1.2.3.4".parse().unwrap());

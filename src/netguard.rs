@@ -1,4 +1,4 @@
-//! 出站立刻校验（SSRF 防护，M11 抽取共享）：
+//! 出站立刻校验（SSRF 防护， 抽取共享）：
 //! - 仅 https；host 为 IP 时禁内网段（含 CGNAT/NAT64/链路本地/ULA/回环）；
 //! - localhost/.local/.internal 等内网域名拒绝；域名 DNS 解析后逐 IP 复核
 //!   （任一内网即拒，解析失败也拒——宁可失败不可盲发）；
@@ -12,7 +12,7 @@ use crate::error::{ApiError, ApiResult};
 
 /// SSRF 校验：URL 合法性 + 协议 + 内网地址/域名 + DNS 复核。
 /// 返回复核通过的 IP 列表——调用方应据此钉住连接解析（resolve_to），
-/// 否则复核与实际建连两次解析结果可不同（DNS rebinding TOCTOU，发布审阅 M1）。
+/// 否则复核与实际建连两次解析结果可不同（DNS rebinding TOCTOU）。
 pub async fn check_outbound_url(url: &str) -> ApiResult<Vec<std::net::IpAddr>> {
     let parsed =
         reqwest::Url::parse(url).map_err(|e| ApiError::bad_request(format!("URL 非法: {e}")))?;
@@ -128,7 +128,7 @@ pub fn onetime_client(timeout_secs: u64) -> ApiResult<reqwest::Client> {
         .map_err(|e| ApiError::internal(format!("出站客户端构建失败: {e}")))
 }
 
-/// 按代理矩阵构建一次性 client（M11 从 pricing 抽取共享）：
+/// 按代理矩阵构建一次性 client（从 pricing 抽取共享）：
 /// use_proxy=true 时 proxy_id 取值顺序为业务配置 proxy_id → 全局 proxy.default_proxy_id；
 /// 目标命中 no_proxy 并集（全局 + 代理自身）则直连；代理不存在/已禁用 → 直连。
 /// 构建失败返回错误，绝不降级成「未钉住 DNS / 允许重定向」的默认 client。
@@ -241,7 +241,7 @@ pub async fn fetch_limited(
         .map(|s| s.split(';').next().unwrap_or("").trim().to_string())
         .filter(|s| !s.is_empty());
     // 流式读取逐 chunk 计量，超限即中断——不能 bytes() 全量入内存后再判
-    // （content-length 可伪造/缺失，全量缓冲 + 解压炸弹会打爆内存，发布审阅 H2）。
+    // （content-length 可伪造/缺失，全量缓冲 + 解压炸弹会打爆内存）。
     let mut stream = resp.bytes_stream();
     let mut buf = Vec::new();
     loop {

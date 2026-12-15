@@ -379,10 +379,15 @@ async fn list_models_live(
     )
     .fetch_all(&state.db)
     .await?;
-    let mark: std::collections::HashMap<String, (Uuid, Option<String>)> = routes
-        .into_iter()
-        .map(|r| (r.model_pattern, (r.upstream_id, r.managed_by)))
-        .collect();
+    // 同一 pattern 允许存在于多个上游（手动路由无唯一约束），因此按 pattern 保留全部目标，
+    // 判定时优先匹配当前上游，其次任意托管/手动项。
+    let mut mark: std::collections::HashMap<String, Vec<(Uuid, Option<String>)>> =
+        std::collections::HashMap::new();
+    for r in routes {
+        mark.entry(r.model_pattern)
+            .or_default()
+            .push((r.upstream_id, r.managed_by));
+    }
 
     let items: Vec<serde_json::Value> = models
         .iter()
@@ -391,14 +396,16 @@ async fn list_models_live(
                 "excluded"
             } else {
                 match mark.get(m) {
-                    Some((uid, mb)) if *uid == id => {
-                        if mb.as_deref() == Some("auto") {
-                            "routed_auto"
-                        } else {
-                            "routed_manual"
+                    Some(list) => match list.iter().find(|(uid, _)| *uid == id) {
+                        Some((_, mb)) => {
+                            if mb.as_deref() == Some("auto") {
+                                "routed_auto"
+                            } else {
+                                "routed_manual"
+                            }
                         }
-                    }
-                    Some(_) => "routed_other",
+                        None => "routed_other",
+                    },
                     None => "new",
                 }
             };

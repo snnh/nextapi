@@ -1,6 +1,6 @@
-//! 计价引擎（PLAN §5.6：只统计不扣费）。契约 contracts/m5-billing.md §3，M5-A 实现。
+//! 计价引擎（只统计不扣费）。
 //!
-//! 匹配语义（契约 §3 / PLAN §5.6）：
+//! 匹配语义：
 //! - 每个「有量」的 unit 独立计价（token_in/out、cache 两维、image、video_second）；
 //! - 同 unit 先精确 `dimension_key`，无则回落 ''；仍无 → 该 unit 跳过；
 //! - 同 (unit,currency,dimension_key) 多条按 priority 大 → sort_order 小 → created_at,id；
@@ -426,7 +426,7 @@ pub fn price_with_rules(
     }
 
     // 汇率缺失致单边成本不可得：对侧成本配额不累计（fail-open 面）。
-    // 显式告警保证可观测（发布审阅数据批 #5）；配额 fail-closed 需汇率恢复后
+    // 显式告警保证可观测；配额 fail-closed 需汇率恢复后
     // 由重放/后续事件自然收敛，不在请求路径阻断。
     if (has_cny || has_usd) && (!cny_obtained || !usd_obtained) {
         tracing::warn!(
@@ -463,7 +463,7 @@ pub fn effective_price_model(ev: &crate::logging::LogEvent) -> &str {
         .unwrap_or(ev.model.as_str())
 }
 
-/// 事件是否含计价用量（token 类 + 图片/视频维度）。M6：media 维度纳入判定。
+/// 事件是否含计价用量（token 类 + 图片/视频维度）。：media 维度纳入判定。
 fn has_usage(ev: &crate::logging::LogEvent) -> bool {
     ev.prompt_tokens.unwrap_or(0) > 0
         || ev.completion_tokens.unwrap_or(0) > 0
@@ -473,7 +473,7 @@ fn has_usage(ev: &crate::logging::LogEvent) -> bool {
         || ev.video_seconds.is_some()
 }
 
-/// 从事件构造计价输入。M6：填入图片/视频维度（media_tasks 已完成计价的事件由 price_batch 跳过）。
+/// 从事件构造计价输入。：填入图片/视频维度（media_tasks 已完成计价的事件由 price_batch 跳过）。
 fn input_from_event(ev: &crate::logging::LogEvent) -> PricingInput {
     PricingInput {
         at: ev.ts,
@@ -506,7 +506,7 @@ pub async fn price_batch(
     let mut pairs: Vec<(Uuid, String)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for ev in events.iter() {
-        // M6：media_tasks 由 poller 直接计价并落 usage_logs（pricing_source 已填），跳过防重复。
+        // media_tasks 由 poller 直接计价并落 usage_logs（pricing_source 已填），跳过防重复。
         if ev.status >= 400 || ev.pricing_source.is_some() || !has_usage(ev) {
             continue;
         }
@@ -549,7 +549,7 @@ pub async fn price_batch(
 
     let mut unpriced = 0u64;
     for ev in events.iter_mut() {
-        // M6：media_tasks 已计价事件（pricing_source 已填）跳过，防重复计价。
+        // media_tasks 已计价事件（pricing_source 已填）跳过，防重复计价。
         if ev.status >= 400 || ev.pricing_source.is_some() || !has_usage(ev) {
             continue;
         }
@@ -567,7 +567,7 @@ pub async fn price_batch(
         if !result.priced {
             unpriced += 1;
         }
-        // 回填计价字段（契约 §0）：priced → pricing_source='bound'；未定价保持全 NULL。
+        // 回填计价字段：priced → pricing_source='bound'；未定价保持全 NULL。
         ev.cost_cny = result.cost_cny;
         ev.cost_usd = result.cost_usd;
         ev.pricing_source = if result.priced {
@@ -614,7 +614,7 @@ pub async fn price_one(
 }
 
 // ---------------------------------------------------------------------------
-// 单测（契约 §3 末段 / §10）。
+// 单测。
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {
@@ -1085,7 +1085,7 @@ mod tests {
     }
 
     #[test]
-    /// P0 计价修复回归：缓存命中不重复计价。记账层已把 prompt_tokens 归一为
+    ///  计价修复回归：缓存命中不重复计价。记账层已把 prompt_tokens 归一为
     /// 「未缓存输入」（如 OpenAI input=8/cached=3 → prompt=5、cache_read=3），
     /// 故 token_in 用量必须为 5（而非全量 8），token_cache_read 单独计 3。
     fn cached_tokens_not_double_counted() {

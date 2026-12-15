@@ -1,6 +1,6 @@
 // ============================================================================
 // 系统设置：键说明字典（P-Settings 自建）
-// 依据 config.example.yaml 注释与 M8 契约 §4.9/§5。
+// 依据 config.example.yaml 注释整理。
 // key 为「点分全键」如 gateway.display_currency；未收录键展示兜底为 key 本身。
 //
 // 元数据结构：
@@ -147,14 +147,6 @@ export const SETTING_FIELDS: Record<string, SettingField> = {
     default: 128,
     help: 'WAL 单文件大小上限（MB）。仅启动时生效，改动需重启。',
   },
-  'gateway.log_wal_archive_tail_mb': {
-    label: 'WAL 归档尾部',
-    type: 'number',
-    min: 0,
-    unit: 'MB',
-    default: 64,
-    help: '尾部 N MB 全部写入并重放完成即归档。',
-  },
   'gateway.log_partition_days': {
     label: '日志分区天数',
     type: 'number',
@@ -162,22 +154,6 @@ export const SETTING_FIELDS: Record<string, SettingField> = {
     unit: '天',
     default: 30,
     help: 'usage_logs 每分区覆盖天数。首次建分区时固化到 app_meta，定时任务启动时读取；改此项仅对尚未建过分区的空库生效。',
-  },
-  'gateway.log_detail_retention_days': {
-    label: '明细保留天数',
-    type: 'number',
-    min: 0,
-    unit: '天',
-    default: 0,
-    help: '明细不自动清理；仅作手动清理默认 before（0=永久）。',
-  },
-  'gateway.log_aggregate_retention_days': {
-    label: '汇总保留天数',
-    type: 'number',
-    min: 0,
-    unit: '天',
-    default: 365,
-    help: '汇总表保留建议值，不自动删除（0=永久）。',
   },
   'gateway.log_debug_ttl_minutes': {
     label: 'Debug 最长时长',
@@ -516,7 +492,7 @@ export const SETTING_GROUPS: { prefix: string; title: string }[] = [
 ]
 
 /**
- * 网关运行参数的「场景分组」（M13 §4.8）：把 gateway.* 的日常运行参数按使用场景归纳
+ * 网关运行参数的「场景分组」：把 gateway.* 的日常运行参数按使用场景归纳
  * 为 5 张场景卡，避免网关全部参数一次性平铺。渲染顺序即数组顺序；已收录的
  * gateway.* 键必须全部落入其中（当前 SETTING_FIELDS 内全部 gateway.* 均覆盖）。
  *
@@ -560,10 +536,7 @@ export const SETTING_SCENARIOS: { id: string; title: string; desc: string; keys:
       'gateway.batch_insert_interval_ms',
       'gateway.log_wal_dir',
       'gateway.log_wal_file_max_mb',
-      'gateway.log_wal_archive_tail_mb',
       'gateway.log_partition_days',
-      'gateway.log_detail_retention_days',
-      'gateway.log_aggregate_retention_days',
       'gateway.log_debug_ttl_minutes',
     ],
   },

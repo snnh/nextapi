@@ -1,4 +1,4 @@
-// 常量表：协议/单位/币种等中英映射与选项（M8 契约冻结）
+// 常量表：协议/单位/币种等中英映射与选项（已冻结）
 import type { PriceUnit, ProtocolName, QuotaUnit, QuotaWindow } from '@/api/types'
 
 // —— 协议 ——
@@ -58,8 +58,6 @@ export const STAT_LABEL_TIPS = {
   requests: '区间内的请求总数',
   success: '状态码小于 400 的请求占比',
   tokens: '输入 + 输出 + 缓存读 + 缓存写，与配额口径一致',
-  cacheRead: '各协议已归一，OpenAI / Gemini 上游的缓存输入已拆分出来',
-  cacheHitRate: '缓存读 ÷ 输入侧合计（输入 + 缓存读 + 缓存写）',
   cost: '按所选币种折算；无定价规则的请求不计入',
 } as const
 

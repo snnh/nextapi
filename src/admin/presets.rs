@@ -1,4 +1,4 @@
-//! 供应商预设 API（/api/presets，PLAN §7.2）。契约 contracts/m7-presets.md。
+//! 供应商预设 API（/api/presets）。
 //!
 //! - `GET /api/presets`：返回全部预设（含 media_base_url）；
 //! - `POST /api/presets/{name}/provision`：body `{api_key, name?}`，api_key 空 → 400，
@@ -34,7 +34,7 @@ async fn list_presets(
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
-/// 预设 → 前端 JSON（纯函数，可单测；字段名是前端契约，勿改）。
+/// 预设 → 前端 JSON（纯函数，可单测；字段名是前端，勿改）。
 fn preset_json(p: &presets::Preset) -> serde_json::Value {
     // protocol_base_urls / workspace_domain.protocol_base_urls 均以对象（协议→URL）输出，
     // 前端直接展示/编辑
@@ -173,7 +173,7 @@ async fn provision_preset(
 mod tests {
     use super::*;
 
-    /// 预设 JSON 契约：前端依赖的字段名与 workspace_domain 结构（改名前先改前端）。
+    /// 预设 JSON：前端依赖的字段名与 workspace_domain 结构（改名前先改前端）。
     #[test]
     fn preset_json_contract() {
         let v = preset_json(presets::find("dashscope").unwrap());

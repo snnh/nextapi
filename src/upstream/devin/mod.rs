@@ -520,7 +520,7 @@ pub struct PkceStart {
     pub authorize_url: String,
 }
 
-/// 生成 CLI PKCE 授权会话（`.owc/devin-ref/RESEARCH.md` §4 实测参数）。
+/// 生成 CLI PKCE 授权会话（`.owc/devin-ref/RESEARCH.md`  实测参数）。
 pub fn pkce_start() -> PkceStart {
     use base64::Engine;
     use rand::Rng;

@@ -17,11 +17,12 @@ use axum::{
 use chrono::{DateTime, Utc};
 use rand::RngExt;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
 
+use super::deserialize_present;
 use crate::auth::{self, AdminUsername};
 use crate::entities::ApiKeyRow;
 use crate::error::{ApiError, ApiResult};
@@ -32,17 +33,6 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/", get(list_keys).post(create_key))
         .route("/{id}", put(update_key).delete(delete_key))
         .route("/{id}/rotate", post(rotate_key))
-}
-
-/// 把「字段存在」与「字段值为 null」区分开：用于更新接口的显式清空语义。
-/// `serde` 默认把 `Option<Option<T>>` 的 null 解析成外层 None，无法区分
-/// 「没传」与「传了 null」；这里在字段存在时统一包成 Some(...)。
-fn deserialize_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    T::deserialize(deserializer).map(Some)
 }
 
 /// 创建 Key 请求体。
@@ -77,8 +67,9 @@ struct CreateKeyReq {
 /// 更新 Key 请求体（全字段 Option；可空字段用 Option<Option<T>> 表达「显式置空」）。
 #[derive(Debug, Deserialize)]
 struct UpdateKeyReq {
-    #[serde(default)]
-    name: Option<String>,
+    /// 显式 null 视为清空名称，不再静默保留旧值。
+    #[serde(default, deserialize_with = "deserialize_present")]
+    name: Option<Option<String>>,
     #[serde(default)]
     enabled: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_present")]
@@ -211,7 +202,11 @@ async fn update_key(
     let existing = fetch_key(&state, id).await?;
 
     // 合并出新值（未传沿用旧值；显式 null 仅针对可空字段 = 清空）
-    let name = body.name.unwrap_or(existing.name.clone());
+    let name = match body.name {
+        Some(Some(v)) => v,
+        Some(None) => String::new(),
+        None => existing.name.clone(),
+    };
     let enabled = body.enabled.unwrap_or(existing.enabled);
     let models = body.models.unwrap_or_else(|| existing.models.clone());
     let rpm = body.rpm.unwrap_or(existing.rpm);
@@ -308,7 +303,7 @@ async fn delete_key(
         return Err(ApiError::NotFound);
     }
 
-    // 清理内存中该 Key 的限流窗口与用量判定缓存（review P3）
+    // 清理内存中该 Key 的限流窗口与用量判定缓存
     state.limiter.remove_key(id);
     state.quota_cache.remove(id);
 
@@ -403,7 +398,7 @@ fn validate_quota(unit: Option<&str>, window: Option<&str>) -> Result<(), ApiErr
     Ok(())
 }
 
-/// Key 字段边界校验（review P2）：数值非负且不超上限、字符串/数组长度上限，
+/// Key 字段边界校验：数值非负且不超上限、字符串/数组长度上限，
 /// 防止负数 quota_limit 全量阻断与存储膨胀。
 fn validate_key_limits(
     name: &str,
@@ -419,9 +414,7 @@ fn validate_key_limits(
     const MAX_ITEM_LEN: usize = 255;
     const MAX_PASSTHROUGH: usize = 200;
 
-    if name.trim().is_empty() {
-        return Err(ApiError::bad_request("name 不能为空"));
-    }
+    // name 允许留空（列表展示按前缀/未命名处理），仅限制长度。
     if name.chars().count() > MAX_NAME {
         return Err(ApiError::bad_request(format!(
             "name 不能超过 {MAX_NAME} 字符"

@@ -1,7 +1,7 @@
 //! 协议层：IR + 四协议适配器 + SSE + 错误体翻译。
 //!
 //! 双向转换均走 IR（N→1→N），避免 N×M 适配器爆炸。
-//! 无法映射能力三级策略（§4.3）：直接映射 → 降级（记 ConvCtx + X-NextAPI-Degraded）→ 扩展透传。
+//! 无法映射能力三级策略：直接映射 → 降级（记 ConvCtx + X-NextAPI-Degraded）→ 扩展透传。
 
 pub mod anthropic;
 pub mod chat;
@@ -207,7 +207,7 @@ pub fn chunk_from_ir(
     }
 }
 
-/// 流传输中断（上游连接错误等）：尽力补发协议内「失败终止帧」（发布审阅 L11）——
+/// 流传输中断（上游连接错误等）：尽力补发协议内「失败终止帧」——
 /// Responses → response.failed；Anthropic → message_delta(null stop_reason)+message_stop；
 /// Chat/Gemini → 常规终止（[DONE] / 工具冲刷）。客户端据此区分「失败」与「截断」。
 pub fn stream_fail_end(
@@ -247,7 +247,7 @@ pub fn stream_end(
 
 #[cfg(test)]
 mod cross_protocol_tests {
-    //! 跨协议转换矩阵（review C-P2-3）：IR 枢轴 N→1→N 的文本/工具双向断言。
+    //! 跨协议转换矩阵：IR 枢轴 N→1→N 的文本/工具双向断言。
     use super::*;
     use serde_json::json;
 

@@ -1,7 +1,6 @@
-//! WAL 兜底（PLAN §5.5：JSONL + CRC，单文件上限滚动，重放成功后归档 24h）。
-//! 契约 contracts/m4-logging.md §4，M4-A 实现。
+//! WAL 兜底（JSONL + CRC，单文件上限滚动，重放成功后归档 24h）。
 //!
-//! 活跃文件判定（review P5 修正）：归档经 WalWriter::archive_if_inactive 在 append 同一把
+//! 活跃文件判定：归档经 WalWriter::archive_if_inactive 在 append 同一把
 //! 写锁内原子判定（cur_path 非活跃 + 长度未变才改名），不再用 mtime 最新启发式——
 //! 启动重放时本进程尚无活跃文件，旧文件全部可归档，避免崩溃残留文件被每轮重放却
 //! 永不归档；同时杜绝「读后并发追加的字节被归档滞留」的丢日志竞态。
@@ -49,6 +48,7 @@ impl WalWriter {
     }
 
     /// 追加一批（必要时滚动新文件；建目录/写失败 → Err，调用方计数告警）。
+    /// 编码可异步进行，落盘（含 fsync）放到阻塞线程池，避免拖住 tokio worker。
     pub async fn append(&self, events: &[LogEvent]) -> ApiResult<()> {
         if events.is_empty() {
             return Ok(());
@@ -59,8 +59,14 @@ impl WalWriter {
             buf.push_str(&encode_line(ev));
             buf.push('\n');
         }
-        let data_len = buf.len() as u64;
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.append_encoded(&buf))
+            .await
+            .map_err(|e| ApiError::internal(format!("WAL 写入任务失败: {e}")))?
+    }
 
+    fn append_encoded(&self, buf: &str) -> ApiResult<()> {
+        let data_len = buf.len() as u64;
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if let Err(e) = std::fs::create_dir_all(&self.dir) {
             return Err(ApiError::internal(e));
@@ -141,15 +147,19 @@ fn should_roll(cur_size: u64, incoming: u64, max_bytes: u64) -> bool {
 
 /// 将数据写入（追加到）指定文件；失败返回 Err。
 fn write_all(path: &Path, data: &[u8]) -> ApiResult<()> {
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(ApiError::internal)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // WAL 含请求头与脱敏后的 debug 载荷，仅服务账号可读。
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path).map_err(ApiError::internal)?;
     f.write_all(data).map_err(ApiError::internal)?;
     f.flush().map_err(ApiError::internal)?;
     // fsync：flush 只到 page cache，主机掉电会丢尾字节——WAL 的定位就是
-    // 崩溃兜底，必须落盘（发布审阅数据批 #4c；该路径低频，开销可接受）。
+    // 崩溃兜底，必须落盘（该路径低频，开销可接受）。
     f.sync_all().map_err(ApiError::internal)?;
     Ok(())
 }
@@ -251,7 +261,7 @@ fn cleanup_archived(dir: &Path) {
 /// 删除 mtime 超过 24h 的 *.archived。返回 (回放事件数, 归档文件数)。
 ///
 /// `wal` 为本进程的写入器：启动重放时其尚无活跃文件（内部 None），旧文件全部可归档，
-/// 修正此前 mtime 最新启发式导致崩溃残留文件永不归档、每轮空转重放的问题（review P5）。
+/// 修正此前 mtime 最新启发式导致崩溃残留文件永不归档、每轮空转重放的问题。
 pub async fn replay_and_archive(
     dir: &Path,
     pool: &sqlx::PgPool,
@@ -292,7 +302,7 @@ async fn replay_wal_file(
     billing_tz: &str,
     fx_stale_max_minutes: u64,
 ) -> ApiResult<(u64, bool)> {
-    let events = match decode_file(f) {
+    let mut events = match decode_file(f) {
         Ok(ev) => ev,
         Err(e) => {
             tracing::warn!(path = %f.display(), "WAL 读取失败，跳过: {e}");
@@ -303,9 +313,10 @@ async fn replay_wal_file(
         return Ok((0, true));
     }
     let mut replayed = 0u64;
-    for chunk in events.chunks(BATCH_MAX) {
+    for chunk in events.chunks_mut(BATCH_MAX) {
+        let chunk_len = chunk.len() as u64;
         match crate::logging::insert_batch(pool, chunk, billing_tz, fx_stale_max_minutes).await {
-            Ok(_) => replayed += chunk.len() as u64,
+            Ok(_) => replayed += chunk_len,
             Err(e) => {
                 tracing::warn!(path = %f.display(), "WAL 重放写库失败，保留文件: {e}");
                 return Ok((replayed, false));
@@ -346,19 +357,19 @@ mod tests {
             degraded: false,
             usage_raw: None,
             debug_payload: None,
-            // M5 计价字段（测试里恒 None）。
+            //  计价字段（测试里恒 None）。
             cost_cny: None,
             cost_usd: None,
             pricing_source: None,
             price_used: None,
             fx_snapshot: None,
-            // M6 媒体字段（测试里恒 None）。
+            //  媒体字段（测试里恒 None）。
             images: None,
             image_size: None,
             video_seconds: None,
             video_resolution: None,
             video_task_type: None,
-            // M14.3 白名单请求头摘要（测试里恒 None）。
+            //  白名单请求头摘要（测试里恒 None）。
             request_headers: None,
         }
     }

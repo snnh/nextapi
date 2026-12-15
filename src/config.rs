@@ -69,7 +69,7 @@ pub struct ServerCfg {
     /// 调试模式：放宽启动检查。仅本地开发使用。
     pub debug: bool,
     /// 可信反向代理 CIDR/裸 IP；为空或 TCP 对端不在列表内时不信任
-    /// X-Forwarded-For/X-Real-IP（M15：按 ConnectInfo 对端判定）。
+    /// X-Forwarded-For/X-Real-IP（按 ConnectInfo 对端判定）。
     pub trusted_proxies: Vec<String>,
     /// 允许跨域访问 API 的来源（精确匹配，如 `https://console.example.com`）。
     /// 为空表示不启用 CORS（默认同源部署）。可用环境变量
@@ -131,14 +131,8 @@ pub struct GatewayCfg {
     pub log_queue_capacity: usize,
     pub log_wal_dir: String,
     pub log_wal_file_max_mb: u64,
-    /// 尾部 N MB 全部写入并重放完成即归档
-    pub log_wal_archive_tail_mb: u64,
     /// usage_logs 每分区覆盖天数
     pub log_partition_days: u32,
-    /// 明细不自动清理；仅作手动清理默认 before（0=永久）
-    pub log_detail_retention_days: u32,
-    /// 汇总表保留建议值，不自动删除（0=永久）
-    pub log_aggregate_retention_days: u32,
     /// 按 Key debug 模式最长开启时长（分钟），到时自动关闭
     pub log_debug_ttl_minutes: u64,
     /// 登录接口防爆破限速（次/分钟）
@@ -155,7 +149,7 @@ pub struct GatewayCfg {
     pub quota_check_cache_secs: u64,
     /// block=429 硬阻断 | warn=仅日志告警
     pub quota_exceed_action: String,
-    /// M11.3 Key 级粘性路由：同 Key 同模型固定落到同优先级组内最近成功的上游
+    ///  Key 级粘性路由：同 Key 同模型固定落到同优先级组内最近成功的上游
     /// （便于利用上游缓存）；pinned 上游不可用（禁用/熔断/缺能力）自动回落加权随机。
     pub sticky_routing: bool,
     /// 渠道自动禁用（熔断）总开关：**默认 false**（不自动禁用任何渠道，失败只记日志并照常
@@ -186,10 +180,7 @@ impl Default for GatewayCfg {
             log_queue_capacity: 10_000,
             log_wal_dir: "/data/wal".into(),
             log_wal_file_max_mb: 128,
-            log_wal_archive_tail_mb: 64,
             log_partition_days: 30,
-            log_detail_retention_days: 0,
-            log_aggregate_retention_days: 365,
             log_debug_ttl_minutes: 60,
             admin_login_rate_limit_per_min: 10,
             admin_login_expire_minutes: 1440,

@@ -1,4 +1,4 @@
-//! M8：管理后台前端静态资源内嵌（rust-embed）。
+//! 管理后台前端静态资源内嵌（rust-embed）。
 //!
 //! 构建前置：`cd web && npm install && npm run build` 产出 `web/dist` 后，
 //! `cargo build` 才能通过（rust-embed 编译期读取该目录；目录缺失会编译失败）。
@@ -55,7 +55,7 @@ fn json_404() -> Response {
         .into_response()
 }
 
-/// 部署前缀（M15 §6.4 子路径部署）：优先 `X-Forwarded-Prefix`（反代剥离前缀时的唯一可靠来源），
+/// 部署前缀（子路径部署）：优先 `X-Forwarded-Prefix`（反代剥离前缀时的唯一可靠来源），
 /// 否则回退根路径。始终以 "/" 开头与结尾；仅接受路径安全字符，避免注入 HTML。
 pub(crate) fn deployment_prefix(headers: &HeaderMap) -> String {
     let Some(raw) = headers
@@ -143,7 +143,7 @@ pub async fn spa_fallback(uri: Uri, method: Method, headers: HeaderMap) -> Respo
     // 子路径反代可能保留前缀（proxy_pass 无尾斜杠）——先剥离再匹配资源与 API 前缀
     let inner = strip_prefix(path, &prefix);
     // API / 网关前缀未匹配 → JSON 404，绝不回退 index.html。
-    // 前缀比较大小写不敏感并覆盖无尾斜杠形态（/api、/API/xxx，review P2-11）。
+    // 前缀比较大小写不敏感并覆盖无尾斜杠形态（/api、/API/xxx）。
     let lower = inner.to_ascii_lowercase();
     if lower.starts_with("/api")
         || lower.starts_with("/v1")

@@ -20,7 +20,7 @@
 
 ---
 
-NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+ PostgreSQL，UI为Vue 3 管理后台通过 `rust-embed` 直接打进单个二进制。
+NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+ PostgreSQL，管理后台使用 Vue 3，通过 `rust-embed` 直接打进单个二进制。
 
 客户端用 OpenAI（Chat Completions / Responses）、Anthropic Messages 或 Gemini 任一协议接入，网关按配置转发给不同上游。
 
@@ -79,7 +79,9 @@ NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+
 cp config.example.yaml config.yaml
 
 # 建议写进 .env 固定下来
+# POSTGRES_PASSWORD 为数据库密码（必填）
 # NEXTAPI_SECRET_KEY 用于加密库里的上游 Key，更换后旧凭证将无法解密
+export POSTGRES_PASSWORD=$(openssl rand -hex 24)
 export NEXTAPI_SECRET_KEY=$(openssl rand -base64 48)
 export NEXTAPI_ADMIN_JWT_SECRET=$(openssl rand -base64 48)
 

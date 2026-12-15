@@ -302,7 +302,8 @@ async function submit() {
           await pricingApi.update(u.existingId, body)
           updated++
         } else {
-          await pricingApi.create(body)
+          const createdRule = await pricingApi.create(body)
+          u.existingId = createdRule.id
           created++
         }
       } else if (u.existingId) {

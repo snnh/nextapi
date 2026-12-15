@@ -918,6 +918,7 @@ function toRouteItem(row: RouteRow): RouteItem {
     retry_status_codes: row.retry_status_codes ?? [...DEFAULT_RETRY_CODES],
     lock_upstream: row.lock_upstream ?? false,
     sort_order: row.sort_order ?? 0,
+    managed_by: row.managed_by ?? null,
   }
 }
 

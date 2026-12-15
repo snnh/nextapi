@@ -53,7 +53,7 @@ pub fn code_at(secret: &[u8], step: u64) -> String {
 
 /// 校验用户输入的 TOTP 码（容忍 ±WINDOW 步；空/非数字直接失败）。
 /// 通过时返回命中的时间步——调用方应持久化并拒绝 step ≤ 上次的码（防重放，
-/// RFC 6238 §5.2：同一 OTP 不得被接受第二次）。
+/// RFC 6238：同一 OTP 不得被接受第二次）。
 pub fn verify(secret: &[u8], code: &str, now_unix: u64) -> Option<i64> {
     let code = code.trim();
     if code.len() != CODE_DIGITS as usize || !code.bytes().all(|b| b.is_ascii_digit()) {
