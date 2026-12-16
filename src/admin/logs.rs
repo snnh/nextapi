@@ -16,11 +16,13 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use std::sync::Arc;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::auth::{self, AdminUsername};
@@ -241,60 +243,112 @@ async fn list_logs(
 }
 
 /// GET /api/logs/export.csv：同过滤，上限 100 000 行，超出截断并追加注释行。
+///
+/// 通过有界 channel 将数据库流式结果分块输出为 HTTP body，避免把 10 万行 CSV
+/// 拼成一个大 String 后才开始响应（显著降低内存峰值与首字节延迟）。
 async fn export_csv(
     State(state): State<Arc<AppState>>,
     _admin: AdminUsername,
     Query(q): Query<LogQuery>,
 ) -> ApiResult<Response> {
     const LIMIT: usize = 100_000;
+    const CHUNK: usize = 64 * 1024;
 
     let tz = state.hot.load().gateway.billing_timezone.clone();
     let f = build_log_filter(&q, &tz)?;
-
-    let mut tx = state.db.begin().await?;
-    sqlx::query("SET LOCAL statement_timeout = '31s'")
-        .execute(&mut *tx)
-        .await?;
-    // 多查一行以判断是否截断；逐行流式读取并写入字符串，不再把 10 万行整体放进 Vec。
-    let mut qb =
-        QueryBuilder::<Postgres>::new(format!("SELECT {LOG_LIST_COLS} FROM usage_logs WHERE"));
-    push_log_where(&mut qb, &f);
-    qb.push(" ORDER BY ts DESC, id DESC LIMIT ")
-        .push_bind(LIMIT as i64 + 1);
-
     let snap = state.cache.snapshot();
-    let idx = NameIndex::new(&snap);
-    let mut out = String::new();
-    out.push_str(
-        "request_id,ts,key_name,model,upstream_model,upstream_name,protocol_in,protocol_out,convert_mode,stream,\
-         status,prompt_tokens,completion_tokens,cache_read_tokens,cache_write_tokens,latency_ms,\
-         ttfb_ms,retry_count,degraded,cost_cny,cost_usd,error",
-    );
-    let mut count: usize = 0;
-    let mut truncated = false;
-    {
-        let query = qb.build_query_as::<UsageLogRow>();
-        with_log_timeout::<_, _, sqlx::Error>(async {
-            let mut stream = query.fetch(&mut *tx);
-            while let Some(row) = stream.try_next().await? {
-                if count >= LIMIT {
-                    truncated = true;
-                    break;
-                }
-                out.push('\n');
-                out.push_str(&csv_record(&row, &idx));
-                count += 1;
-            }
-            Ok(())
-        })
-        .await??;
-    }
-    let _ = tx.rollback().await;
-    if truncated {
-        out.push_str("\n# truncated at 100000");
-    }
+    let pool = state.db.clone();
+    let (tx_ch, mut rx) = mpsc::channel::<Result<String, String>>(8);
 
-    Ok(csv_response(out))
+    tokio::spawn(async move {
+        let run = async {
+            let mut db_tx = pool.begin().await.map_err(|e| e.to_string())?;
+            sqlx::query("SET LOCAL statement_timeout = '31s'")
+                .execute(&mut *db_tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut qb = QueryBuilder::<Postgres>::new(format!(
+                "SELECT {LOG_LIST_COLS} FROM usage_logs WHERE"
+            ));
+            push_log_where(&mut qb, &f);
+            qb.push(" ORDER BY ts DESC, id DESC LIMIT ")
+                .push_bind(LIMIT as i64 + 1);
+            let idx = NameIndex::new(&snap);
+            let mut chunk = String::with_capacity(CHUNK + 1024);
+            chunk.push_str(
+                "request_id,ts,key_name,model,upstream_model,upstream_name,protocol_in,protocol_out,convert_mode,stream,\
+                 status,prompt_tokens,completion_tokens,cache_read_tokens,cache_write_tokens,latency_ms,\
+                 ttfb_ms,retry_count,degraded,cost_cny,cost_usd,error",
+            );
+            let mut count: usize = 0;
+            let mut truncated = false;
+            let mut disconnected = false;
+            {
+                let query = qb.build_query_as::<UsageLogRow>();
+                let mut rows = query.fetch(&mut *db_tx);
+                while let Some(row) = rows.try_next().await.map_err(|e| e.to_string())? {
+                    if count >= LIMIT {
+                        truncated = true;
+                        break;
+                    }
+                    chunk.push('\n');
+                    chunk.push_str(&csv_record(&row, &idx));
+                    count += 1;
+                    if chunk.len() >= CHUNK {
+                        if tx_ch.send(Ok(std::mem::take(&mut chunk))).await.is_err() {
+                            disconnected = true;
+                            break;
+                        }
+                        chunk.reserve(CHUNK + 1024);
+                    }
+                }
+            }
+            if !disconnected {
+                if truncated {
+                    chunk.push_str("\n# truncated at 100000");
+                }
+                if !chunk.is_empty() {
+                    let _ = tx_ch.send(Ok(chunk)).await;
+                }
+            }
+            let _ = db_tx.rollback().await;
+            Ok::<(), String>(())
+        };
+        match tokio::time::timeout(LOG_QUERY_TIMEOUT, run).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                let _ = tx_ch.send(Err(format!("CSV 导出查询失败: {e}"))).await;
+            }
+            Err(_) => {
+                let _ = tx_ch
+                    .send(Err("日志导出超时（30s），请缩小时间范围".to_string()))
+                    .await;
+            }
+        }
+    });
+
+    // 等待首块：若查询在开始阶段失败，仍能返回 500 而不是已发出 200 后断流。
+    let first = match rx.recv().await {
+        Some(Ok(chunk)) => chunk,
+        Some(Err(e)) => return Err(ApiError::internal(e)),
+        None => String::new(),
+    };
+    if first.is_empty() && rx.is_closed() {
+        return Ok(csv_response(Body::empty()));
+    }
+    let stream = futures::stream::unfold((Some(first), rx), |(mut first, mut rx)| async move {
+        if let Some(chunk) = first.take() {
+            if !chunk.is_empty() {
+                return Some((Ok::<Bytes, std::io::Error>(Bytes::from(chunk)), (first, rx)));
+            }
+        }
+        match rx.recv().await {
+            Some(Ok(chunk)) => Some((Ok(Bytes::from(chunk)), (first, rx))),
+            Some(Err(e)) => Some((Err(std::io::Error::other(e)), (first, rx))),
+            None => None,
+        }
+    });
+    Ok(csv_response(Body::from_stream(stream)))
 }
 
 /// GET /api/logs/{request_id}：该 request_id ts 最新一条（全字段）。
@@ -657,8 +711,8 @@ fn csv_escape(s: &str) -> String {
 }
 
 /// 构造 CSV 下载响应（Content-Type / Content-Disposition）。
-fn csv_response(body: String) -> Response {
-    let mut resp = Response::new(Body::from(body));
+fn csv_response(body: Body) -> Response {
+    let mut resp = Response::new(body);
     resp.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/csv; charset=utf-8"),

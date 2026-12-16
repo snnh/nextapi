@@ -188,7 +188,8 @@ pub fn decode_line(line: &str) -> Option<LogEvent> {
     serde_json::from_value(event.clone()).ok()
 }
 
-/// 读单个 WAL 文件并解码；返回（有效事件, 原始坏行）。供重放与测试使用。
+/// 读单个 WAL 文件并解码；返回（有效事件, 原始坏行）。仅供测试使用。
+#[cfg(test)]
 fn decode_file_report(path: &Path) -> ApiResult<(Vec<LogEvent>, Vec<String>)> {
     let text = std::fs::read_to_string(path).map_err(ApiError::internal)?;
     let mut events = Vec::new();
@@ -313,56 +314,125 @@ async fn replay_wal_file(
     billing_tz: &str,
     fx_stale_max_minutes: u64,
 ) -> ApiResult<(u64, bool)> {
-    let (mut events, bad_lines) = match decode_file_report(f) {
-        Ok(v) => v,
+    use std::io::{BufRead, BufReader, Write};
+    let file = match std::fs::File::open(f) {
+        Ok(file) => file,
         Err(e) => {
             tracing::warn!(path = %f.display(), "WAL 读取失败，跳过: {e}");
             return Ok((0, false));
         }
     };
-    if !bad_lines.is_empty() {
-        // 坏行（掉电截断/crc 失配）转存到 .bad 旁路文件，避免归档删除后永久静默丢失。
-        let bad_path = f.with_extension("bad");
-        let append_bad = || -> std::io::Result<()> {
-            use std::io::Write;
-            let mut opts = std::fs::OpenOptions::new();
-            opts.create(true).append(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.mode(0o600);
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let bad_path = f.with_extension("bad");
+    let mut bad_file: Option<std::fs::File> = None;
+    let mut bad_count = 0usize;
+    let mut batch: Vec<LogEvent> = Vec::with_capacity(BATCH_MAX);
+    let mut replayed = 0u64;
+    let mut line = String::new();
+    let mut read_failed = false;
+
+    loop {
+        line.clear();
+        let n = match reader.read_line(&mut line) {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!(path = %f.display(), "WAL 读取失败，跳过: {e}");
+                read_failed = true;
+                break;
             }
-            let mut file = opts.open(&bad_path)?;
-            for line in &bad_lines {
-                writeln!(file, "{line}")?;
-            }
-            file.flush()?;
-            file.sync_all()
         };
-        if let Err(e) = append_bad() {
-            tracing::warn!(path = %f.display(), bad_path = %bad_path.display(), "WAL 坏行转存失败，保留原文件: {e}");
-            return Ok((0, false));
+        if n == 0 {
+            break;
         }
+        let trimmed = line.trim_end_matches(['\n', '\r']);
+        if let Some(ev) = decode_line(trimmed) {
+            batch.push(ev);
+            if batch.len() >= BATCH_MAX {
+                let chunk_len = batch.len() as u64;
+                match crate::logging::insert_batch(
+                    pool,
+                    &mut batch,
+                    billing_tz,
+                    fx_stale_max_minutes,
+                )
+                .await
+                {
+                    Ok(_) => replayed += chunk_len,
+                    Err(e) => {
+                        tracing::warn!(path = %f.display(), "WAL 重放写库失败，保留文件: {e}");
+                        return Ok((replayed, false));
+                    }
+                }
+                batch.clear();
+            }
+        } else {
+            // 坏行（掉电截断/crc 失配）逐行转存 .bad 旁路文件，避免归档后永久丢失；
+            // 不在内存中累积全部坏行（损坏大文件也不会撑爆内存）。
+            if bad_file.is_none() {
+                let mut opts = std::fs::OpenOptions::new();
+                opts.create(true).append(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                match opts.open(&bad_path) {
+                    Ok(file) => bad_file = Some(file),
+                    Err(e) => {
+                        tracing::warn!(
+                            path = %f.display(),
+                            bad_path = %bad_path.display(),
+                            "WAL 坏行转存失败，保留原文件: {e}"
+                        );
+                        return Ok((replayed, false));
+                    }
+                }
+            }
+            if let Some(file) = bad_file.as_mut() {
+                if writeln!(file, "{trimmed}").is_err() {
+                    tracing::warn!(
+                        path = %f.display(),
+                        bad_path = %bad_path.display(),
+                        "WAL 坏行转存失败，保留原文件"
+                    );
+                    return Ok((replayed, false));
+                }
+            }
+            bad_count += 1;
+        }
+    }
+
+    if let Some(mut file) = bad_file {
+        if let Err(e) = file.flush().and_then(|_| file.sync_all()) {
+            tracing::warn!(
+                path = %f.display(),
+                bad_path = %bad_path.display(),
+                "WAL 坏行转存落盘失败，保留原文件: {e}"
+            );
+            return Ok((replayed, false));
+        }
+    }
+    if bad_count > 0 {
         tracing::warn!(
             path = %f.display(),
             bad_path = %bad_path.display(),
-            bad_lines = bad_lines.len(),
+            bad_lines = bad_count,
             "WAL 含坏行，已转存旁路文件"
         );
     }
-    if events.is_empty() {
-        return Ok((0, true));
-    }
-    let mut replayed = 0u64;
-    for chunk in events.chunks_mut(BATCH_MAX) {
-        let chunk_len = chunk.len() as u64;
-        match crate::logging::insert_batch(pool, chunk, billing_tz, fx_stale_max_minutes).await {
+    if !batch.is_empty() && !read_failed {
+        let chunk_len = batch.len() as u64;
+        match crate::logging::insert_batch(pool, &mut batch, billing_tz, fx_stale_max_minutes).await
+        {
             Ok(_) => replayed += chunk_len,
             Err(e) => {
                 tracing::warn!(path = %f.display(), "WAL 重放写库失败，保留文件: {e}");
                 return Ok((replayed, false));
             }
         }
+    }
+    if read_failed {
+        return Ok((replayed, false));
     }
     Ok((replayed, true))
 }

@@ -118,108 +118,136 @@ pub fn extract_json_usage(p: Protocol, v: &serde_json::Value) -> Usage {
     u
 }
 
-/// 从一条 SSE `data:` 载荷字符串中解析 JSON（失败返回 None）。
-fn parse_sse_data(line: &str) -> Option<serde_json::Value> {
-    let line = line.trim();
-    let data = line.strip_prefix("data:")?.trim();
-    if data == "[DONE]" || data.is_empty() {
-        return None;
-    }
-    serde_json::from_str::<serde_json::Value>(data).ok()
+/// 流式 SSE usage 的增量累计器：每解析出一条 data 载荷即更新，
+/// 无需在内存中保留整段 SSE 文本再于流末回扫（长流更省内存、更早得到结果）。
+pub struct SseUsageAccumulator {
+    protocol: Protocol,
+    last: Usage,
+    a_input: Option<i64>,
+    a_output: Option<i64>,
+    a_cache_write: Option<i64>,
+    a_cache_read: Option<i64>,
 }
 
-/// 流式：解析 SSE 文本（data: 行 JSON，[DONE] 跳过），最后出现的 usage 优先
-/// （Anthropic 为 message_start.input + 末次 message_delta.output 累加）。
-pub fn extract_sse_usage(p: Protocol, sse_text: &str) -> Usage {
-    // 各协议需要的累加/滚动变量
-    let mut last: Usage = Usage::default();
-    // Anthropic：message_start 记录 prompt/缓存侧，message_delta 记录 output（末次覆盖）
-    let mut a_input: Option<i64> = None;
-    let mut a_output: Option<i64> = None;
-    let mut a_cache_write: Option<i64> = None;
-    let mut a_cache_read: Option<i64> = None;
+impl SseUsageAccumulator {
+    pub fn new(protocol: Protocol) -> Self {
+        Self {
+            protocol,
+            last: Usage::default(),
+            a_input: None,
+            a_output: None,
+            a_cache_write: None,
+            a_cache_read: None,
+        }
+    }
 
-    for line in sse_text.lines() {
-        let Some(v) = parse_sse_data(line) else {
-            continue;
+    /// 喂入一条已去掉 `data:` 前缀的 SSE 载荷。
+    pub fn push_data(&mut self, data: &str) {
+        let data = data.trim();
+        if data.is_empty() || data == "[DONE]" {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(data) else {
+            return;
         };
+        let p = self.protocol;
         match p {
             Protocol::Anthropic => {
                 let ev_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
                 if ev_type == "message_start" {
                     if let Some(usage) = v.get("message").and_then(|m| m.get("usage")) {
-                        a_input = usage.get("input_tokens").and_then(token);
-                        a_cache_write = usage.get("cache_creation_input_tokens").and_then(token);
-                        a_cache_read = usage.get("cache_read_input_tokens").and_then(token);
+                        self.a_input = usage.get("input_tokens").and_then(token);
+                        self.a_cache_write =
+                            usage.get("cache_creation_input_tokens").and_then(token);
+                        self.a_cache_read = usage.get("cache_read_input_tokens").and_then(token);
                     }
                 } else if ev_type == "message_delta" {
                     if let Some(usage) = v.get("usage") {
-                        // 末次 message_delta.output_tokens 覆盖
                         if let Some(t) = usage.get("output_tokens").and_then(token) {
-                            a_output = Some(t);
+                            self.a_output = Some(t);
                         }
                     }
                 }
             }
             Protocol::Gemini => {
-                // 只要出现 usageMetadata 即视为该 chunk 携带 usage；取最后出现的一次
                 if v.get("usageMetadata").is_some() {
-                    last = extract_json_usage(Protocol::Gemini, &v);
+                    self.last = extract_json_usage(Protocol::Gemini, &v);
                 }
             }
             Protocol::OpenaiResponses => {
                 if v.get("type").and_then(|t| t.as_str()) == Some("response.completed") {
                     if let Some(resp) = v.get("response") {
-                        last = extract_json_usage(Protocol::OpenaiResponses, resp);
+                        self.last = extract_json_usage(Protocol::OpenaiResponses, resp);
                     }
                 }
             }
             Protocol::OpenaiChat => {
-                // 最后出现且有实际 token 的 usage 优先（include_usage 注入的末尾空 choices chunk）
                 if v.get("usage").is_some() {
                     let u = extract_json_usage(Protocol::OpenaiChat, &v);
                     if u.prompt_tokens.is_some()
                         || u.completion_tokens.is_some()
                         || u.cache_read_tokens.is_some()
                     {
-                        last = u;
+                        self.last = u;
                     }
                 }
             }
         }
     }
 
-    if p == Protocol::Anthropic {
-        let mut raw = serde_json::Map::new();
-        if let Some(x) = a_input {
-            raw.insert("input_tokens".into(), serde_json::Value::from(x));
-        }
-        if let Some(x) = a_output {
-            raw.insert("output_tokens".into(), serde_json::Value::from(x));
-        }
-        if let Some(x) = a_cache_write {
-            raw.insert(
-                "cache_creation_input_tokens".into(),
-                serde_json::Value::from(x),
-            );
-        }
-        if let Some(x) = a_cache_read {
-            raw.insert("cache_read_input_tokens".into(), serde_json::Value::from(x));
-        }
-        return Usage {
-            prompt_tokens: a_input,
-            completion_tokens: a_output,
-            cache_write_tokens: a_cache_write,
-            cache_read_tokens: a_cache_read,
-            raw: if raw.is_empty() {
-                None
-            } else {
-                Some(serde_json::Value::Object(raw))
-            },
+    /// 喂入原始 SSE 文本行（可带 `data:` 前缀；无前缀/非 data 行忽略）。
+    #[cfg(test)]
+    pub fn push_line(&mut self, line: &str) {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("data:") else {
+            return;
         };
+        self.push_data(rest);
     }
 
-    last
+    pub fn finish(self) -> Usage {
+        if self.protocol == Protocol::Anthropic {
+            let mut raw = serde_json::Map::new();
+            if let Some(x) = self.a_input {
+                raw.insert("input_tokens".into(), serde_json::Value::from(x));
+            }
+            if let Some(x) = self.a_output {
+                raw.insert("output_tokens".into(), serde_json::Value::from(x));
+            }
+            if let Some(x) = self.a_cache_write {
+                raw.insert(
+                    "cache_creation_input_tokens".into(),
+                    serde_json::Value::from(x),
+                );
+            }
+            if let Some(x) = self.a_cache_read {
+                raw.insert("cache_read_input_tokens".into(), serde_json::Value::from(x));
+            }
+            return Usage {
+                prompt_tokens: self.a_input,
+                completion_tokens: self.a_output,
+                cache_write_tokens: self.a_cache_write,
+                cache_read_tokens: self.a_cache_read,
+                raw: if raw.is_empty() {
+                    None
+                } else {
+                    Some(serde_json::Value::Object(raw))
+                },
+            };
+        }
+        self.last
+    }
+}
+
+/// 流式：解析 SSE 文本（data: 行 JSON，[DONE] 跳过），最后出现的 usage 优先
+/// （Anthropic 为 message_start.input + 末次 message_delta.output 累加）。
+#[cfg(test)]
+pub fn extract_sse_usage(p: Protocol, sse_text: &str) -> Usage {
+    let mut acc = SseUsageAccumulator::new(p);
+    for line in sse_text.lines() {
+        acc.push_line(line);
+    }
+    acc.finish()
 }
 
 /// 请求参数元数据（默认只记参数，不记正文）

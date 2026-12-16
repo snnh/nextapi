@@ -33,9 +33,11 @@ use crate::metrics::RequestLabels;
 use crate::protocol;
 use crate::protocol::ir::Protocol;
 use crate::protocol::server_tools;
+use crate::protocol::sse::SseParser;
 use crate::protocol::{error_from_ir, error_to_ir, ConvCtx, ConvertError, IrError};
 use crate::routing;
 use crate::state::AppState;
+use crate::upstream::usage::SseUsageAccumulator;
 use crate::upstream::{self, UpstreamError};
 
 /// 网关注入的响应头。
@@ -278,13 +280,36 @@ enum Fail {
 // 逐 chunk 收集文本（上限 256KB）+ 记录 ttfb，流结束（含 Err）时组装 LogEvent 并 sink.log。
 // ---------------------------------------------------------------------------
 
-/// 流式收集状态：text 为 UTF-8 安全累积的 SSE 文本；head 保留流首片段
-/// （Anthropic `message_start` 的 prompt/cache token 位于首帧）；ttfb_ms 为首 chunk 毫秒。
-#[derive(Default)]
+/// 流式收集状态：
+/// - parser + usage：增量解析 SSE 并累计 usage，不依赖保留整段文本；
+/// - text/head：仅在开启 debug 时保留截断后的响应文本供 debug_payload 使用；
+/// - ttfb_ms：首 chunk 毫秒。
 struct StreamCollect {
     text: String,
     head: String,
     ttfb_ms: Option<i32>,
+    keep_text: bool,
+    parser: SseParser,
+    usage: SseUsageAccumulator,
+}
+
+impl StreamCollect {
+    fn new(protocol: Protocol, keep_text: bool) -> Self {
+        Self {
+            text: String::new(),
+            head: String::new(),
+            ttfb_ms: None,
+            keep_text,
+            parser: SseParser::new(),
+            usage: SseUsageAccumulator::new(protocol),
+        }
+    }
+}
+
+impl Default for StreamCollect {
+    fn default() -> Self {
+        Self::new(Protocol::OpenaiChat, true)
+    }
 }
 
 /// 单次流式响应的收集上限（字节）。
@@ -304,6 +329,13 @@ fn append_chunk(collect: &Mutex<StreamCollect>, bytes: &[u8], start: Instant) {
         if c.ttfb_ms.is_none() {
             c.ttfb_ms = Some(start.elapsed().as_millis() as i32);
         }
+        return;
+    }
+    // 增量解析 SSE 并累计 usage（不依赖保留整段文本）。
+    for ev in c.parser.feed(bytes) {
+        c.usage.push_data(&ev);
+    }
+    if !c.keep_text {
         return;
     }
     // lossy 追加：跨 chunk 的多字节字符边界以 U+FFFD 替换（只影响个别文本字符，
@@ -442,12 +474,19 @@ fn finalize_stream(stream: &mut TeeStream) {
     let failed_auth = stream.failed_auth;
     tokio::spawn(async move {
         // take 而非 clone：收集缓冲此后即废弃，避免整段拷贝
-        let (head, tail, ttfb) = {
+        let (head, tail, ttfb, usage) = {
             let mut c = collect.lock().unwrap_or_else(|p| p.into_inner());
+            for ev in c.parser.finish() {
+                c.usage.push_data(&ev);
+            }
+            let usage =
+                std::mem::replace(&mut c.usage, SseUsageAccumulator::new(ctx.entry_protocol))
+                    .finish();
             (
                 std::mem::take(&mut c.head),
                 std::mem::take(&mut c.text),
                 c.ttfb_ms,
+                usage,
             )
         };
         // 长流裁剪时保留的流首 + 流尾拼接（补换行防止两段残行粘连）。
@@ -461,7 +500,6 @@ fn finalize_stream(stream: &mut TeeStream) {
             s
         };
 
-        let usage = crate::upstream::usage::extract_sse_usage(ctx.entry_protocol, &text);
         let mut ev = ctx.tmpl.clone();
         // 响应头已经发出 200，无法再改 HTTP 状态；但日志必须反映上游中断/失败，
         // 否则统计会把半截流当作成功并掩盖故障。
@@ -2371,7 +2409,10 @@ async fn run_gateway(
                     // 请求侧降级已知（修复后随 Outbound 传出）；流内帧级降级
                     // 仍无法在此捕获，但请求侧已能正确记账与透传响应头。
                     ev.degraded = outbound.req_degraded.is_some();
-                    let collect = Arc::new(Mutex::new(StreamCollect::default()));
+                    let collect = Arc::new(Mutex::new(StreamCollect::new(
+                        entry_protocol,
+                        debug_req.is_some(),
+                    )));
                     let retry_count = (idx + failed_candidates) as i32;
                     let teed = tee_log_stream(
                         sbody,
@@ -3027,7 +3068,10 @@ async fn openai_responses_compact(
                     let mut ev = tmpl.clone();
                     ev.upstream_id = Some(upstream.id);
                     ev.upstream_model = (up_model != model).then(|| up_model.clone());
-                    let collect = Arc::new(Mutex::new(StreamCollect::default()));
+                    let collect = Arc::new(Mutex::new(StreamCollect::new(
+                        entry_protocol,
+                        debug_req.is_some(),
+                    )));
                     let retry_count = (idx + failed_candidates) as i32;
                     let teed = tee_log_stream(
                         sbody,
@@ -3684,7 +3728,10 @@ async fn upstream_passthrough(
             let mut ev = tmpl.clone();
             ev.status = 200;
             ev.degraded = req_degraded.is_some();
-            let collect = Arc::new(Mutex::new(StreamCollect::default()));
+            let collect = Arc::new(Mutex::new(StreamCollect::new(
+                protocol,
+                debug_req.is_some(),
+            )));
             let teed = tee_log_stream(
                 sbody,
                 state.clone(),
