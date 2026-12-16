@@ -15,7 +15,7 @@ NextAPI 支持查询上游供应商的账户余额或套餐额度，并在管理
 | `minimax` | `/v1/token_plan/remains` | Token Plan 订阅 Key（`sk-cp-`） | 5 小时 / 周窗口；按量计费 API Key 不支持 |
 | `aliyun` | BSS `QueryAccountBalance` | AccessKey ID + Secret | 阿里云账户余额；现金/信控/限额明细 |
 | `aliyun_tokenplan` | ModelStudio `/tokenplan/subscription/stats` | AccessKey ID + Secret | 阿里云 Token Plan 席位与 Credits |
-| `baidu` | `billing.baidubce.com/v1/finance/cash/balance` | AccessKey ID + SecretAccessKey | 百度智能云账户现金余额 |
+| `baidu` | `billing.baidubce.com/v1/finance/cash/balance` | AccessKey ID + SecretAccessKey | 百度智能云账户现金余额；Token Plan 个人版套餐额度无公开 API |
 | `tencent` | `DescribeAccountBalance`（billing） | SecretId + SecretKey | 腾讯云账户余额（分转元）及账户明细 |
 | `tencent_tokenplan` | `DescribeTokenPlanPersonalPackage`（tokenhub） | SecretId + SecretKey + Region | 腾讯云个人版 Token Plan Credits 与周期；默认 `ap-guangzhou` |
 | `volcengine` | `QueryBalanceAcct`（billing） | Access Key ID + Secret Access Key | 火山引擎云账户可用余额；需 `billing:QueryBalanceAcct` |
@@ -27,6 +27,22 @@ MiniMax Token Plan 返回 `model_remains[]`，网关按模型生成 5 小时 / �
 `current_interval_usage_count` / `current_weekly_usage_count` 虽然名为 usage，实际表示
 **剩余量**；网关优先使用 `*_remaining_percent`，缺失时按 `(total - remaining) / total`
 计算已用比例。按量计费 Key 调用该接口会返回业务错误。
+
+### 百度千帆 Token Plan 额度说明
+
+- **个人版**：官方未提供 API Key / AK-SK 可调的额度查询接口，套餐剩余额度只在控制台
+  「我的订阅」展示。控制台内部只读接口
+  `GET https://console.bce.baidu.com/api/qianfan/charge/tokenPlanPersonal/resource`
+  需要登录态 `Cookie` 与 `X-Requested-With: XMLHttpRequest`，使用 Token Plan API Key
+  访问会 302 跳转登录页；返回按 `billingMode`（`credit` / `token`）提供
+  `usedCredits` / `totalCredits` 或 `usedTokens` / `totalTokens`。为保持现有云凭证
+  模型与接口稳定性，本功能不内置 Cookie 抓取，`qianfan` / `qianfan_tokenplan` 预设
+  当前仅支持 `baidu` 云账户现金余额查询。
+- **企业版**：官方文档提供基于团队管理员 API Key 的席位接口
+  `POST https://api.baiduqianfan.ai/v2/overseas/team/tokenplan?Action=DescribeSeats`
+  与 `Action=DescribeTeamSeatUsageDetail`；席位列表返回 `seatCreditsTotal` /
+  `seatCreditsUsed`，但属于团队/席位管理接口（文档为海外域名，国内站对应接口未确认），
+  当前未接入。
 
 ## 配置
 
@@ -137,4 +153,4 @@ codex / devin 的旧快照结构保持不变；渠道列表与弹窗按 `kind` �
 - 自定义端点只支持 GET，不支持任意 Header 或请求体；复杂场景请使用兼容的查询网关。
 - 智谱接口为实验性契约，可能随上游变更失效。
 - 云厂商适配器只查询官方云账户/Token Plan 接口，接口变更或权限不足时只返回错误提示；云凭证不会被发送给上游推理地址。
-- 本功能仍不包含 Anthropic / Google Gemini 的订阅额度（需要 OAuth 或云计费凭证）、智谱钱包余额（非公开契约）、百度千帆 Token Plan 个人版套餐额度（仅控制台登录态可查，无公开 API）以及 OpenAI 官方余额（billing 已废弃，保留 `openai_billing` 兼容适配器）。
+- 本功能仍不包含 Anthropic / Google Gemini 的订阅额度（需要 OAuth 或云计费凭证）、智谱钱包余额（非公开契约）、百度千帆 Token Plan 个人版套餐额度（仅控制台登录态可查，无公开 API）与 Token Plan 企业版席位接口（团队管理 API，未确认国内站入口），以及 OpenAI 官方余额（billing 已废弃，保留 `openai_billing` 兼容适配器）。
