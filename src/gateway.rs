@@ -3827,7 +3827,7 @@ async fn upstream_passthrough(
         }
     };
     let entry = entry_for_protocol(protocol);
-    let lbl = metrics_labels_up(&key, entry, upstream);
+    let lbl = metrics_labels_up(&key, entry, &upstream);
     let exec_res = exec_http(
         &client,
         &url,
