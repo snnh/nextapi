@@ -32,43 +32,89 @@ const STICKY_CAP: usize = 10_000;
 /// pinned 上游不可用（禁用/熔断/缺能力/不在最优优先级组）自动回落加权随机。
 #[derive(Default)]
 pub struct StickyMap {
-    inner: Mutex<HashMap<(Uuid, String), (Uuid, std::time::Instant)>>,
+    inner: Mutex<StickyInner>,
+}
+
+#[derive(Default)]
+struct StickyInner {
+    map: HashMap<Uuid, HashMap<String, (Uuid, std::time::Instant)>>,
+    len: usize,
 }
 
 impl StickyMap {
     /// 读取粘性上游（命中即滑动续期）。
     pub fn get(&self, key_id: Uuid, model: &str) -> Option<Uuid> {
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        let k = (key_id, model.to_string());
-        let (up, ts) = map.get(&k)?;
-        if ts.elapsed() > STICKY_TTL {
-            map.remove(&k);
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let (upstream_id, expired) = {
+            let entry = inner.map.get_mut(&key_id)?.get_mut(model)?;
+            if entry.1.elapsed() > STICKY_TTL {
+                (entry.0, true)
+            } else {
+                entry.1 = std::time::Instant::now();
+                (entry.0, false)
+            }
+        };
+        if expired {
+            let empty = match inner.map.get_mut(&key_id) {
+                Some(models) => {
+                    models.remove(model);
+                    models.is_empty()
+                }
+                None => false,
+            };
+            if empty {
+                inner.map.remove(&key_id);
+            }
+            inner.len = inner.len.saturating_sub(1);
             return None;
         }
-        let up = *up;
-        map.insert(k, (up, std::time::Instant::now()));
-        Some(up)
+        Some(upstream_id)
     }
 
     /// 记录/更新粘性（成功路径调用）。满时先清过期，仍满则逐最旧一条。
     pub fn pin(&self, key_id: Uuid, model: &str, upstream_id: Uuid) {
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if map.len() >= STICKY_CAP {
-            map.retain(|_, (_, ts)| ts.elapsed() <= STICKY_TTL);
-            if map.len() >= STICKY_CAP {
-                if let Some(oldest) = map
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.len >= STICKY_CAP {
+            inner.map.retain(|_, models| {
+                models.retain(|_, (_, ts)| ts.elapsed() <= STICKY_TTL);
+                !models.is_empty()
+            });
+            inner.len = inner.map.values().map(HashMap::len).sum();
+            if inner.len >= STICKY_CAP {
+                let oldest = inner
+                    .map
                     .iter()
-                    .max_by_key(|(_, (_, ts))| ts.elapsed())
-                    .map(|(k, _)| k.clone())
-                {
-                    map.remove(&oldest);
+                    .flat_map(|(kid, models)| {
+                        models
+                            .iter()
+                            .map(move |(m, (_, ts))| ((*kid, m.clone()), ts.elapsed()))
+                    })
+                    .max_by_key(|(_, age)| *age)
+                    .map(|(k, _)| k);
+                if let Some((kid, m)) = oldest {
+                    let (removed, empty) = match inner.map.get_mut(&kid) {
+                        Some(models) => {
+                            let removed = models.remove(&m).is_some();
+                            (removed, models.is_empty())
+                        }
+                        None => (false, false),
+                    };
+                    if removed {
+                        inner.len = inner.len.saturating_sub(1);
+                    }
+                    if empty {
+                        inner.map.remove(&kid);
+                    }
                 }
             }
         }
-        map.insert(
-            (key_id, model.to_string()),
-            (upstream_id, std::time::Instant::now()),
-        );
+        let models = inner.map.entry(key_id).or_default();
+        if models
+            .insert(model.to_string(), (upstream_id, std::time::Instant::now()))
+            .is_none()
+        {
+            inner.len += 1;
+        }
     }
 }
 
@@ -77,10 +123,12 @@ impl StickyMap {
 /// 采用贪心回退算法：遇到 `*` 记录回溯点，失配时让最近的 `*` 多吃一个字符再试。
 /// 仅将 `*` 视为元字符，`?`、`[` 等其它 glob 元字符一律按字面量匹配。最坏 O(n·m)。
 pub fn pattern_matches(pattern: &str, model: &str) -> bool {
+    if pattern.is_ascii() && model.is_ascii() {
+        return pattern_matches_bytes(pattern.as_bytes(), model.as_bytes());
+    }
     let pat: Vec<char> = pattern.chars().collect();
     let txt: Vec<char> = model.chars().collect();
     let (mut p, mut t) = (0usize, 0usize);
-    // 最近遇到的一个 `*` 在 pattern 中的下标，以及它当前在 text 中匹配到的位置
     let mut star: Option<usize> = None;
     let mut star_match: usize = 0;
 
@@ -98,7 +146,6 @@ pub fn pattern_matches(pattern: &str, model: &str) -> bool {
                 continue;
             }
         }
-        // 失配：回溯到最近的 `*`，让它多吃一个字符再试
         if let Some(sp) = star {
             star_match += 1;
             t = star_match;
@@ -107,8 +154,40 @@ pub fn pattern_matches(pattern: &str, model: &str) -> bool {
             return false;
         }
     }
-    // 消费 pattern 尾部剩余的 `*`
     while p < pat.len() && pat[p] == '*' {
+        p += 1;
+    }
+    p == pat.len()
+}
+
+/// ASCII 模型名/通配符匹配快路径：不分配临时 Vec，算法与 Unicode 路径一致。
+fn pattern_matches_bytes(pat: &[u8], txt: &[u8]) -> bool {
+    let (mut p, mut t) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut star_match: usize = 0;
+    while t < txt.len() {
+        if p < pat.len() {
+            if pat[p] == b'*' {
+                star = Some(p);
+                star_match = t;
+                p += 1;
+                continue;
+            }
+            if pat[p] == txt[t] {
+                p += 1;
+                t += 1;
+                continue;
+            }
+        }
+        if let Some(sp) = star {
+            star_match += 1;
+            t = star_match;
+            p = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while p < pat.len() && pat[p] == b'*' {
         p += 1;
     }
     p == pat.len()

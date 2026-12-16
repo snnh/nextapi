@@ -1567,8 +1567,9 @@ async fn run_gateway(
     let mut debug_req: Option<(serde_json::Value, bool)> = None;
 
     // 预取热配置（避免跨 await 持有 ArcSwap guard）
-    let gateway_cfg = state.hot.load().gateway.clone();
-    let default_proxy_id = state.hot.load().proxy.default_proxy_id.clone();
+    let hot = state.hot.load_full();
+    let gateway_cfg = &hot.gateway;
+    let default_proxy_id = hot.proxy.default_proxy_id.as_str();
 
     // 3. Gemini action 解析 + body 解析 + 模型提取
     let (gemini_model, gemini_stream) = match entry {
@@ -1988,15 +1989,13 @@ async fn run_gateway(
                 HeaderValue::from_static("application/json")
             },
         );
-        let hot_cfg = state.hot.load();
-        let anthropic_ver = upstream.anthropic_version(&hot_cfg.gateway.anthropic_version);
+        let anthropic_ver = upstream.anthropic_version(&hot.gateway.anthropic_version);
         upstream::apply_auth(
             &mut req_headers,
             outbound.protocol,
             upstream.api_key_plain.as_deref(),
             Some(anthropic_ver),
         );
-        drop(hot_cfg);
         upstream::apply_client_feature_headers(
             &mut req_headers,
             &headers,
@@ -2009,17 +2008,17 @@ async fn run_gateway(
         // 自身 no_proxy 任一列表 → 直连池。
         // via_proxy：本次请求实际经代理 —— WS 传输 v1 不支持代理，用于传输选择。
         let (client, via_proxy) = {
-            let mut lists: Vec<Vec<String>> = vec![state.hot.load().proxy.no_proxy.clone()];
+            let mut lists: Vec<&[String]> = vec![hot.proxy.no_proxy.as_slice()];
             let eff_proxy_id = if upstream.use_proxy {
                 upstream
                     .proxy_id
-                    .or_else(|| uuid::Uuid::parse_str(&default_proxy_id).ok())
+                    .or_else(|| uuid::Uuid::parse_str(default_proxy_id).ok())
             } else {
                 None
             };
             if let Some(pid) = eff_proxy_id {
                 if let Some(p) = snap.proxies.get(&pid) {
-                    lists.push(p.no_proxy.clone());
+                    lists.push(p.no_proxy.as_slice());
                 }
             }
             if upstream.use_proxy && upstream::no_proxy_match(&lists, &url) {
@@ -2028,7 +2027,7 @@ async fn run_gateway(
                 (
                     state
                         .client_pools
-                        .client_for(upstream, &snap, &default_proxy_id),
+                        .client_for(upstream, &snap, default_proxy_id),
                     upstream.use_proxy,
                 )
             }
@@ -2039,7 +2038,7 @@ async fn run_gateway(
         // 流式总超时取 gateway.stream_timeout_secs（默认 600s，0=不设）；
         // 非流式仍用 per-upstream timeout_ms（此前流式误用 timeout_ms 且该配置无人引用）。
         let stream_timeout_ms: i32 = {
-            let secs = state.hot.load().gateway.stream_timeout_secs;
+            let secs = hot.gateway.stream_timeout_secs;
             if secs == 0 {
                 0
             } else {
@@ -2607,8 +2606,9 @@ async fn openai_responses_compact(
         request_headers: crate::logging::headers::summarize_request_headers(&headers),
     };
 
-    let gateway_cfg = state.hot.load().gateway.clone();
-    let default_proxy_id = state.hot.load().proxy.default_proxy_id.clone();
+    let hot = state.hot.load_full();
+    let gateway_cfg = &hot.gateway;
+    let default_proxy_id = hot.proxy.default_proxy_id.as_str();
 
     // 3. body 解析 + 模型提取
     let body_value: serde_json::Value = match serde_json::from_slice(&body) {
@@ -2850,12 +2850,9 @@ async fn openai_responses_compact(
                 HeaderValue::from_static("application/json")
             },
         );
-        let anthropic_ver = {
-            let hot_cfg = state.hot.load();
-            upstream
-                .anthropic_version(&hot_cfg.gateway.anthropic_version)
-                .to_string()
-        };
+        let anthropic_ver = upstream
+            .anthropic_version(&hot.gateway.anthropic_version)
+            .to_string();
         upstream::apply_auth(
             &mut req_headers,
             entry_protocol,
@@ -2900,17 +2897,17 @@ async fn openai_responses_compact(
         }
 
         let (client, _via_proxy) = {
-            let mut lists: Vec<Vec<String>> = vec![state.hot.load().proxy.no_proxy.clone()];
+            let mut lists: Vec<&[String]> = vec![hot.proxy.no_proxy.as_slice()];
             let eff_proxy_id = if upstream.use_proxy {
                 upstream
                     .proxy_id
-                    .or_else(|| uuid::Uuid::parse_str(&default_proxy_id).ok())
+                    .or_else(|| uuid::Uuid::parse_str(default_proxy_id).ok())
             } else {
                 None
             };
             if let Some(pid) = eff_proxy_id {
                 if let Some(p) = snap.proxies.get(&pid) {
-                    lists.push(p.no_proxy.clone());
+                    lists.push(p.no_proxy.as_slice());
                 }
             }
             if upstream.use_proxy && upstream::no_proxy_match(&lists, &url) {
@@ -2919,7 +2916,7 @@ async fn openai_responses_compact(
                 (
                     state
                         .client_pools
-                        .client_for(upstream, &snap, &default_proxy_id),
+                        .client_for(upstream, &snap, default_proxy_id),
                     upstream.use_proxy,
                 )
             }
@@ -2928,7 +2925,7 @@ async fn openai_responses_compact(
         let lock = route.lock_upstream;
         let retry_limit = if lock { 0 } else { route.retries.max(0) as u32 };
         let stream_timeout_ms: i32 = {
-            let secs = state.hot.load().gateway.stream_timeout_secs;
+            let secs = hot.gateway.stream_timeout_secs;
             if secs == 0 {
                 0
             } else {
@@ -3442,7 +3439,8 @@ async fn upstream_passthrough(
         );
     }
 
-    let gateway_cfg = state.hot.load().gateway.clone();
+    let hot = state.hot.load_full();
+    let gateway_cfg = &hot.gateway;
     if let Err(e) = state
         .limiter
         .check_rpm(&key, gateway_cfg.default_rate_limit_rpm)
@@ -3571,12 +3569,9 @@ async fn upstream_passthrough(
             HeaderValue::from_static("application/json")
         },
     );
-    let anthropic_ver = {
-        let hot = state.hot.load();
-        upstream
-            .anthropic_version(&hot.gateway.anthropic_version)
-            .to_string()
-    };
+    let anthropic_ver = upstream
+        .anthropic_version(&hot.gateway.anthropic_version)
+        .to_string();
     upstream::apply_auth(
         &mut req_headers,
         protocol,
@@ -3593,30 +3588,29 @@ async fn upstream_passthrough(
     upstream::apply_header_overrides(&mut req_headers, overrides);
 
     let client = {
-        let mut lists: Vec<Vec<String>> = vec![state.hot.load().proxy.no_proxy.clone()];
+        let mut lists: Vec<&[String]> = vec![hot.proxy.no_proxy.as_slice()];
         let eff_proxy_id = if upstream.use_proxy {
             upstream
                 .proxy_id
-                .or_else(|| Uuid::parse_str(&state.hot.load().proxy.default_proxy_id).ok())
+                .or_else(|| Uuid::parse_str(hot.proxy.default_proxy_id.as_str()).ok())
         } else {
             None
         };
         if let Some(pid) = eff_proxy_id {
             if let Some(p) = snap.proxies.get(&pid) {
-                lists.push(p.no_proxy.clone());
+                lists.push(p.no_proxy.as_slice());
             }
         }
         if upstream.use_proxy && upstream::no_proxy_match(&lists, &url) {
             state.client_pools.direct_client()
         } else {
-            let default_proxy_id = state.hot.load().proxy.default_proxy_id.clone();
             state
                 .client_pools
-                .client_for(&upstream, &snap, &default_proxy_id)
+                .client_for(&upstream, &snap, hot.proxy.default_proxy_id.as_str())
         }
     };
     let stream_timeout_ms: i32 = {
-        let secs = state.hot.load().gateway.stream_timeout_secs;
+        let secs = hot.gateway.stream_timeout_secs;
         if secs == 0 {
             0
         } else {
@@ -3793,8 +3787,9 @@ async fn images_generations(
     let mut debug_req: Option<(serde_json::Value, bool)> = None;
 
     // 预取热配置（避免跨 await 持有 ArcSwap guard）
-    let gateway_cfg = state.hot.load().gateway.clone();
-    let default_proxy_id = state.hot.load().proxy.default_proxy_id.clone();
+    let hot = state.hot.load_full();
+    let gateway_cfg = &hot.gateway;
+    let default_proxy_id = hot.proxy.default_proxy_id.as_str();
 
     // 3. body 解析 + 统一图片请求 + 模型提取
     let body_value: serde_json::Value = match serde_json::from_slice(&body) {
@@ -4096,17 +4091,17 @@ async fn images_generations(
 
         // 客户端：no_proxy 并集（全局 + 所选代理）+ client_for（同 run_gateway 写法）
         let client = {
-            let mut lists: Vec<Vec<String>> = vec![state.hot.load().proxy.no_proxy.clone()];
+            let mut lists: Vec<&[String]> = vec![hot.proxy.no_proxy.as_slice()];
             let eff_proxy_id = if upstream.use_proxy {
                 upstream
                     .proxy_id
-                    .or_else(|| uuid::Uuid::parse_str(&default_proxy_id).ok())
+                    .or_else(|| uuid::Uuid::parse_str(default_proxy_id).ok())
             } else {
                 None
             };
             if let Some(pid) = eff_proxy_id {
                 if let Some(p) = snap.proxies.get(&pid) {
-                    lists.push(p.no_proxy.clone());
+                    lists.push(p.no_proxy.as_slice());
                 }
             }
             if upstream.use_proxy && upstream::no_proxy_match(&lists, &url) {
@@ -4114,7 +4109,7 @@ async fn images_generations(
             } else {
                 state
                     .client_pools
-                    .client_for(upstream, &snap, &default_proxy_id)
+                    .client_for(upstream, &snap, default_proxy_id)
             }
         };
 
@@ -4155,7 +4150,7 @@ async fn images_generations(
                             //  受控下载：media_download.enabled 时把 URL 图片转 b64_json
                             // 回填（防 CDN URL 过期）；失败保留原 URL 不阻断响应。
                             let mut images = images;
-                            if state.hot.load().media_download.enabled {
+                            if hot.media_download.enabled {
                                 for img in images.iter_mut() {
                                     if img.b64_json.is_none() {
                                         if let Some(u) = img.url.clone() {

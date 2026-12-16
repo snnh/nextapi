@@ -467,10 +467,13 @@ async fn main() -> anyhow::Result<()> {
         )
         .nest(
             "/api",
-            admin::router().route_layer(middleware::from_fn_with_state(
-                state.clone(),
-                auth::require_admin,
-            )),
+            admin::router()
+                .route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    auth::require_admin,
+                ))
+                // 管理端 JSON/导入请求独立上限（8 MiB），避免继承网关 100 MiB 大请求体上限。
+                .layer(DefaultBodyLimit::max(config::body_limit_bytes(8))),
         )
         .merge(gateway::router(state.clone()))
         // 管理后台静态资源（web/dist 内嵌；SPA fallback）

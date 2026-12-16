@@ -209,7 +209,7 @@ impl Default for ClientPools {
 }
 
 /// `no_proxy` 匹配：命中 `lists` 中任一列表的任一规则（CIDR/域名/`*` 后缀通配）→ 返回 true（应直连）。
-pub fn no_proxy_match(lists: &[Vec<String>], url: &str) -> bool {
+pub fn no_proxy_match<L: AsRef<[String]>>(lists: &[L], url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
     };
@@ -217,9 +217,11 @@ pub fn no_proxy_match(lists: &[Vec<String>], url: &str) -> bool {
     if host.is_empty() {
         return false;
     }
-    lists
-        .iter()
-        .any(|list| list.iter().any(|pat| no_proxy_pattern_match(pat, host)))
+    lists.iter().any(|list| {
+        list.as_ref()
+            .iter()
+            .any(|pat| no_proxy_pattern_match(pat, host))
+    })
 }
 
 fn no_proxy_pattern_match(pattern: &str, host: &str) -> bool {
