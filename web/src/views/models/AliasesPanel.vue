@@ -317,16 +317,23 @@ function suggestModels(
 // —— 脏表单守卫：表单值变化需二次确认才关闭 ——
 const dirtyGuard = useDirtyGuard(() => dlg.form)
 
+/** 加载序号：刷新与保存/删除后重载并发时丢弃过期响应 */
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   pageLoading.value = true
   try {
-    items.value = await aliasApi.list()
+    const rows = await aliasApi.list()
+    if (seq !== loadSeq) return
+    items.value = rows
     listError.value = ''
   } catch (e) {
+    if (seq !== loadSeq) return
     listError.value = errMsg(e)
     ElMessage.error(errMsg(e))
   } finally {
-    pageLoading.value = false
+    if (seq === loadSeq) pageLoading.value = false
   }
 }
 

@@ -165,13 +165,12 @@ fn validate_pair(from: &str, to: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// 供 no_proxy 判定用的代表 URL（与 fetch_and_store 内部 URL 推导一致）。
+/// 供 no_proxy 判定用的代表 URL（与 `billing::fx::fetch_and_store` 内部 URL 推导同源）。
+///
+/// 直接复用 `billing::fx::fetch_url`：frankfurter 带 `symbols` 参数、custom 用配置的
+/// 域名/路径、ecb 用固定 XML 地址，保证探测 URL 与实际拉取 URL 永远一致。
 fn fx_probe_url(cfg: &crate::config::FxAutoFetchCfg) -> String {
-    match cfg.provider.as_str() {
-        "ecb" => "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml".into(),
-        "custom" => format!("https://{}", cfg.base),
-        _ => format!("https://api.frankfurter.app/latest?base={}", cfg.base),
-    }
+    billing_fx::fetch_url(cfg)
 }
 
 /// 构建汇率拉取 client：统一走 netguard（仅 https、DNS 钉住、禁重定向、禁自动解压），
@@ -213,5 +212,24 @@ mod tests {
         assert!(validate_pair("CNY", "EUR").is_err());
         assert!(validate_pair("CNY", "CNY").is_err());
         assert!(validate_pair("", "CNY").is_err());
+    }
+
+    #[test]
+    fn probe_url_matches_fetch_url() {
+        // 探测 URL 与实际拉取 URL 必须一致（frankfurter 需带 symbols 参数）
+        let mut cfg = crate::config::FxAutoFetchCfg::default();
+        assert_eq!(
+            fx_probe_url(&cfg),
+            "https://api.frankfurter.app/latest?base=USD&symbols=CNY"
+        );
+        assert_eq!(fx_probe_url(&cfg), billing_fx::fetch_url(&cfg));
+        cfg.provider = "custom".into();
+        cfg.base = "fx.example.com/latest".into();
+        assert_eq!(fx_probe_url(&cfg), "https://fx.example.com/latest");
+        cfg.provider = "ecb".into();
+        assert_eq!(
+            fx_probe_url(&cfg),
+            "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+        );
     }
 }

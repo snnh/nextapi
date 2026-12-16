@@ -273,8 +273,11 @@ async fn exec_http(
             }
         };
         let headers = resp.headers().clone();
+        // 流建立后按「读空闲超时」约束：stream_timeout_secs 秒无新数据即断流报错；
+        // 总时长不限，长流不再被总超时硬切（建连/响应头阶段已由上面的超时约束）。
         Ok(ExecOutcome::Stream {
-            source: upstream::StreamSource::Http(resp),
+            source: upstream::StreamSource::Http(resp)
+                .with_idle_timeout(stream_idle_timeout(stream_timeout_ms)),
             headers,
         })
     } else if codex_aggregate {
@@ -290,14 +293,28 @@ async fn exec_http(
             }
         };
         let headers = resp.headers().clone();
-        crate::upstream::codex::aggregate_stream_to_json(resp)
-            .await
-            .map(|body| ExecOutcome::Json { body, headers })
+        // 聚合整段响应属非流式语义：仍按上游 timeout_ms 总超时兜底
+        let agg = crate::upstream::codex::aggregate_stream_to_json(resp);
+        let body = if timeout_ms > 0 {
+            match tokio::time::timeout(Duration::from_millis(timeout_ms as u64), agg).await {
+                Ok(r) => r?,
+                Err(_) => return Err(UpstreamError::Timeout),
+            }
+        } else {
+            agg.await?
+        };
+        Ok(ExecOutcome::Json { body, headers })
     } else {
         upstream::execute_nonstream_with_headers_payload(client, url, headers, body, timeout_ms)
             .await
             .map(|(headers, body)| ExecOutcome::Json { body, headers })
     }
+}
+
+/// 流式读空闲超时：`gateway.stream_timeout_secs`（0 = 不设）。
+/// 语义为「多久没有新数据就判定上游卡死」，而非整条流的总时长上限。
+fn stream_idle_timeout(stream_timeout_ms: i32) -> Option<Duration> {
+    (stream_timeout_ms > 0).then(|| Duration::from_millis(stream_timeout_ms as u64))
 }
 
 /// 额度抓头回调：把 codex 响应的 `x-codex-*` 头异步写入 `upstreams.extra.quota`。
@@ -515,7 +532,10 @@ fn finalize_stream(stream: &mut TeeStream) {
     let start = stream.start;
     let failed = stream.failed.take();
     let failed_auth = stream.failed_auth;
-    tokio::spawn(async move {
+    // 取 sink 句柄后再离开 stream（必要时可 drop 锁），任务交由 sink 登记：
+    // 优雅关闭的 wait_pending() 会等待它落地，避免收尾任务随 runtime 丢弃而丢计费。
+    let sink = ctx.state.log_sink.clone();
+    sink.spawn_tracked(async move {
         // take 而非 clone：收集缓冲此后即废弃，避免整段拷贝
         let (head, tail, ttfb, usage) = {
             let mut c = collect.lock().unwrap_or_else(|p| p.into_inner());
@@ -2228,6 +2248,21 @@ async fn run_gateway(
                 )
             }
         };
+        // 客户端构建失败（TLS/代理异常）：记账后 500 早退，不让请求 panic
+        let (client, via_proxy) = match (client, via_proxy) {
+            (Ok(c), v) => (c, v),
+            (Err(e), _) => {
+                let msg = format!("上游客户端构建失败: {e}");
+                log_fail(&state, &tmpl, start, 500, &msg, 0);
+                return record_fail(
+                    &state,
+                    &key,
+                    entry,
+                    start,
+                    error_resp(entry_protocol, &request_id, 500, "上游客户端构建失败"),
+                );
+            }
+        };
 
         let lock = route.lock_upstream;
         let retry_limit = if lock { 0 } else { route.retries.max(0) as u32 };
@@ -2363,7 +2398,9 @@ async fn run_gateway(
                     )
                     .await
                     .map(|source| ExecOutcome::Stream {
-                        source: upstream::StreamSource::Bytes(source),
+                        // 读空闲超时与 HTTP 流一致（devin 侧仍带总超时的旧行为，见报告）
+                        source: upstream::StreamSource::Bytes(source)
+                            .with_idle_timeout(stream_idle_timeout(stream_timeout_ms)),
                         headers: HeaderMap::new(),
                     })
                 } else {
@@ -3125,6 +3162,21 @@ async fn openai_responses_compact(
                 )
             }
         };
+        // 客户端构建失败（TLS/代理异常）：记账后 500 早退，不让请求 panic
+        let client = match client {
+            Ok(c) => c,
+            Err(e) => {
+                let msg = format!("上游客户端构建失败: {e}");
+                log_fail(&state, &tmpl, start, 500, &msg, 0);
+                return record_fail(
+                    &state,
+                    &key,
+                    entry,
+                    start,
+                    error_resp(entry_protocol, &request_id, 500, "上游客户端构建失败"),
+                );
+            }
+        };
 
         let lock = route.lock_upstream;
         let retry_limit = if lock { 0 } else { route.retries.max(0) as u32 };
@@ -3818,6 +3870,22 @@ async fn upstream_passthrough(
                 .client_for(&upstream, &snap, hot.proxy.default_proxy_id.as_str())
         }
     };
+    // 客户端构建失败（TLS/代理异常）：记账后 502 早退，不让请求 panic
+    let client = match client {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("上游客户端构建失败: {e}");
+            log_fail(&state, &tmpl, start, 502, &msg, 0);
+            let lbl = metrics_labels_up(&key, entry_for_protocol(protocol), &upstream);
+            return record(
+                &state.metrics,
+                &lbl,
+                start,
+                true,
+                error_resp(protocol, &request_id, 502, "上游客户端构建失败"),
+            );
+        }
+    };
     let stream_timeout_ms: i32 = {
         let secs = hot.gateway.stream_timeout_secs;
         if secs == 0 {
@@ -4198,7 +4266,14 @@ async fn images_generations(
                 Ok(k) => k,
                 Err(msg) => {
                     log_fail(&state, &tmpl, start, 400, msg, 0);
-                    return error_resp(Protocol::OpenaiChat, &request_id, 400, msg);
+                    let lbl = image_metrics_labels(&key, "");
+                    return record(
+                        &state.metrics,
+                        &lbl,
+                        start,
+                        true,
+                        error_resp(Protocol::OpenaiChat, &request_id, 400, msg),
+                    );
                 }
             };
             let fp = crate::idempotency::fingerprint(&body_value);
@@ -4215,12 +4290,26 @@ async fn images_generations(
                 }
                 Ok(crate::idempotency::Begin::Conflict(msg)) => {
                     log_fail(&state, &tmpl, start, 409, msg, 0);
-                    return error_resp(Protocol::OpenaiChat, &request_id, 409, msg);
+                    let lbl = image_metrics_labels(&key, "");
+                    return record(
+                        &state.metrics,
+                        &lbl,
+                        start,
+                        true,
+                        error_resp(Protocol::OpenaiChat, &request_id, 409, msg),
+                    );
                 }
                 Err(e) => {
                     let msg = format!("幂等键存储失败: {e}");
                     log_fail(&state, &tmpl, start, 500, &msg, 0);
-                    return error_resp(Protocol::OpenaiChat, &request_id, 500, "幂等键存储失败");
+                    let lbl = image_metrics_labels(&key, "");
+                    return record(
+                        &state.metrics,
+                        &lbl,
+                        start,
+                        true,
+                        error_resp(Protocol::OpenaiChat, &request_id, 500, "幂等键存储失败"),
+                    );
                 }
             }
         }
@@ -4309,6 +4398,17 @@ async fn images_generations(
                 state
                     .client_pools
                     .client_for(upstream, &snap, default_proxy_id)
+            }
+        };
+        // 客户端构建失败（TLS/代理异常）：记为候选失败并转移到下一个候选（不 panic）。
+        // 全部候选失败时由循环后的统一兜底记账（log_fail + record），不会漏指标。
+        let client = match client {
+            Ok(c) => c,
+            Err(e) => {
+                last_upstream = Some(upstream.name.clone());
+                last_err = Some(UpstreamError::Connect(format!("上游客户端构建失败: {e}")));
+                failed_candidates += 1;
+                continue 'outer;
             }
         };
 
@@ -4465,14 +4565,28 @@ async fn images_generations(
                                             if let Some(rid) = idem_rec {
                                                 let _ = crate::idempotency::fail(&state.db, rid).await;
                                             }
-                                            return error_resp(Protocol::OpenaiChat, &request_id, 500, &msg);
+                                            let lbl = image_metrics_labels_up(&key, upstream);
+                                            return record(
+                                                &state.metrics,
+                                                &lbl,
+                                                start,
+                                                true,
+                                                error_resp(Protocol::OpenaiChat, &request_id, 500, &msg),
+                                            );
                                         }
                                         Err(e) => {
                                             log_fail(&state, &tmpl, start, 500, &format!("写入媒体任务失败: {e}"), (idx + failed_candidates) as i32);
                                             if let Some(rid) = idem_rec {
                                                 let _ = crate::idempotency::fail(&state.db, rid).await;
                                             }
-                                            return error_resp(Protocol::OpenaiChat, &request_id, 500, "写入媒体任务失败");
+                                            let lbl = image_metrics_labels_up(&key, upstream);
+                                            return record(
+                                                &state.metrics,
+                                                &lbl,
+                                                start,
+                                                true,
+                                                error_resp(Protocol::OpenaiChat, &request_id, 500, "写入媒体任务失败"),
+                                            );
                                         }
                                     },
                                     Err(e) => {
@@ -4480,7 +4594,14 @@ async fn images_generations(
                                         if let Some(rid) = idem_rec {
                                             let _ = crate::idempotency::fail(&state.db, rid).await;
                                         }
-                                        return error_resp(Protocol::OpenaiChat, &request_id, 500, "写入媒体任务失败");
+                                        let lbl = image_metrics_labels_up(&key, upstream);
+                                        return record(
+                                            &state.metrics,
+                                            &lbl,
+                                            start,
+                                            true,
+                                            error_resp(Protocol::OpenaiChat, &request_id, 500, "写入媒体任务失败"),
+                                        );
                                     }
                                 };
                             let body_json = serde_json::json!({ "task_id": task_id });

@@ -1,10 +1,7 @@
 <template>
   <div class="page usage-page">
-    <!-- 页头：说明 + 刷新全部（两段唯一的联动入口） -->
+    <!-- 页头：刷新全部（两段唯一的联动入口）；页面说明统一放在顶栏 HelpTip，避免与正文重复 -->
     <div class="page-head">
-      <p class="page-desc">
-        按时间范围查看请求量、Token、成本与延迟；页面底部可直接排查具体请求。
-      </p>
       <div class="page-head-actions usage-head-actions">
         <span class="hint refresh-status">{{ autoRefreshHint }}</span>
         <el-button :icon="Refresh" :loading="refreshing" @click="refreshAll">刷新全部</el-button>
@@ -131,12 +128,9 @@ async function refreshAll() {
 <style scoped>
 /* 移动端：页头与段头只保留必要信息，把首屏还给筛选与数据 */
 @media (max-width: 839px) {
-  /* 顶栏已给出页面名；手机保留页头一行（自动刷新说明 + 刷新全部），隐藏说明段落 */
+  /* 顶栏已给出页面名与页面说明；手机保留页头一行（自动刷新说明 + 刷新全部） */
   .usage-page :deep(.page-head) {
     margin-bottom: var(--nx-space-3);
-  }
-  .usage-page :deep(.page-desc) {
-    display: none;
   }
   .usage-page :deep(.usage-head-actions) {
     width: 100%;
@@ -174,6 +168,11 @@ async function refreshAll() {
 
 .usage-page {
   --usage-section-gap: var(--nx-space-6);
+}
+
+/* 页头只剩操作区：保持右对齐，与其它页面的页头布局一致 */
+.usage-page .usage-head-actions {
+  margin-left: auto;
 }
 
 .usage-section + .usage-section {

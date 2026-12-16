@@ -137,9 +137,15 @@ fn unit_quantity(unit: &str, input: &PricingInput) -> Option<Decimal> {
         "token_cache_write" => token_measure(input.cache_write_tokens),
         "token_cache_read" => token_measure(input.cache_read_tokens),
         "image" => input.images.filter(|&n| n > 0).map(Decimal::from),
-        "video_second" => input.video_seconds.map(ceil_seconds),
+        // video_seconds=0（或负）视为无用量：不能 ceil 成 1 秒白收一秒的钱
+        "video_second" => video_measure(input.video_seconds),
         _ => None,
     }
+}
+
+/// 视频用量（>0 才视为有量，再 CEIL 到整秒且至少 1 秒）。
+fn video_measure(v: Option<Decimal>) -> Option<Decimal> {
+    v.filter(|s| *s > Decimal::ZERO).map(ceil_seconds)
 }
 
 /// token 类 cost 需除以 1_000_000；其余单位直接相乘。
@@ -503,7 +509,8 @@ fn has_usage(ev: &crate::logging::LogEvent) -> bool {
         || ev.cache_write_tokens.unwrap_or(0) > 0
         || ev.cache_read_tokens.unwrap_or(0) > 0
         || ev.images.unwrap_or(0) > 0
-        || ev.video_seconds.is_some()
+        // 0 秒视频不算用量（否则会被 ceil 成 1 秒产生费用）
+        || ev.video_seconds.is_some_and(|s| s > Decimal::ZERO)
 }
 
 /// 从事件构造计价输入。：填入图片/视频维度（media_tasks 已完成计价的事件由 price_batch 跳过）。
@@ -1220,5 +1227,83 @@ mod tests {
             )
             .priced
         );
+    }
+    #[test]
+    fn video_seconds_zero_has_no_usage() {
+        // video_seconds=0（或负）不得产生用量：旧实现 ceil(0)=1 秒，会按 1 秒计费。
+        let fxs = fx_set(&[]);
+        let rules = vec![base_rule("video_second", "CNY", "0.5")];
+        let at = local_dt("Asia/Shanghai", 2026, 1, 5, 10, 0);
+        for zero in [Decimal::ZERO, Decimal::from_str("-3").unwrap()] {
+            let input = PricingInput {
+                at,
+                video_seconds: Some(zero),
+                ..Default::default()
+            };
+            assert!(unit_quantity("video_second", &input).is_none());
+            let res = price_with_rules(&rules, &fxs, &input, "Asia/Shanghai");
+            assert!(res.lines.is_empty(), "0 秒视频不应产生计价行");
+            assert!(!res.priced);
+            assert!(res.cost_cny.is_none());
+        }
+        // 正的小数秒仍 CEIL 到 1 秒并计费
+        let input = PricingInput {
+            at,
+            video_seconds: Some(Decimal::from_str("0.4").unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(unit_quantity("video_second", &input).unwrap(), Decimal::ONE);
+        let res = price_with_rules(&rules, &fxs, &input, "Asia/Shanghai");
+        assert!(res.priced);
+        assert_eq!(res.lines[0].quantity, Decimal::ONE);
+        assert_eq!(res.cost_cny.unwrap(), Decimal::from_str("0.5").unwrap());
+        // 1.2 秒 → 2 秒
+        let input = PricingInput {
+            at,
+            video_seconds: Some(Decimal::from_str("1.2").unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(
+            unit_quantity("video_second", &input).unwrap(),
+            Decimal::from(2)
+        );
+    }
+
+    #[test]
+    fn has_usage_ignores_zero_video_seconds() {
+        // 只有 video_seconds=0 的事件不算「有用量」→ price_batch 直接跳过，不计价不发费用。
+        let mut ev: crate::logging::LogEvent = serde_json::from_value(serde_json::json!({
+            "request_id": "r1",
+            "ts": "2026-01-05T02:00:00Z",
+            "key_id": null,
+            "model": "m",
+            "upstream_id": null,
+            "protocol_in": "openai_chat",
+            "protocol_out": "openai_chat",
+            "convert_mode": "none",
+            "stream": false,
+            "status": 200,
+            "error": null,
+            "prompt_tokens": null,
+            "completion_tokens": null,
+            "cache_write_tokens": null,
+            "cache_read_tokens": null,
+            "video_seconds": "0",
+            "latency_ms": null,
+            "retry_count": 0,
+            "ttfb_ms": null,
+            "degraded": false,
+            "usage_raw": null,
+            "debug_payload": null
+        }))
+        .unwrap();
+        assert!(!has_usage(&ev));
+        // 正数秒 → 有用量
+        ev.video_seconds = Some(Decimal::from_str("0.01").unwrap());
+        assert!(has_usage(&ev));
+        // token 类用量照旧
+        ev.video_seconds = Some(Decimal::ZERO);
+        ev.prompt_tokens = Some(1);
+        assert!(has_usage(&ev));
     }
 }

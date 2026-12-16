@@ -20,7 +20,7 @@
       <template #header>
         <div class="card-title">
           <span>手动设定汇率</span>
-          <span class="hint">输入框留空 = 该方向不修改；均需 &gt; 0</span>
+          <span class="hint">输入框默认留空，占位符显示当前生效汇率；只提交你填写（修改）的方向</span>
         </div>
       </template>
       <div class="manual-row">
@@ -32,7 +32,7 @@
           :precision="6"
           :controls="false"
           aria-label="USD 到 CNY 手动汇率"
-          placeholder="输入汇率数值"
+          :placeholder="usdCnyPlaceholder"
         />
       </div>
       <div class="manual-row">
@@ -44,7 +44,7 @@
           :precision="6"
           :controls="false"
           aria-label="CNY 到 USD 手动汇率"
-          placeholder="输入汇率数值"
+          :placeholder="cnyUsdPlaceholder"
         />
       </div>
       <div class="manual-actions">
@@ -60,7 +60,12 @@
           <ListViewToggle v-model="listView" class="fx-view-toggle" />
         </div>
       </template>
-      <div v-if="showCards" class="fx-cards">
+      <ErrorState
+        v-if="listError"
+        :message="`汇率列表加载失败：${listError}`"
+        @retry="load"
+      />
+      <div v-else-if="showCards" class="fx-cards">
         <article v-for="row in fxRows" :key="`${row.currency_from}-${row.currency_to}`" class="fx-card">
           <div class="fx-card-head">
             <span class="mono">{{ row.currency_from }} → {{ row.currency_to }}</span>
@@ -111,10 +116,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { RefreshRight } from '@element-plus/icons-vue'
 import { fxApi } from '@/api'
+import ErrorState from '@/components/common/ErrorState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
@@ -126,38 +132,70 @@ const loading = ref(false)
 const { isMobile } = useBreakpoint()
 const { viewMode: listView, isCard: showCards } = useListView('fx')
 const fxRows = ref<FxRow[]>([])
+/** 加载失败原因：非空时渲染 ErrorState（带重试），避免落到「暂无汇率数据」空态 */
+const listError = ref('')
+// 手动汇率输入框：默认留空（不强行回填当前值），占位符展示当前生效汇率，
+// 提交时只发送用户实际填写的方向，未填写的方向保持服务端原值不变。
 const usdCny = ref<number | null>(null)
 const cnyUsd = ref<number | null>(null)
+const usdCnyCurrent = ref<string>('')
+const cnyUsdCurrent = ref<string>('')
+const usdCnyPlaceholder = computed(() =>
+  usdCnyCurrent.value ? `当前 ${usdCnyCurrent.value}，留空则不修改` : '输入汇率数值（留空则不修改）',
+)
+const cnyUsdPlaceholder = computed(() =>
+  cnyUsdCurrent.value ? `当前 ${cnyUsdCurrent.value}，留空则不修改` : '输入汇率数值（留空则不修改）',
+)
 const saving = ref(false)
 const refreshing = ref(false)
+/** 加载序号：并发刷新时丢弃过期响应 */
+let loadSeq = 0
 
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   try {
-    fxRows.value = await fxApi.list()
-    const usd = fxRows.value.find((r) => r.currency_from === 'USD' && r.currency_to === 'CNY')
-    const cny = fxRows.value.find((r) => r.currency_from === 'CNY' && r.currency_to === 'USD')
-    usdCny.value = usd ? Number(usd.rate) : null
-    cnyUsd.value = cny ? Number(cny.rate) : null
+    const rows = await fxApi.list()
+    if (seq !== loadSeq) return
+    fxRows.value = rows
+    listError.value = ''
+    const usd = rows.find((r) => r.currency_from === 'USD' && r.currency_to === 'CNY')
+    const cny = rows.find((r) => r.currency_from === 'CNY' && r.currency_to === 'USD')
+    usdCnyCurrent.value = usd ? fmtMoney(usd.rate) : ''
+    cnyUsdCurrent.value = cny ? fmtMoney(cny.rate) : ''
+    // 重新载入后清空用户输入，保证「填了才会提交」的语义
+    usdCny.value = null
+    cnyUsd.value = null
   } catch (e) {
+    if (seq !== loadSeq) return
+    listError.value = errMsg(e)
     ElMessage.error(errMsg(e))
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
 onMounted(load)
 
 async function saveManual() {
+  // 只提交用户填写的方向：未填写的方向不进入 items，服务端保持原值
   const items: { from: string; to: string; rate: number }[] = []
-  if (usdCny.value && usdCny.value > 0) {
+  if (usdCny.value !== null && usdCny.value !== undefined) {
+    if (!(usdCny.value > 0)) {
+      ElMessage.warning('USD → CNY 需为大于 0 的数值，或留空表示不修改')
+      return
+    }
     items.push({ from: 'USD', to: 'CNY', rate: usdCny.value })
   }
-  if (cnyUsd.value && cnyUsd.value > 0) {
+  if (cnyUsd.value !== null && cnyUsd.value !== undefined) {
+    if (!(cnyUsd.value > 0)) {
+      ElMessage.warning('CNY → USD 需为大于 0 的数值，或留空表示不修改')
+      return
+    }
     items.push({ from: 'CNY', to: 'USD', rate: cnyUsd.value })
   }
   if (!items.length) {
-    ElMessage.warning('请至少填写一个方向（且需大于 0）')
+    ElMessage.warning('请至少填写一个方向（留空的方向不会被修改）')
     return
   }
   saving.value = true

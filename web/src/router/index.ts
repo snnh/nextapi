@@ -66,15 +66,10 @@ router.beforeEach(async (to) => {
 })
 
 // 页面标题跟随路由（浏览器历史与读屏都依赖它）
+// 滚动复位与 hash 定位统一由 MainLayout 负责（含标题聚焦），此处不再重复处理。
 router.afterEach((to) => {
   const title = typeof to.meta.title === 'string' ? to.meta.title : ''
   document.title = title ? `${title} · NextAPI` : 'NextAPI'
-  // 页面滚动容器是 MainLayout 的 #main；带 hash 的跳转由目标页面自行定位。
-  if (!to.hash) {
-    requestAnimationFrame(() => {
-      document.getElementById('main')?.scrollTo({ top: 0 })
-    })
-  }
 })
 
 // 发版后旧入口 chunk 已不存在：提示刷新，并做 10s 防抖避免循环刷新

@@ -762,8 +762,8 @@ function onEditRoute(route: RouteOut) {
 function onAddRoute(model: string) {
   viewMode.value = 'routes'
   detailVisible.value = false
-  openCreate()
-  form.model_pattern = model
+  // 预填必须在 snapshot 之前完成，否则刚打开就被判为「有未保存修改」
+  openCreate({ model_pattern: model })
 }
 
 function gotoPricing(model: string) {
@@ -927,10 +927,11 @@ async function loadData() {
 onMounted(loadData)
 
 // —— 弹窗打开 / 回填 ——
-function openCreate() {
+/** 打开新增弹窗；prefill 用于预填（如从模型详情带入模型名），预填后再记脏检查基线 */
+function openCreate(prefill?: Partial<FormState>) {
   isEdit.value = false
   dialogIndex.value = -1
-  Object.assign(form, defaultForm())
+  Object.assign(form, defaultForm(), prefill ?? {})
   dirtyGuard.snapshot()
   dialogVisible.value = true
 }

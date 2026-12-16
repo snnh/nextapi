@@ -1064,25 +1064,35 @@ function buildPreviewReq(): PreviewReq {
   return body
 }
 
+/** 试算请求序号：并发/连点回车时丢弃过期响应（慢响应不得覆盖新结果） */
+let previewSeq = 0
+
 async function runPreview() {
   if (!previewFormRef.value) return
+  // 进入守卫：试算中不再并发发起（回车连点/重复提交）
+  if (previewing.value) return
   try {
     await previewFormRef.value.validate()
   } catch {
     return
   }
+  // 校验是异步的，期间可能有另一次试算已启动
+  if (previewing.value) return
+  const seq = ++previewSeq
   const runKey = previewParamKey()
   previewing.value = true
   try {
     const resp = await pricingApi.preview(buildPreviewReq())
+    if (seq !== previewSeq) return
     previewResp.value = resp
     previewRunKey = runKey
     // 请求期间参数又被改动 → 结果视为过期，提示重新试算
     previewStale.value = previewParamKey() !== runKey
   } catch (e) {
+    if (seq !== previewSeq) return
     ElMessage.error(errMsg(e))
   } finally {
-    previewing.value = false
+    if (seq === previewSeq) previewing.value = false
   }
 }
 
@@ -1123,6 +1133,9 @@ function resetPreview() {
   previewForm.video_resolution = ''
   previewForm.video_task_type = ''
   previewFormRef.value?.clearValidate()
+  // 重置后作废在途试算响应，避免旧结果回填到已清空的表单
+  previewSeq++
+  previewing.value = false
   previewRunKey = ''
   previewStale.value = false
   previewResp.value = null

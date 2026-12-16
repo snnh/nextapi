@@ -957,6 +957,24 @@ pub fn chunk_to_ir(
     chunk.model = v["model"].as_str().unwrap_or_default().to_string();
     chunk.created = v["created"].as_i64().unwrap_or(0);
 
+    // 顶层 error 帧（部分 OpenAI 兼容实现流中途直接发 `{"error":{...}}`）：
+    // 此前被当成 choices 为空的普通 chunk 丢弃，下游仍补发伪造的成功终止。
+    // 现映射为 finish=failed 的终止 chunk，由出站侧发各协议的流内失败信号。
+    if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+        let msg = err["message"].as_str().unwrap_or("未知错误");
+        ctx.degrade("stream.error", format!("Chat 流错误帧: {msg}"));
+        chunk.choices.push(IrChunkChoice {
+            index: 0,
+            delta: IrDelta::default(),
+            finish_reason: Some("failed".into()),
+        });
+        // 错误帧可能同时带 usage（部分实现如此）：保留以免计费丢失
+        if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
+            chunk.usage = Some(parse_usage(u));
+        }
+        return Ok(Some(chunk));
+    }
+
     if let Some(choices) = v.get("choices").and_then(|c| c.as_array()) {
         for c in choices {
             chunk.choices.push(parse_chunk_choice(c, ctx)?);
@@ -1034,6 +1052,33 @@ pub fn chunk_from_ir(
     st: &mut StreamState,
     ctx: &mut ConvCtx,
 ) -> Result<Vec<String>, ConvertError> {
+    // 上游流内失败（Anthropic/Responses 的 error 事件转成 IR finish=failed）：
+    // OpenAI 客户端会把 `finish_reason:"failed"` 当成正常结束（甚至当成功），
+    // 故改发流内 error 事件；终止载荷 [DONE] 由 stream_end 统一发一次，此处不重复。
+    if chunk
+        .choices
+        .iter()
+        .any(|c| c.finish_reason.as_deref() == Some("failed"))
+    {
+        let mut events = vec![serde_json::json!({
+            "error": { "message": "上游响应失败", "type": "server_error" }
+        })
+        .to_string()];
+        // 失败帧常带最终 usage：补一条 usage-only 帧（OpenAI include_usage 标准形态，
+        // choices 为空），否则计费与客户端统计全丢。
+        if let Some(u) = &chunk.usage {
+            let mut obj = chunk.extra.clone();
+            obj.insert("id".into(), Value::String(chunk.id.clone()));
+            obj.insert("model".into(), Value::String(chunk.model.clone()));
+            obj.insert("created".into(), Value::from(chunk.created));
+            obj.insert("choices".into(), Value::Array(vec![]));
+            obj.insert("usage".into(), usage_to_json(u, ctx));
+            let s = serde_json::to_string(&Value::Object(obj))
+                .map_err(|e| ConvertError::Parse(e.to_string()))?;
+            events.push(s);
+        }
+        return Ok(events);
+    }
     let mut obj = chunk.extra.clone();
     obj.insert("id".into(), Value::String(chunk.id.clone()));
     obj.insert("model".into(), Value::String(chunk.model.clone()));
@@ -1723,5 +1768,95 @@ mod chat_thinking_tests {
             .degraded_header()
             .unwrap_or_default()
             .contains("ext.thinking"));
+    }
+}
+
+#[cfg(test)]
+mod stream_error_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 入站：顶层 `{"error":{...}}` 帧不再被当普通空 chunk，而是 failed 终止 chunk。
+    #[test]
+    fn top_level_error_frame_maps_to_failed_chunk() {
+        let mut ctx = ConvCtx::new();
+        let mut st = StreamState::default();
+        let data = json!({
+            "error": { "message": "rate limit exceeded", "type": "rate_limit_error" },
+            "usage": { "prompt_tokens": 3, "completion_tokens": 0 }
+        })
+        .to_string();
+        let chunk = chunk_to_ir(&data, &mut st, &mut ctx)
+            .unwrap()
+            .expect("error 帧应产出 chunk");
+        assert_eq!(chunk.choices.len(), 1);
+        assert_eq!(chunk.choices[0].finish_reason.as_deref(), Some("failed"));
+        assert!(chunk.usage.is_some(), "错误帧携带的 usage 应保留");
+        assert!(ctx
+            .degraded_header()
+            .unwrap_or_default()
+            .contains("stream.error"));
+    }
+
+    /// 出站：finish=failed 不得作为普通 finish_reason 下发，改发 OpenAI 流内 error 事件；
+    /// usage 以 usage-only 帧补发；[DONE] 仍由 stream_end 只发一次。
+    #[test]
+    fn failed_finish_emits_error_event_not_finish_reason() {
+        let mut ctx = ConvCtx::new();
+        let mut st = StreamState::default();
+        let chunk = IrChunk {
+            id: "chatcmpl_1".into(),
+            model: "gpt-4o".into(),
+            created: 1,
+            choices: vec![IrChunkChoice {
+                index: 0,
+                delta: IrDelta::default(),
+                finish_reason: Some("failed".into()),
+            }],
+            usage: Some(IrUsage {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let events = chunk_from_ir(&chunk, &mut st, &mut ctx).unwrap();
+        assert_eq!(
+            events.len(),
+            2,
+            "应为 error 事件 + usage-only 帧: {events:?}"
+        );
+        let err: Value = serde_json::from_str(&events[0]).unwrap();
+        assert_eq!(err["error"]["type"], "server_error");
+        assert_eq!(err["error"]["message"], "上游响应失败");
+        let usage: Value = serde_json::from_str(&events[1]).unwrap();
+        assert_eq!(usage["choices"], json!([]));
+        assert_eq!(usage["usage"]["prompt_tokens"], 10);
+        // 任何事件都不得下发 finish_reason=failed
+        assert!(!events.iter().any(|e| e.contains("\"failed\"")));
+        // 终止载荷只发一次 [DONE]
+        assert_eq!(stream_end(&mut st, &mut ctx).unwrap(), vec!["[DONE]"]);
+    }
+
+    /// 无 usage 的 failed chunk 只发 error 事件。
+    #[test]
+    fn failed_finish_without_usage_emits_only_error() {
+        let mut ctx = ConvCtx::new();
+        let mut st = StreamState::default();
+        let chunk = IrChunk {
+            id: "c".into(),
+            model: "m".into(),
+            created: 0,
+            choices: vec![IrChunkChoice {
+                index: 0,
+                delta: IrDelta::default(),
+                finish_reason: Some("failed".into()),
+            }],
+            ..Default::default()
+        };
+        let events = chunk_from_ir(&chunk, &mut st, &mut ctx).unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        let err: Value = serde_json::from_str(&events[0]).unwrap();
+        assert_eq!(err["error"]["message"], "上游响应失败");
     }
 }

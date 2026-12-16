@@ -60,7 +60,7 @@
 // 统计汇总：四张核心指标卡（含 24 桶迷你趋势）+ 缓存/延迟二级信息区（仪表盘与统计页共用）
 import { computed } from 'vue'
 import type { SeriesPoint, StatsCurrency, StatsSummary } from '@/api/types'
-import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtTokens } from '@/utils/format'
+import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtPctOrNull, fmtTokens } from '@/utils/format'
 import { STAT_LABEL_TIPS } from '@/utils/consts'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import HelpTip from '@/components/common/HelpTip.vue'
@@ -116,11 +116,6 @@ function tokenSubChunks(s: StatsSummary | null): string[] {
   const parts = [`输入 ${fmtTokensShort(s.prompt_tokens)}`, `输出 ${fmtTokensShort(s.completion_tokens)}`]
   if (s.cache_write_tokens > 0) parts.push(`缓存写 ${fmtTokensShort(s.cache_write_tokens)}`)
   return parts
-}
-
-/** 命中率：分母为 0（后端 null）→ '-'，不误报 0% */
-function fmtPctOrNull(v: number | null | undefined): string {
-  return v === null || v === undefined ? '-' : fmtPct(v)
 }
 
 /**

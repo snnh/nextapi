@@ -1624,10 +1624,15 @@ pub fn chunk_from_ir(
             st.open_block = Some(OpenBlock::Text(idx));
             events.push(event_str(content_block_start_text(idx))?);
         }
-        let Some(OpenBlock::Text(idx)) = st.open_block else {
-            unreachable!("文本块刚打开");
-        };
-        events.push(event_str(content_block_delta_text(idx, text))?);
+        // 热路径不用 unreachable!：状态异常时记降级并跳过该增量，绝不让响应流 panic
+        match st.open_block {
+            Some(OpenBlock::Text(idx)) => {
+                events.push(event_str(content_block_delta_text(idx, text))?);
+            }
+            _ => {
+                ctx.degrade("stream.text_block", "文本块未打开，跳过该文本增量");
+            }
+        }
     }
 
     // 思考增量（同理）
@@ -1641,10 +1646,15 @@ pub fn chunk_from_ir(
             st.open_block = Some(OpenBlock::Thinking(idx));
             events.push(event_str(content_block_start_thinking(idx))?);
         }
-        let Some(OpenBlock::Thinking(idx)) = st.open_block else {
-            unreachable!("思考块刚打开");
-        };
-        events.push(event_str(content_block_delta_thinking(idx, rc))?);
+        // 同文本增量：状态异常记降级跳过，不 panic
+        match st.open_block {
+            Some(OpenBlock::Thinking(idx)) => {
+                events.push(event_str(content_block_delta_thinking(idx, rc))?);
+            }
+            _ => {
+                ctx.degrade("stream.thinking_block", "思考块未打开，跳过该思考增量");
+            }
+        }
     }
 
     // 工具调用增量（开启前关闭当前打开的其它块；同一工具交错重开时拆分新块并记 degrade）

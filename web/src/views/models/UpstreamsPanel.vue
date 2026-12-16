@@ -90,7 +90,7 @@
               v-model="row.enabled"
               size="small"
               :loading="togglingSet.has(row.id)"
-              :aria-label="`启用上游 ${row.name}`"
+              :aria-label="`启用上游 ${rowLabel(row)}`"
               @change="(val: boolean) => toggleEnabled(row, val)"
             />
           </div>
@@ -131,7 +131,7 @@
             <span class="spacer" />
             <el-button size="small" @click="openEdit(row)">编辑</el-button>
             <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
-              <el-button size="small" :aria-label="`更多操作：${row.name}`">
+              <el-button size="small" :aria-label="`更多操作：${rowLabel(row)}`">
                 更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
               </el-button>
               <template #dropdown>
@@ -277,7 +277,7 @@
             <el-switch
               v-model="row.enabled"
               :loading="togglingSet.has(row.id)"
-              :aria-label="`启用上游 ${row.name}`"
+              :aria-label="`启用上游 ${rowLabel(row)}`"
               @change="(val: boolean) => toggleEnabled(row, val)"
             />
           </template>
@@ -295,7 +295,7 @@
               trigger="click"
               @command="(c: string) => onRowAction(c, row)"
             >
-              <el-button size="small" :aria-label="`上游操作：${row.name}`">
+              <el-button size="small" :aria-label="`上游操作：${rowLabel(row)}`">
                 操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
               </el-button>
               <template #dropdown>
@@ -318,10 +318,10 @@
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <RowActions v-else :label="`上游操作：${row.name}`">
-              <el-button size="small" :aria-label="`编辑上游 ${row.name}`" @click="openEdit(row)">编辑</el-button>
+            <RowActions v-else :label="`上游操作：${rowLabel(row)}`">
+              <el-button size="small" :aria-label="`编辑上游 ${rowLabel(row)}`" @click="openEdit(row)">编辑</el-button>
               <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
-                <el-button size="small" :aria-label="`更多操作：${row.name}`">
+                <el-button size="small" :aria-label="`更多操作：${rowLabel(row)}`">
                   更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
                 </el-button>
                 <template #dropdown>
@@ -519,16 +519,23 @@ const { isMobile: isNarrow, isTablet, isDense } = useBreakpoint()
 const { viewMode: listView, isCard: showCards } = useListView('upstreams')
 const formDialogRef = ref<InstanceType<typeof UpstreamFormDialog>>()
 
+/** 加载序号：手动刷新 / 操作后刷新并发时丢弃过期响应 */
+let loadSeq = 0
+
 async function loadUpstreams() {
+  const seq = ++loadSeq
   pageLoading.value = true
   try {
-    upstreams.value = await upstreamApi.list()
+    const rows = await upstreamApi.list()
+    if (seq !== loadSeq) return
+    upstreams.value = rows
     listError.value = ''
   } catch (e) {
+    if (seq !== loadSeq) return
     listError.value = errMsg(e)
     ElMessage.error(errMsg(e))
   } finally {
-    pageLoading.value = false
+    if (seq === loadSeq) pageLoading.value = false
   }
 }
 
@@ -574,6 +581,11 @@ const quotaVisible = ref(false)
 const quotaRow = ref<UpstreamOut | null>(null)
 const reauthVisible = ref(false)
 const reauthRow = ref<UpstreamOut | null>(null)
+
+/** 行内可访问名兜底：名称为空时用「(未命名)」，避免出现「启用上游 」这类残缺 aria-label */
+function rowLabel(row: UpstreamOut): string {
+  return row.name || '(未命名)'
+}
 
 /** Devin 渠道（支持 PKCE 重新授权） */
 function isDevin(row: UpstreamOut): boolean {
@@ -720,6 +732,8 @@ async function toggleEnabled(row: UpstreamOut, val: boolean) {
 }
 
 async function testUpstream(row: UpstreamOut) {
+  // 测试中守卫：避免连点并发，多个请求共用同一 loading 状态互相踩踏
+  if (testingId.value) return
   testingId.value = row.id
   try {
     const r = await upstreamApi.test(row.id)
@@ -739,7 +753,7 @@ async function removeUpstream(row: UpstreamOut) {
   if (deletingSet.has(row.id)) return
   const ok = await confirmDanger({
     title: '删除上游',
-    message: `删除后，绑定「${row.name}」的路由将无法继续工作，相关模型可能不可用。此操作不可撤销。`,
+    message: `删除后，绑定「${rowLabel(row)}」的路由将无法继续工作，相关模型可能不可用。此操作不可撤销。`,
   })
   if (!ok) return
   deletingSet.add(row.id)
@@ -864,7 +878,7 @@ function clearFilters() {
 
 function showAuthDetail(row: UpstreamOut) {
   if (!row.auth_state) return
-  ElMessageBox.alert(authTooltip(row), `凭证失效详情 · ${row.name}`, {
+  ElMessageBox.alert(authTooltip(row), `凭证失效详情 · ${rowLabel(row)}`, {
     confirmButtonText: '知道了',
   })
 }

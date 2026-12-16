@@ -151,12 +151,8 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     // 已知占位值（docker-compose.yml / config.example.yaml 中的 CHANGE_ME）一律拒绝——
     // 公开仓库的固定占位串等同公开密钥，不可用于签名/加密。
-    const KNOWN_PLACEHOLDERS: &[&str] = &["change_me", "changeme"];
-    // 大小写不敏感：避免 CHANGE_ME / change_me / ChangeMe 变体绕过占位值检查。
-    let is_placeholder = |v: &str| {
-        let lower = v.to_ascii_lowercase();
-        KNOWN_PLACEHOLDERS.iter().any(|p| lower.contains(p))
-    };
+    // 判定谓词与长度/占位校验集中在 config.rs，供 /api/config、/api/settings 复用同一口径。
+    let is_placeholder = config::is_placeholder_secret;
     let mut jwt_secret = jwt_secret;
     if is_placeholder(&jwt_secret) {
         anyhow::bail!("JWT 密钥仍是占位值，请替换为随机密钥（openssl rand -base64 48）");
@@ -180,12 +176,25 @@ async fn main() -> anyhow::Result<()> {
             "server.admin_jwt_secret 太短（至少 32 字节），请用 `openssl rand -base64 48` 重新生成"
         );
     }
+    // 字段加密主密钥（env-only）：占位值一律拒绝。非 debug 模式下**已设置**时还要求
+    // 至少 32 字节——该密钥经 HKDF-SHA256 派生为 AES-256-GCM 主密钥，低熵口令可被
+    // 离线爆破（与上面 JWT 密钥同一口径）。
+    // 空值（未设置）保持既有语义：crypto 不可用，敏感字段写入被拒绝，但不阻塞启动。
     {
-        let sk = std::env::var("NEXTAPI_SECRET_KEY").unwrap_or_default();
-        if is_placeholder(&sk) {
-            anyhow::bail!(
-                "NEXTAPI_SECRET_KEY 仍是占位值，请替换为随机密钥（openssl rand -base64 48）"
-            );
+        let sk = std::env::var(crypto::ENV_SECRET_KEY).unwrap_or_default();
+        if !sk.is_empty() {
+            if is_placeholder(&sk) {
+                anyhow::bail!(
+                    "{} 仍是占位值，请替换为随机密钥（openssl rand -base64 48）",
+                    crypto::ENV_SECRET_KEY
+                );
+            }
+            if !cfg.server.debug && sk.len() < 32 {
+                anyhow::bail!(
+                    "{} 太短（至少 32 字节），请用 `openssl rand -base64 48` 重新生成",
+                    crypto::ENV_SECRET_KEY
+                );
+            }
         }
     }
     info!(%listen, listen_src, jwt_src, "启动类参数解析完成");

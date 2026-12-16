@@ -422,7 +422,8 @@ fn round_priced_result(res: &mut PricingResult, precision: u32) {
     for line in &mut res.lines {
         line.price = line.price.round_dp(precision);
         line.cost = line.cost.round_dp(precision);
-        line.quantity = line.quantity.round_dp(precision);
+        // quantity 是「用量」不是金额（token 数 / 张数 / ceil 秒数），按金额精度舍入会把
+        // 整数用量截断（precision=0 时 1500.4 → 1500，甚至 token 计数失真），故不做舍入。
     }
     for arr in [&mut res.price_used, &mut res.fx_snapshot] {
         if let Some(items) = arr.as_array_mut() {
@@ -1339,5 +1340,40 @@ mod tests {
             vid.dimension_key,
             "{\"resolution\":\"720p\",\"task_type\":\"txt2vid\"}"
         );
+    }
+
+    #[test]
+    fn round_priced_result_keeps_quantity() {
+        // 金额字段按精度舍入，但 line.quantity（用量：token 数 / 张数 / ceil 秒数）保持不变，
+        // 否则 precision=0 时用量会被截断成整数甚至丢失小数秒。
+        let mut res = PricingResult {
+            lines: vec![crate::billing::PricedLine {
+                unit: "token_in".into(),
+                currency: "CNY".into(),
+                quantity: dec("1500.4"),
+                price: dec("0.123456"),
+                cost: dec("0.185185"),
+                rule_id: Uuid::new_v4(),
+                matched_segment: None,
+            }],
+            cost_cny: Some(dec("0.185185")),
+            cost_usd: None,
+            price_used: serde_json::json!([]),
+            fx_snapshot: serde_json::json!([]),
+            priced: true,
+        };
+        round_priced_result(&mut res, 2);
+        assert_eq!(res.lines[0].quantity, dec("1500.4"));
+        assert_eq!(res.lines[0].price, dec("0.12"));
+        assert_eq!(res.lines[0].cost, dec("0.19"));
+        assert_eq!(res.cost_cny, Some(dec("0.19")));
+
+        // precision=0：金额取整，用量仍原样
+        let mut res2 = res.clone();
+        res2.lines[0].quantity = dec("2.5");
+        round_priced_result(&mut res2, 0);
+        assert_eq!(res2.lines[0].quantity, dec("2.5"));
+        assert_eq!(res2.lines[0].price, dec("0"));
+        assert_eq!(res2.lines[0].cost, dec("0"));
     }
 }

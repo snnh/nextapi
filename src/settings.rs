@@ -46,6 +46,9 @@ pub struct SettingsEngine {
     yaml_hot: Arc<RwLock<HotConfig>>,
     /// 最近一次 YAML 中的启动类键值（server.listen / database.url / server.admin_jwt_secret）
     yaml_startup: Arc<RwLock<HashMap<String, String>>>,
+    /// 最近一次 YAML 中的 `server.debug`：JWT 密钥强度校验按它放宽（debug 允许短密钥），
+    /// 与 main.rs 启动校验保持同一口径。
+    yaml_debug: Arc<RwLock<bool>>,
     /// 生效中的 hot 配置（与 AppState.hot 共享同一 Arc）
     effective: Arc<ArcSwap<HotConfig>>,
     /// 敏感字段（server.admin_jwt_secret）落库前 AES-256-GCM 加密（DB 明文
@@ -140,6 +143,7 @@ impl SettingsEngine {
             pool,
             yaml_hot: Arc::new(RwLock::new(yaml_hot.clone())),
             yaml_startup: Arc::new(RwLock::new(startup_yaml_map(cfg))),
+            yaml_debug: Arc::new(RwLock::new(cfg.server.debug)),
             effective,
             crypto,
         };
@@ -179,6 +183,7 @@ impl SettingsEngine {
         // 更新 YAML 快照（hot 与启动类）
         *self.yaml_hot.write().unwrap() = new_hot.clone();
         *self.yaml_startup.write().unwrap() = startup_yaml_map(cfg);
+        *self.yaml_debug.write().unwrap() = cfg.server.debug;
 
         // 重算生效配置并原子替换
         let merged = self.merge_effective(&self.yaml_hot()).await?;
@@ -293,6 +298,10 @@ impl SettingsEngine {
                 // 数值型键在这里做整数与范围校验，统一按字符串落库。
                 let normalized = normalize_startup_value(&key, &value)
                     .map_err(crate::error::ApiError::bad_request)?;
+                // 值语义校验（与 main.rs 启动校验同源）：拒绝写入「重启必挂」的监听地址
+                // 与占位/过短的 JWT 密钥，避免 UI 把服务改坏。
+                validate_startup_value(&key, &normalized, self.yaml_debug())
+                    .map_err(crate::error::ApiError::bad_request)?;
                 value = serde_json::Value::String(normalized);
             } else {
                 // hot 键：先用 apply_overrides 试算做类型校验
@@ -392,6 +401,11 @@ impl SettingsEngine {
         self.yaml_hot.read().unwrap().clone()
     }
 
+    /// 读取当前 YAML 的 `server.debug`（JWT 密钥强度校验口径）。
+    fn yaml_debug(&self) -> bool {
+        *self.yaml_debug.read().unwrap()
+    }
+
     /// 读取当前 YAML 启动类键值（env > UI > YAML 中的 YAML 基准值）。
     fn startup_yaml_value(&self, key: &str) -> Option<String> {
         self.yaml_startup.read().unwrap().get(key).cloned()
@@ -464,6 +478,19 @@ fn normalize_startup_value(key: &str, value: &serde_json::Value) -> Result<Strin
         }
     }
     Ok(raw)
+}
+
+/// 启动类键的取值语义校验（与 main.rs 启动校验同一口径，见 config::validate_*）：
+/// - `server.listen`：非空必须能解析为 SocketAddr（空值放行，可由 `NEXTAPI_LISTEN` 提供）；
+/// - `server.admin_jwt_secret`：非空拒绝占位值，非 debug 至少 32 字节（空值放行）。
+///
+/// 其它启动类键（database.url 不可写、database.max_connections 已做范围校验）无需额外校验。
+fn validate_startup_value(key: &str, value: &str, debug: bool) -> Result<(), String> {
+    match key {
+        "server.listen" => crate::config::validate_listen_addr(value),
+        "server.admin_jwt_secret" => crate::config::validate_jwt_secret(value, debug),
+        _ => Ok(()),
+    }
 }
 
 /// 生成启动类键值快照（用于 view 在 env/UI 覆盖后回退到 YAML 基准值）。
@@ -568,6 +595,28 @@ mod tests {
             "0.0.0.0:3220"
         );
         assert!(normalize_startup_value("server.listen", &serde_json::json!(3220)).is_err());
+    }
+
+    #[test]
+    fn startup_value_semantic_validation() {
+        // server.listen：非空必须可解析为 SocketAddr；空值放行（env 可提供）
+        assert!(validate_startup_value("server.listen", "0.0.0.0:3220", false).is_ok());
+        assert!(validate_startup_value("server.listen", "", false).is_ok());
+        assert!(validate_startup_value("server.listen", "3220", false).is_err());
+        assert!(validate_startup_value("server.listen", "example.com:3220", false).is_err());
+
+        // server.admin_jwt_secret：占位值拒绝、非 debug 至少 32 字节
+        assert!(validate_startup_value("server.admin_jwt_secret", "change_me", true).is_err());
+        assert!(validate_startup_value("server.admin_jwt_secret", "CHANGE_ME", false).is_err());
+        let short = "s".repeat(16);
+        let long = "s".repeat(32);
+        assert!(validate_startup_value("server.admin_jwt_secret", &short, false).is_err());
+        assert!(validate_startup_value("server.admin_jwt_secret", &long, false).is_ok());
+        assert!(validate_startup_value("server.admin_jwt_secret", &short, true).is_ok());
+        // 空值放行：可由 env NEXTAPI_ADMIN_JWT_SECRET 提供，不应误拒
+        assert!(validate_startup_value("server.admin_jwt_secret", "", false).is_ok());
+        // 其它启动类键不做额外语义校验
+        assert!(validate_startup_value("database.max_connections", "8", false).is_ok());
     }
 
     #[test]

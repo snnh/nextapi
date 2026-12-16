@@ -820,9 +820,15 @@ fn audit_domain(domain: DomainChoice<'_>) -> serde_json::Value {
 /// 连通性探测（参考 upstreams.rs test_upstream）：client_for + GET {base_url}/models + 10s 超时。
 /// 失败不阻断创建，结果进响应 test 字段。
 async fn probe_upstream(state: &AppState, snap: &Snapshot, up: &UpstreamRow) -> serde_json::Value {
-    let client = state
-        .client_pools
-        .client_for(up, snap, &state.hot.load().proxy.default_proxy_id);
+    // 客户端构建失败（TLS/代理异常）按探测失败返回，不 panic
+    let client =
+        match state
+            .client_pools
+            .client_for(up, snap, &state.hot.load().proxy.default_proxy_id)
+        {
+            Ok(c) => c,
+            Err(e) => return upstream::probe_err_json(0, e),
+        };
 
     // Devin 渠道：GetUserStatus 探测（账号/套餐/可用模型数）；未授权 → ok:false 提示授权
     if up.kind == "devin" {

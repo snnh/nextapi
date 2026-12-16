@@ -76,7 +76,8 @@
             @click="toggleCollapsed"
           />
           <h1 class="page-title" tabindex="-1">{{ pageTitle }}</h1>
-          <span v-if="isMobile && header?.help" class="header-help">
+          <!-- 页面说明：各断点都渲染（正文里的 page-desc 在手机端会隐藏，这里始终可达） -->
+          <span v-if="header?.help" class="header-help">
             <HelpTip :content="header.help" aria-label="页面说明" />
           </span>
         </div>

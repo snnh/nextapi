@@ -1,7 +1,7 @@
 //! 管理操作审计查询（/api/audit）：独立表 admin_audit_logs，分页 + 过滤。
 //!
 //! 查询参数：page（默认 1）、page_size（默认 50，上限 200）、action?、object_type?；
-//! 按 created_at DESC 分页，返回 { items, total, page, page_size }；
+//! 按 created_at DESC, id DESC 分页（id 兜底保证分页顺序稳定），返回 { items, total, page, page_size }；
 //! 返回行通过 LEFT JOIN admin_users 附带 admin 用户名（admin_name）。
 //!
 //! 全部 SQL 使用运行时校验（sqlx::query / QueryBuilder），不使用 query! 宏。
@@ -101,7 +101,9 @@ async fn list_audit(
          WHERE 1 = 1",
     );
     push_filters(&mut qb, &params);
-    qb.push(" ORDER BY l.created_at DESC LIMIT ")
+    // 排序需带唯一键兜底：同一毫秒（或同值 created_at）的多条记录若只按 created_at 排序，
+    // 分页（LIMIT/OFFSET）在相邻页之间会出现重复/漏行。
+    qb.push(" ORDER BY l.created_at DESC, l.id DESC LIMIT ")
         .push_bind(page_size as i64);
     qb.push(" OFFSET ").push_bind(offset);
     let rows = tokio::time::timeout(

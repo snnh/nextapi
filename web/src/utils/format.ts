@@ -22,6 +22,14 @@ export function fmtPct(v?: number | null): string {
   return `${(v * 100).toFixed(2)}%`
 }
 
+/**
+ * 可为空的百分比（如缓存命中率）：分母为 0 时后端给 null → '-'，不误报 0%。
+ * 与 fmtPct 的区别仅在于允许 null/undefined 占位（语义本就一致，统一走同一实现）。
+ */
+export function fmtPctOrNull(v: number | null | undefined): string {
+  return v === null || v === undefined ? '-' : fmtPct(v)
+}
+
 /** 整数千分位 */
 export function fmtInt(v?: number | null): string {
   if (v === null || v === undefined) return '-'

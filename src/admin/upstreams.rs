@@ -6,8 +6,12 @@
 //! - api_key 语义（更新）：未传或掩码回传（`"***"`）→ 保持；空串 `""` → 清除；其他 → 加密更新；
 //!   创建时非空即加密，`NEXTAPI_SECRET_KEY` 未设置则拒绝保存（BadRequest）；
 //! - protocols 元素须可 parse 为 `Protocol`（openai_chat/openai_responses/anthropic/gemini）；
-//! - enabled=false → 同时写 disabled_by='manual'；enabled=true → 清 disabled_by/cooldown_until/
+//! - enabled 仅在「实际启停切换」（`enabled != row.enabled`）时联动：
+//!   false → 同时写 disabled_by='manual'；true → 清 disabled_by/cooldown_until/
 //!   consecutive_failures；启停后调用 `state.breaker.reset(id)` 清除内存熔断状态；
+//!   前端编辑表单固定回传 enabled 时不再静默重置熔断计数/自动禁用状态；
+//!   例外：显式 `enabled=true` 而该上游处于自动禁用（disabled_by='auto'）→ 视为「解除自动禁用」；
+//! - probe_model / proxy_id 为 present-aware 字段：缺失=保持、显式 null=清空、有值=设置；
 //! - POST /{id}/test：真实连通性测试（`client_for` 取客户端 → GET {base_url}/models，超时 10s），
 //!   绝不返回 api_key；
 //! - 所有写操作先提交 DB 再 `state.cache.reload` 刷新快照并写审计（object_type "upstream"）。
@@ -26,6 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
+use super::deserialize_present;
 use crate::auth::{self, AdminUsername};
 use crate::error::{ApiError, ApiResult};
 use crate::protocol::ir::Protocol;
@@ -408,12 +413,14 @@ struct UpdateUpstreamReq {
     timeout_ms: Option<i32>,
     #[serde(default)]
     breaker_threshold: Option<i32>,
-    #[serde(default)]
-    probe_model: Option<String>,
+    /// 探测模型：字段缺失 = 保持；显式 null / 空串 = 清空；字符串 = 设置
+    #[serde(default, deserialize_with = "deserialize_present")]
+    probe_model: Option<Option<String>>,
     #[serde(default)]
     use_proxy: Option<bool>,
-    #[serde(default)]
-    proxy_id: Option<Uuid>,
+    /// 代理：字段缺失 = 保持；显式 null = 清空（改为直连）；UUID = 设置
+    #[serde(default, deserialize_with = "deserialize_present")]
+    proxy_id: Option<Option<Uuid>>,
     #[serde(default)]
     extra: Option<serde_json::Value>,
     #[serde(default)]
@@ -598,9 +605,26 @@ async fn update_upstream(
     let enabled = body.enabled.unwrap_or(row.enabled);
     let timeout_ms = body.timeout_ms.unwrap_or(row.timeout_ms);
     let breaker_threshold = body.breaker_threshold.unwrap_or(row.breaker_threshold);
-    let probe_model = body.probe_model.or(row.probe_model.clone());
+    // probe_model：字段缺失=保持、显式 null/空串=清空、有值=设置
+    // （旧实现用 Option<String> + or(row)，前端传 null 等价于未传，导致无法清空探测模型）
+    let probe_model = match body.probe_model {
+        Some(Some(v)) => {
+            let t = v.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+        Some(None) => None,
+        None => row.probe_model.clone(),
+    };
     let use_proxy = body.use_proxy.unwrap_or(row.use_proxy);
-    let proxy_id = body.proxy_id.or(row.proxy_id);
+    // proxy_id：字段缺失=保持、显式 null=清空（直连）、有值=设置
+    let proxy_id = match body.proxy_id {
+        Some(v) => v,
+        None => row.proxy_id,
+    };
     // auth_state / quota 由后端维护（凭证失效联动、额度探测写入），忽略前端回传的旧值；
     // quota 保留库里最近一次快照，避免编辑其它字段时被前端旧快照覆盖或丢失。
     let old_quota = row.extra.get("quota").cloned();
@@ -675,25 +699,16 @@ async fn update_upstream(
         ApiKeySemantics::Set(plain) => Some(encrypt_secret(&state, &plain)?),
     };
 
-    // enabled 切换：disabled_by / cooldown_until / consecutive_failures 联动
-    let (mut disabled_by, mut cooldown_until, mut consecutive_failures) = if body.enabled.is_some()
-    {
-        if enabled {
-            (None, None, 0)
-        } else {
-            (
-                Some("manual".to_string()),
-                row.cooldown_until,
-                row.consecutive_failures,
-            )
-        }
-    } else {
-        (
+    // enabled 联动：仅「实际启停切换」或「显式启用已禁用渠道」时才清零状态
+    // （见 merge_enabled_state 注释：前端表单总是回传 enabled，旧实现会静默重置熔断状态）。
+    let (mut disabled_by, mut cooldown_until, mut consecutive_failures, enabled_reset) =
+        merge_enabled_state(
+            row.enabled,
             row.disabled_by,
             row.cooldown_until,
             row.consecutive_failures,
-        )
-    };
+            body.enabled,
+        );
     // 渠道级「自动禁用」由开 → 关：立即解除该渠道的历史自动禁用状态
     // （disabled_by='auto' → NULL + 清冷却/计数 + 清内存熔断状态），
     // 让它马上回到候选池，而不是等首个成功请求才刷新状态与标签。
@@ -740,8 +755,8 @@ async fn update_upstream(
         .reload_upstreams(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
-    // 启停切换后清除内存熔断状态
-    if body.enabled.is_some() || auto_disable_just_off {
+    // 启停切换后清除内存熔断状态（仅真实切换 / 解除自动禁用 / 关闭渠道级自动禁用时）
+    if enabled_reset || auto_disable_just_off {
         state.breaker.reset(id);
     }
     // 凭证变更（换 Key / 清 Key / 换 auth.json）→ 立即解除凭证失效隔离（token 失效四项之④）
@@ -803,13 +818,17 @@ async fn delete_upstream(
         }
     }
 
+    // 同时刷新上游与路由：仅 reload_upstreams 会让快照里的 model_routes 仍指向已删上游
+    // （内存残留路由 → 请求路由到不存在的上游）。
     state
         .cache
-        .reload_upstreams(&state.db, &state.crypto)
+        .reload_upstreams_and_routes(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
     // 内存侧清理：额度节流表与 codex 刷新锁表（键为 upstream_id，删除后不应残留）
     crate::upstream::quota::throttle_forget(&state.quota_last, &id);
+    // 清理凭证失效守卫（键为 upstream_id；残留会造成内存泄漏，且 UUID 复用时误判失效）
+    state.cred_guard.clear(&id);
     state
         .codex_locks
         .lock()
@@ -875,10 +894,11 @@ async fn quota_probe(
 ) -> ApiResult<Json<serde_json::Value>> {
     let snap = state.cache.snapshot();
     let up = snap.upstreams.get(&id).cloned().ok_or(ApiError::NotFound)?;
-    let client =
-        state
-            .client_pools
-            .client_for(&up, &snap, &state.hot.load().proxy.default_proxy_id);
+    // 客户端构建失败（TLS/代理异常）→ 500，不 panic
+    let client = state
+        .client_pools
+        .client_for(&up, &snap, &state.hot.load().proxy.default_proxy_id)
+        .map_err(ApiError::internal)?;
     let cached = crate::upstream::quota::load(&state.db, id).await;
     let started = std::time::Instant::now();
     let force = query.force.unwrap_or(false);
@@ -1079,19 +1099,23 @@ fn quota_probe_model(up: &crate::entities::UpstreamRow) -> String {
     {
         return m.to_string();
     }
-    if let Some(m) = up
-        .models_cache
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|v| {
-            v.get("name")
-                .or_else(|| v.get("id"))
-                .and_then(|x| x.as_str())
+    // models_cache 由 model_sync 写入字符串数组（["gpt-5", ...]）；
+    // 兼容历史/对象形态（[{"name":...}] / [{"id":...}]）以免旧数据取不到模型名。
+    if let Some(m) = up.models_cache.as_array().and_then(|a| {
+        a.iter().find_map(|v| {
+            let s = v
+                .as_str()
+                .or_else(|| {
+                    v.get("name")
+                        .or_else(|| v.get("id"))
+                        .and_then(|x| x.as_str())
+                })
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            Some(s)
         })
-    {
-        if !m.trim().is_empty() {
-            return m.to_string();
-        }
+    }) {
+        return m.to_string();
     }
     "gpt-5.1-codex-mini".to_string()
 }
@@ -1105,11 +1129,11 @@ async fn test_upstream(
     let snap = state.cache.snapshot();
     let up = snap.upstreams.get(&id).cloned().ok_or(ApiError::NotFound)?;
 
-    // 取该上游的客户端（按代理/直连分池）+ 探测协议
-    let client =
-        state
-            .client_pools
-            .client_for(&up, &snap, &state.hot.load().proxy.default_proxy_id);
+    // 取该上游的客户端（按代理/直连分池）+ 探测协议；构建失败 → 500，不 panic
+    let client = state
+        .client_pools
+        .client_for(&up, &snap, &state.hot.load().proxy.default_proxy_id)
+        .map_err(ApiError::internal)?;
 
     // Devin 渠道：GetUserStatus 真实探测（返回账号/套餐/可用模型数）
     if up.kind == "devin" {
@@ -1174,7 +1198,10 @@ async fn test_upstream(
                 );
             }
             Err(e) => {
-                return Ok(Json(serde_json::json!({ "ok": false, "error": e })));
+                // 与 TestResp 形状一致（latency_ms 必填）：取 token 阶段失败无响应延迟
+                return Ok(Json(
+                    serde_json::json!({ "ok": false, "latency_ms": 0, "error": e }),
+                ));
             }
         }
     } else {
@@ -1212,10 +1239,23 @@ async fn test_upstream(
             } else {
                 state.clear_auth_failure(up.id);
             }
-            crate::upstream::probe_ok_json(status, latency_ms)
+            probe_result_json(status, latency_ms)
         }
         Err(e) => crate::upstream::probe_err_json(latency_ms, e),
     }))
+}
+
+/// 连通性测试结果：仅 `status < 400` 记为通过。
+///
+/// 共用助手 `probe_ok_json` 以 `status < 500` 判定（预设接入 / 代理测试共用，语义是
+/// 「连通即算通」）；但本接口是「验证该上游可用」，4xx（尤其 401/403 凭证错误）报 ok:true
+/// 会误导管理员，故在此收紧为 `< 400`，其余字段（status/latency_ms）形状保持一致。
+fn probe_result_json(status: u16, latency_ms: u64) -> serde_json::Value {
+    let mut v = crate::upstream::probe_ok_json(status, latency_ms);
+    if let Some(o) = v.as_object_mut() {
+        o.insert("ok".to_string(), serde_json::json!(status < 400));
+    }
+    v
 }
 
 /// 探测/测试命中鉴权失效 → 标记隔离 + 落库，并返回带恢复指引的错误文案（token 失效四项之①③）。
@@ -1234,6 +1274,52 @@ fn note_probe_auth(
         }
         None => e.to_string(),
     }
+}
+
+/// enabled 联动决策：返回 (disabled_by, cooldown_until, consecutive_failures, 是否重置熔断)。
+///
+/// 规则（按优先级）：
+/// 1. **实际启停切换**（`enabled != row_enabled`）：
+///    - 启用 → 清 disabled_by/cooldown_until/consecutive_failures；
+///    - 禁用 → 写 disabled_by='manual'（保留冷却/计数），并重置内存熔断；
+/// 2. **显式启用「已禁用」渠道**（`body_enabled == Some(true)` 且库里带 disabled_by 标记）：
+///    自动禁用（disabled_by='auto'）时 `enabled` 本来就是 true，此时前端传 enabled=true
+///    的语义是「立即解除自动禁用」，保持原有清零 + 熔断重置；
+/// 3. 其它情况（含前端表单原样回传 enabled 的普通编辑）：**一律保持库中原值**，
+///    不重置 consecutive_failures / cooldown_until / disabled_by，也不动内存熔断状态。
+fn merge_enabled_state(
+    row_enabled: bool,
+    row_disabled_by: Option<String>,
+    row_cooldown_until: Option<DateTime<Utc>>,
+    row_consecutive_failures: i32,
+    body_enabled: Option<bool>,
+) -> (Option<String>, Option<DateTime<Utc>>, i32, bool) {
+    let enabled = body_enabled.unwrap_or(row_enabled);
+    let changed = enabled != row_enabled;
+    if changed {
+        return if enabled {
+            (None, None, 0, true)
+        } else {
+            (
+                Some("manual".to_string()),
+                row_cooldown_until,
+                row_consecutive_failures,
+                true,
+            )
+        };
+    }
+    // 已是启用状态但带禁用标记（disabled_by='auto' 自动禁用 / 'manual' 脏行）：
+    // 显式传 enabled=true 视为管理员手动恢复。
+    let reenable = enabled && body_enabled == Some(true) && row_disabled_by.is_some();
+    if reenable {
+        return (None, None, 0, true);
+    }
+    (
+        row_disabled_by,
+        row_cooldown_until,
+        row_consecutive_failures,
+        false,
+    )
 }
 
 /// 校验模型同步策略与排除名单边界（长度/数量上限）。
@@ -1539,7 +1625,8 @@ mod tests {
             derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
-            models_cache: serde_json::json!([{"name": "cached-model"}]),
+            // model_sync 写入的是字符串数组（models_cache: ["gpt-5", ...]）
+            models_cache: serde_json::json!(["cached-model"]),
             models_fetched_at: None,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
@@ -1578,6 +1665,116 @@ mod tests {
         up.probe_model = None;
         up.models_cache = serde_json::json!([]);
         assert_eq!(quota_probe_model(&up), "gpt-5.1-codex-mini");
+    }
+
+    #[test]
+    fn quota_probe_model_models_cache_shapes() {
+        let mut up = up_kind("codex");
+        // 字符串数组：取首个非空项（空串 / 空白跳过）
+        up.models_cache = serde_json::json!(["", "  ", "gpt-5-codex"]);
+        assert_eq!(quota_probe_model(&up), "gpt-5-codex");
+        // 兼容旧的对象数组形态
+        up.models_cache = serde_json::json!([{"id": "obj-model"}]);
+        assert_eq!(quota_probe_model(&up), "obj-model");
+        up.models_cache = serde_json::json!([{"name": "named-model"}]);
+        assert_eq!(quota_probe_model(&up), "named-model");
+        // 非法/空缓存 → 官方默认
+        up.models_cache = serde_json::json!(["", {"name": ""}]);
+        assert_eq!(quota_probe_model(&up), "gpt-5.1-codex-mini");
+        up.models_cache = serde_json::json!(null);
+        assert_eq!(quota_probe_model(&up), "gpt-5.1-codex-mini");
+    }
+
+    #[test]
+    fn update_req_probe_model_and_proxy_id_are_present_aware() {
+        // 字段缺失 → 保持（None），不覆盖库中原值
+        let missing: UpdateUpstreamReq = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(missing.probe_model.is_none());
+        assert!(missing.proxy_id.is_none());
+        // 显式 null → 清空
+        let nulls: UpdateUpstreamReq =
+            serde_json::from_value(serde_json::json!({"probe_model": null, "proxy_id": null}))
+                .unwrap();
+        assert_eq!(nulls.probe_model, Some(None));
+        assert_eq!(nulls.proxy_id, Some(None));
+        // 有值 → 设置
+        let pid = Uuid::new_v4();
+        let vals: UpdateUpstreamReq = serde_json::from_value(serde_json::json!({
+            "probe_model": "gpt-5-codex", "proxy_id": pid.to_string()
+        }))
+        .unwrap();
+        assert_eq!(vals.probe_model, Some(Some("gpt-5-codex".to_string())));
+        assert_eq!(vals.proxy_id, Some(Some(pid)));
+    }
+
+    #[test]
+    fn merge_enabled_state_cases() {
+        let cooldown = chrono::Utc::now() + chrono::Duration::seconds(60);
+        // 1) 普通编辑（enabled 与库中一致、无禁用标记）→ 原样保持、不重置熔断
+        let (d, c, f, reset) = merge_enabled_state(true, None, Some(cooldown), 3, Some(true));
+        assert_eq!(d, None);
+        assert_eq!(c, Some(cooldown));
+        assert_eq!(f, 3);
+        assert!(!reset);
+        // 2) 未传 enabled（部分更新）→ 同样保持
+        let (d, c, f, reset) = merge_enabled_state(true, None, Some(cooldown), 3, None);
+        assert_eq!(d, None);
+        assert_eq!(c, Some(cooldown));
+        assert_eq!(f, 3);
+        assert!(!reset);
+        // 3) 真实禁用切换 → disabled_by='manual'，保留冷却/计数，重置熔断
+        let (d, c, f, reset) = merge_enabled_state(true, None, Some(cooldown), 3, Some(false));
+        assert_eq!(d.as_deref(), Some("manual"));
+        assert_eq!(c, Some(cooldown));
+        assert_eq!(f, 3);
+        assert!(reset);
+        // 4) 真实启用切换（库里是禁用行）→ 清零 + 重置
+        let (d, c, f, reset) =
+            merge_enabled_state(false, Some("manual".into()), Some(cooldown), 7, Some(true));
+        assert_eq!(d, None);
+        assert_eq!(c, None);
+        assert_eq!(f, 0);
+        assert!(reset);
+        // 5) 手动启用「自动禁用」渠道：enabled 本来就是 true，显式传 true → 解除自动禁用
+        let (d, c, f, reset) =
+            merge_enabled_state(true, Some("auto".into()), Some(cooldown), 5, Some(true));
+        assert_eq!(d, None);
+        assert_eq!(c, None);
+        assert_eq!(f, 0);
+        assert!(reset);
+        // 6) 自动禁用行但未传 enabled → 保持自动禁用状态（不静默解除）
+        let (d, c, f, reset) =
+            merge_enabled_state(true, Some("auto".into()), Some(cooldown), 5, None);
+        assert_eq!(d.as_deref(), Some("auto"));
+        assert_eq!(c, Some(cooldown));
+        assert_eq!(f, 5);
+        assert!(!reset);
+        // 7) 禁用行再次传 false（无变化）→ 保持 manual 与计数，不重复重置
+        let (d, c, f, reset) =
+            merge_enabled_state(false, Some("manual".into()), Some(cooldown), 4, Some(false));
+        assert_eq!(d.as_deref(), Some("manual"));
+        assert_eq!(c, Some(cooldown));
+        assert_eq!(f, 4);
+        assert!(!reset);
+    }
+
+    #[test]
+    fn probe_result_json_only_ok_below_400() {
+        // 2xx/3xx → 通过
+        for s in [200u16, 204, 302] {
+            let v = probe_result_json(s, 12);
+            assert_eq!(v["ok"], serde_json::json!(true), "status={s}");
+            assert_eq!(v["status"], serde_json::json!(s));
+            assert_eq!(v["latency_ms"], serde_json::json!(12));
+        }
+        // 4xx（凭证/路径错误，含 401/403/404）→ 不通过
+        for s in [400u16, 401, 403, 404, 429] {
+            let v = probe_result_json(s, 5);
+            assert_eq!(v["ok"], serde_json::json!(false), "status={s}");
+            assert_eq!(v["status"], serde_json::json!(s));
+        }
+        // 5xx → 不通过
+        assert_eq!(probe_result_json(502, 7)["ok"], serde_json::json!(false));
     }
 
     use super::*;

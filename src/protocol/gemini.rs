@@ -1156,6 +1156,20 @@ pub fn chunk_to_ir(
         .ok_or_else(|| ConvertError::Parse("chunk 不是对象".into()))?;
     let mut chunk = IrChunk::default();
 
+    // 流内 error 帧（Gemini 兼容实现失败时在 SSE 里发 `{"error":{...}}`）：
+    // 此前因无 candidates/usage/内容被 `Ok(None)` 丢弃，下游把失败当成功。
+    // 现记录降级并产出 finish=failed 终止 chunk，与 stream_fail_end 的 Gemini 分支衔接。
+    if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
+        let msg = err["message"].as_str().unwrap_or("未知错误");
+        ctx.degrade("stream.error", format!("Gemini 流错误帧: {msg}"));
+        chunk.choices.push(IrChunkChoice {
+            index: 0,
+            delta: IrDelta::default(),
+            finish_reason: Some("failed".into()),
+        });
+        return Ok(Some(chunk));
+    }
+
     let mut delta = IrDelta::default();
     let mut finish_reason: Option<String> = None;
 
@@ -1172,7 +1186,11 @@ pub fn chunk_to_ir(
                     for p in parts {
                         if let Some(t) = p["text"].as_str() {
                             if p["thought"].as_bool().unwrap_or(false) {
-                                delta.reasoning_content = Some(t.to_string());
+                                // 思考增量：同一 chunk 多 thought part 累加（此前覆盖丢增量）
+                                match &mut delta.reasoning_content {
+                                    Some(existing) => existing.push_str(t),
+                                    None => delta.reasoning_content = Some(t.to_string()),
+                                }
                             } else {
                                 // 文本增量：同一 chunk 多 text part 拼接
                                 match &mut delta.content {
@@ -1273,6 +1291,25 @@ pub fn chunk_from_ir(
         finish_reason = c.finish_reason.clone();
     }
     let usage = chunk.usage.clone();
+
+    // 上游流内失败（Anthropic/Responses 的 error 事件转成 IR finish=failed）：
+    // Gemini 无失败终止语义（此前发 finishReason=FAILED，客户端当作正常结束），
+    // 改为下发与 stream_fail_end 的 Gemini 分支同形的 error 帧；usage 一并挂上保留计费。
+    if finish_reason.as_deref() == Some("failed") {
+        let mut body = Map::new();
+        body.insert(
+            "error".into(),
+            serde_json::json!({
+                "code": 500, "message": "上游响应失败", "status": "INTERNAL"
+            }),
+        );
+        if let Some(u) = &usage {
+            body.insert("usageMetadata".into(), usage_metadata_to_json(u, ctx));
+        }
+        let s = serde_json::to_string(&Value::Object(body))
+            .map_err(|e| ConvertError::Parse(e.to_string()))?;
+        return Ok(vec![s]);
+    }
 
     let mut parts: Vec<Value> = Vec::new();
 
@@ -1922,5 +1959,84 @@ mod prefill_tests {
         let ir = chat::request_to_ir(&v, &mut ctx).unwrap();
         let out = request_from_ir(&ir, &mut ctx).unwrap();
         assert_eq!(out["contents"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod stream_error_tests {
+    use super::*;
+    use crate::protocol::ir::{IrChunk, IrChunkChoice, IrDelta, IrUsage};
+    use serde_json::json;
+
+    /// 入站：流内 `{"error":{...}}` 不再被 Ok(None) 丢弃，产出 failed 终止 chunk 并记降级。
+    #[test]
+    fn error_frame_yields_failed_chunk() {
+        let mut ctx = ConvCtx::new();
+        let mut st = StreamState::default();
+        let data = json!({
+            "error": { "code": 429, "message": "quota exceeded", "status": "RESOURCE_EXHAUSTED" }
+        })
+        .to_string();
+        let chunk = chunk_to_ir(&data, &mut st, &mut ctx)
+            .unwrap()
+            .expect("error 帧应产出终止 chunk（此前被丢弃）");
+        assert_eq!(chunk.choices.len(), 1);
+        assert_eq!(chunk.choices[0].finish_reason.as_deref(), Some("failed"));
+        assert!(ctx
+            .degraded_header()
+            .unwrap_or_default()
+            .contains("stream.error"));
+    }
+
+    /// 出站：failed 终止 chunk 下发 error 帧（不再伪装成 finishReason 正常结束），并保留 usage。
+    #[test]
+    fn failed_chunk_emits_error_frame_with_usage() {
+        let mut ctx = ConvCtx::new();
+        let mut st = StreamState::default();
+        let chunk = IrChunk {
+            id: "x".into(),
+            model: "gemini-2.5-pro".into(),
+            created: 0,
+            choices: vec![IrChunkChoice {
+                index: 0,
+                delta: IrDelta::default(),
+                finish_reason: Some("failed".into()),
+            }],
+            usage: Some(IrUsage {
+                prompt_tokens: 7,
+                completion_tokens: 0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let events = chunk_from_ir(&chunk, &mut st, &mut ctx).unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        let v: Value = serde_json::from_str(&events[0]).unwrap();
+        assert_eq!(v["error"]["status"], "INTERNAL");
+        assert_eq!(v["error"]["message"], "上游响应失败");
+        assert!(
+            v.get("candidates").is_none(),
+            "失败不得下发 candidates: {v}"
+        );
+        assert!(v.get("usageMetadata").is_some(), "usage 应保留: {v}");
+    }
+
+    /// 同一 chunk 多 thought part：思考增量累加（此前后者覆盖前者）。
+    #[test]
+    fn multiple_thought_parts_accumulate() {
+        let mut ctx = ConvCtx::new();
+        let mut st = StreamState::default();
+        let data = json!({
+            "candidates": [{"content": {"parts": [
+                {"text": "想一", "thought": true},
+                {"text": "想二", "thought": true},
+                {"text": "答案"}
+            ]}}]
+        })
+        .to_string();
+        let chunk = chunk_to_ir(&data, &mut st, &mut ctx).unwrap().unwrap();
+        let d = &chunk.choices[0].delta;
+        assert_eq!(d.reasoning_content.as_deref(), Some("想一想二"));
+        assert_eq!(d.content.as_deref(), Some("答案"));
     }
 }

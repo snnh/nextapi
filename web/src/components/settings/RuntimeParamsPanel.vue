@@ -1,5 +1,5 @@
 <template>
-  <div class="runtime-panel">
+  <div ref="rootRef" class="runtime-panel">
     <!-- 工具栏：搜索 + 来源 + 快捷筛选（已修改 / 需重启 / 敏感）；保存统一在吸底栏 -->
     <div class="toolbar settings-toolbar">
       <el-input
@@ -268,6 +268,8 @@ const flashKey = ref<string | null>(null)
 type ViewFilter = 'all' | 'dirty' | 'restart' | 'secret'
 const viewFilter = ref<ViewFilter>('all')
 const searchInputRef = ref<{ focus: () => void } | null>(null)
+/** 面板根元素：父级用 v-show 常驻挂载，快捷键需按可见性判断是否需要响应 */
+const rootRef = ref<HTMLElement | null>(null)
 const proxies = ref<ProxyOut[]>([])
 const proxyLoadFailed = ref(false)
 
@@ -832,7 +834,17 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
     e.returnValue = ''
   }
 }
+/**
+ * 面板当前是否可见：Settings 用 v-show 常驻挂载（切 Tab 只切 display），
+ * 隐藏时下列快捷键必须放行，否则 Ctrl+S 会静默保存、Ctrl+F 会劫持浏览器查找。
+ */
+function isPanelVisible(): boolean {
+  const el = rootRef.value
+  if (!el) return false
+  return el.getClientRects().length > 0 && el.offsetParent !== null
+}
 function onKeydown(e: KeyboardEvent) {
+  if (!isPanelVisible()) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && dirtyCount.value) {
     e.preventDefault()
     void save()

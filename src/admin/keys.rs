@@ -3,8 +3,11 @@
 //! - Key 格式 `sk-nx-{32位随机小写字母数字}`，DB 只存 SHA-256 哈希 + 前 8 位前缀；
 //! - 完整 Key 仅在创建/轮换时展示一次；列表与更新绝不输出 Key/key_hash/prefix 之外的敏感信息；
 //! - quota_unit 枚举 `tokens/cost_cny/cost_usd`；quota_window 枚举 `daily/monthly/total`；
+//!   **三者必须同时提供或同时留空**（`limit/mod.rs` 的 `check_quota` 要求 quota_limit /
+//!   quota_unit / quota_window 全非空才生效），部分填写直接 400，避免配额「静默失效」；
 //! - debug_enabled=true 时 debug_expires_at = now + hot.gateway.log_debug_ttl_minutes 分钟，
 //!   若显式传 debug_expires_at 且超过该上限则截断（上限 1 小时语义）；
+//!   关闭 debug 时清空该 Key 历史 `usage_logs.debug_payload`（避免旧请求/响应体长期滞留）；
 //! - 所有写操作先提交 DB 再调 `state.cache.reload` 刷新快照并写审计（action: key.*）。
 //!
 //! 全部 SQL 使用运行时校验（sqlx::query / query_as），不使用 query! 宏。
@@ -120,6 +123,11 @@ async fn create_key(
     Json(body): Json<CreateKeyReq>,
 ) -> ApiResult<Json<serde_json::Value>> {
     validate_quota(body.quota_unit.as_deref(), body.quota_window.as_deref())?;
+    validate_quota_triple(
+        body.quota_limit,
+        body.quota_unit.as_deref(),
+        body.quota_window.as_deref(),
+    )?;
     validate_key_limits(
         body.name.as_deref().unwrap_or(""),
         body.models.as_deref(),
@@ -223,6 +231,8 @@ async fn update_key(
     let expires_at = body.expires_at.unwrap_or(existing.expires_at);
 
     validate_quota(quota_unit.as_deref(), quota_window.as_deref())?;
+    // 部分更新：按合并后的最终值做三元组交叉校验，避免只剩半套配置导致上限静默失效
+    validate_quota_triple(quota_limit, quota_unit.as_deref(), quota_window.as_deref())?;
     validate_key_limits(
         &name,
         models.as_deref(),
@@ -271,6 +281,12 @@ async fn update_key(
 
     // 额度规则/动作可能已变化：清掉短期判定缓存，避免沿用旧超限结果。
     state.quota_cache.remove(id);
+
+    // 关闭 debug（true → false，或显式设为 false）：清空该 Key 历史日志里的请求/响应体，
+    // 避免关闭调试后旧的明文载荷仍长期滞留在 usage_logs.debug_payload。
+    if !debug_enabled && (existing.debug_enabled || body.debug_enabled == Some(false)) {
+        clear_debug_payloads(&state, id).await;
+    }
 
     state
         .cache
@@ -410,6 +426,62 @@ fn validate_quota(unit: Option<&str>, window: Option<&str>) -> Result<(), ApiErr
         }
     }
     Ok(())
+}
+
+/// 配额三元组交叉校验：`quota_limit` / `quota_unit` / `quota_window` 必须同时提供或全部留空。
+///
+/// `crate::limit::check_quota` 只在三者**同时非空**时才生效（`let (Some(limit), Some(unit),
+/// Some(window)) = … else { return Ok(()) }`），因此只填一部分会让用量上限静默失效——
+/// 这里在写入前拦下来，返回明确的 400。
+fn validate_quota_triple(
+    limit: Option<Decimal>,
+    unit: Option<&str>,
+    window: Option<&str>,
+) -> Result<(), ApiError> {
+    let has_limit = limit.is_some();
+    let has_unit = unit.is_some_and(|u| !u.trim().is_empty());
+    let has_window = window.is_some_and(|w| !w.trim().is_empty());
+    if has_limit == has_unit && has_unit == has_window {
+        return Ok(());
+    }
+    let missing: Vec<&str> = [
+        (!has_limit, "quota_limit"),
+        (!has_unit, "quota_unit"),
+        (!has_window, "quota_window"),
+    ]
+    .into_iter()
+    .filter_map(|(miss, name)| miss.then_some(name))
+    .collect();
+    Err(ApiError::bad_request(format!(
+        "用量上限配置不完整：quota_limit / quota_unit / quota_window 必须同时填写或全部留空\
+         （缺少 {}），否则用量上限不会生效",
+        missing.join("、")
+    )))
+}
+
+/// 清空某个 Key 历史日志中的 debug 载荷（`usage_logs.debug_payload`）。
+///
+/// 列名是 `usage_logs.key_id`（迁移 0003；分区表，无外键）；日志行本身保留用于统计，
+/// 仅抹掉不再需要的请求/响应体。失败不阻断主流程（Key 已更新成功）——只告警。
+async fn clear_debug_payloads(state: &AppState, key_id: Uuid) {
+    let res = sqlx::query(
+        "UPDATE usage_logs SET debug_payload = NULL \
+         WHERE key_id = $1 AND debug_payload IS NOT NULL",
+    )
+    .bind(key_id)
+    .execute(&state.db)
+    .await;
+    match res {
+        Ok(r) if r.rows_affected() > 0 => {
+            tracing::info!(
+                key = %key_id,
+                cleared = r.rows_affected(),
+                "已清空该 Key 历史日志的 debug_payload"
+            );
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(key = %key_id, error = %e, "清空历史 debug_payload 失败"),
+    }
 }
 
 /// Key 字段边界校验：数值非负且不超上限、字符串/数组长度上限，
@@ -575,6 +647,27 @@ mod tests {
         assert!(validate_quota(Some("bad"), None).is_err());
         assert!(validate_quota(None, Some("hourly")).is_err());
         assert!(validate_quota(None, None).is_ok());
+    }
+
+    #[test]
+    fn validate_quota_triple_cases() {
+        let limit = Some(Decimal::from(1000));
+        // 三者齐全 → 通过
+        assert!(validate_quota_triple(limit, Some("tokens"), Some("daily")).is_ok());
+        // 三者全无 → 通过（不启用配额）
+        assert!(validate_quota_triple(None, None, None).is_ok());
+        // 仅 limit → 拒绝（否则 check_quota 直接放行 = 配额静默失效）
+        assert!(validate_quota_triple(limit, None, None).is_err());
+        // 仅 unit/window → 拒绝
+        assert!(validate_quota_triple(None, Some("tokens"), Some("daily")).is_err());
+        // 缺 window → 拒绝
+        assert!(validate_quota_triple(limit, Some("cost_cny"), None).is_err());
+        // 缺 limit → 拒绝
+        assert!(validate_quota_triple(None, Some("cost_usd"), Some("monthly")).is_err());
+        // 空白字符串等价于缺失 → 拒绝
+        assert!(validate_quota_triple(limit, Some("  "), Some("total")).is_err());
+        // 负数上限仍由 validate_key_limits 拦截（不回退既有校验）
+        assert!(validate_key_limits("", None, None, None, Some(Decimal::from(-1)), None).is_err());
     }
 
     #[test]

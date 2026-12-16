@@ -30,6 +30,51 @@ pub const ORIGINATOR: &str = "codex_cli_rs";
 pub const DEFAULT_INSTRUCTIONS: &str = "You are a helpful coding assistant.";
 /// access_token 距过期不足该秒数即刷新。
 const REFRESH_SKEW_SECS: i64 = 60;
+/// access_token 默认有效期（响应/凭证未给出可信过期时间时按 1 小时计）。
+const DEFAULT_TOKEN_TTL_SECS: i64 = 3600;
+/// 刷新响应 `expires_in` 的上限（秒）：超过按该值截断（正常有效期 1 小时，30 天已属异常宽松）。
+const MAX_TOKEN_TTL_SECS: i64 = 30 * 24 * 3600;
+/// `expires_at` 可信区间半径（秒）：相对 now 的 ±10 年。
+/// 超出该区间的 `expires_at` 视为被篡改/垃圾值（如 `0`、负数、`i64::MIN`、`i64::MAX`）。
+const EXPIRES_AT_SANE_WINDOW_SECS: i64 = 10 * 365 * 24 * 3600;
+
+/// 距过期剩余秒数（饱和运算：`expires_at` 被写成 `i64::MIN` 等极端值时不会溢出 panic）。
+fn secs_until_expiry(expires_at: i64, now: i64) -> i64 {
+    expires_at.saturating_sub(now)
+}
+
+/// `expires_at` 是否落在可信区间（`now ± EXPIRES_AT_SANE_WINDOW_SECS`）。
+fn expires_at_sane(expires_at: i64, now: i64) -> bool {
+    expires_at >= now.saturating_sub(EXPIRES_AT_SANE_WINDOW_SECS)
+        && expires_at <= now.saturating_add(EXPIRES_AT_SANE_WINDOW_SECS)
+}
+
+/// 是否需要刷新 access_token：过期时间不可信（篡改/垃圾值）或已临期。
+///
+/// 不可信值一律按「已过期」处理：触发一次刷新拿回可信的 `expires_at` 写库，
+/// 避免极端值造成的溢出 panic 或「永远有效 / 每请求都刷新」的异常行为。
+fn needs_refresh(expires_at: i64, now: i64) -> bool {
+    !expires_at_sane(expires_at, now) || secs_until_expiry(expires_at, now) <= REFRESH_SKEW_SECS
+}
+
+/// 规范化刷新响应给出的有效期（秒）：非正或超上限按默认 1 小时处理。
+fn normalize_ttl_secs(secs: i64) -> i64 {
+    if secs <= 0 {
+        DEFAULT_TOKEN_TTL_SECS
+    } else {
+        secs.min(MAX_TOKEN_TTL_SECS)
+    }
+}
+
+/// 由 JWT/响应给出的 exp 计算 expires_at：可信则采用，离谱值退回「已过期」哨兵
+/// （交给刷新流程换回可信值），缺失时按默认有效期。
+fn normalize_expires_at(exp: Option<i64>, now: i64) -> i64 {
+    match exp {
+        Some(e) if expires_at_sane(e, now) => e,
+        Some(_) => now.saturating_sub(1),
+        None => now.saturating_add(DEFAULT_TOKEN_TTL_SECS),
+    }
+}
 
 /// Codex OAuth 凭证（加密存 oauth_enc；内存快照持明文）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,7 +144,8 @@ pub fn parse_auth_json(raw: &str) -> Result<CodexOAuth, String> {
         .map(str::to_string)
         .or_else(|| get("id_token").and_then(account_id_from_jwt))
         .ok_or("无法确定 account_id（tokens.account_id 与 id_token claim 均缺失）")?;
-    let expires_at = exp_from_jwt(&access_token).unwrap_or_else(|| Utc::now().timestamp() + 3600);
+    // exp 来自用户粘贴的 JWT（不可全信）：离谱值按「已过期」处理，触发刷新换回可信值
+    let expires_at = normalize_expires_at(exp_from_jwt(&access_token), Utc::now().timestamp());
 
     Ok(CodexOAuth {
         access_token,
@@ -577,7 +623,7 @@ pub async fn ensure_token(
 ) -> Result<(String, String), String> {
     let now = Utc::now().timestamp();
     if let Some(o) = up.oauth_plain.as_ref() {
-        if o.expires_at - now > REFRESH_SKEW_SECS {
+        if !needs_refresh(o.expires_at, now) {
             return Ok((o.access_token.clone(), o.account_id.clone()));
         }
     } else {
@@ -604,7 +650,7 @@ pub async fn ensure_token(
         .and_then(|u| u.oauth_plain.clone())
         .ok_or("Codex 渠道未配置 OAuth 凭证")?;
     let now = Utc::now().timestamp();
-    if oauth.expires_at - now > REFRESH_SKEW_SECS {
+    if !needs_refresh(oauth.expires_at, now) {
         return Ok((oauth.access_token, oauth.account_id));
     }
 
@@ -617,12 +663,13 @@ pub async fn refresh_token(
     up: &UpstreamRow,
     oauth: &CodexOAuth,
 ) -> Result<(String, String), String> {
+    // 客户端构建失败（TLS/代理异常）→ 错误向上返回，不 panic
     let client = {
         let snap = state.cache.snapshot();
         let hot = state.hot.load();
         state
             .client_pools
-            .client_for(up, &snap, &hot.proxy.default_proxy_id)
+            .client_for(up, &snap, &hot.proxy.default_proxy_id)?
     };
     let resp = client
         .post(TOKEN_URL)
@@ -665,12 +712,15 @@ pub async fn refresh_token(
         .and_then(|v| v.as_str())
         .and_then(account_id_from_jwt)
         .unwrap_or_else(|| oauth.account_id.clone());
+    // 过期时间：优先用响应 expires_in（规范化 + 饱和加法，防止异常值溢出/写出离谱时间），
+    // 其次用 JWT exp（需通过可信区间校验），都没有则按默认 1 小时。
+    let now_ts = Utc::now().timestamp();
     let expires_at = body
         .get("expires_in")
         .and_then(|v| v.as_i64())
-        .map(|secs| Utc::now().timestamp() + secs)
-        .or_else(|| exp_from_jwt(&access_token))
-        .unwrap_or_else(|| Utc::now().timestamp() + 3600);
+        .map(|secs| now_ts.saturating_add(normalize_ttl_secs(secs)))
+        .or_else(|| exp_from_jwt(&access_token).filter(|e| expires_at_sane(*e, now_ts)))
+        .unwrap_or_else(|| now_ts.saturating_add(DEFAULT_TOKEN_TTL_SECS));
 
     let next = CodexOAuth {
         access_token,
@@ -764,6 +814,55 @@ mod tests {
         assert_eq!(o.account_id, "acct-123");
         assert_eq!(o.refresh_token, "rt-abc");
         assert_eq!(o.expires_at, 2_000_000_000);
+    }
+
+    #[test]
+    fn expires_at_math_is_overflow_safe() {
+        let now = 1_800_000_000i64;
+        // 正常临期判定
+        assert!(!needs_refresh(now + 3600, now));
+        assert!(needs_refresh(now + 30, now)); // 不足 skew → 需要刷新
+        assert!(needs_refresh(now - 10, now)); // 已过期
+                                               // 极端值不 panic，且一律按「需要刷新」处理（避免每请求假有效或溢出崩溃）
+        assert!(needs_refresh(i64::MIN, now));
+        assert!(needs_refresh(i64::MAX, now));
+        assert!(needs_refresh(0, now));
+        assert!(needs_refresh(-1, now));
+        assert_eq!(secs_until_expiry(i64::MIN, now), i64::MIN);
+        assert_eq!(secs_until_expiry(i64::MAX, now), i64::MAX - now);
+        // 可疑区间判定
+        assert!(expires_at_sane(now + 3600, now));
+        assert!(!expires_at_sane(now + EXPIRES_AT_SANE_WINDOW_SECS + 1, now));
+        assert!(!expires_at_sane(i64::MIN, now));
+        // expires_in 规范化：非正/超上限回落到可信值
+        assert_eq!(normalize_ttl_secs(0), DEFAULT_TOKEN_TTL_SECS);
+        assert_eq!(normalize_ttl_secs(-100), DEFAULT_TOKEN_TTL_SECS);
+        assert_eq!(normalize_ttl_secs(3599), 3599);
+        assert_eq!(normalize_ttl_secs(i64::MAX), MAX_TOKEN_TTL_SECS);
+        // exp 规范化：可信采用；离谱 → 已过期哨兵；缺失 → 默认有效期
+        assert_eq!(normalize_expires_at(Some(now + 600), now), now + 600);
+        assert_eq!(normalize_expires_at(Some(i64::MAX), now), now - 1);
+        assert_eq!(normalize_expires_at(Some(i64::MIN), now), now - 1);
+        assert_eq!(
+            normalize_expires_at(None, now),
+            now + DEFAULT_TOKEN_TTL_SECS
+        );
+    }
+
+    #[test]
+    fn parse_auth_json_tampered_exp_is_treated_as_expired() {
+        // access_token 的 exp 被篡改成极端值 → 不 panic，按「已过期」处理（可触发刷新）
+        let access = fake_jwt(&serde_json::json!({"exp": i64::MAX}));
+        let raw = serde_json::json!({
+            "tokens": {
+                "access_token": access,
+                "refresh_token": "rt",
+                "account_id": "acct-z"
+            }
+        })
+        .to_string();
+        let o = parse_auth_json(&raw).unwrap();
+        assert!(needs_refresh(o.expires_at, Utc::now().timestamp()));
     }
 
     #[test]

@@ -14,7 +14,8 @@ npm run dev        # http://localhost:5173，/api 代理到 http://127.0.0.1:322
 ## 构建
 
 ```bash
-npm run build      # 产物 web/dist
+npm run build      # 产物 web/dist（先跑 npm run check 路径自检）
+npm run check      # scripts/check-api-paths.mjs：校验 API 路径前缀
 npm run typecheck  # vue-tsc
 ```
 
@@ -32,11 +33,18 @@ npm run typecheck  # vue-tsc
 ```
 src/
 ├── api/          # http.ts（axios 实例 / 401 拦截）、types.ts（后端接口类型，唯一事实源）、
-│                 # index.ts（分组 API 函数；页面不直接用 axios）
-├── stores/       # auth.ts（token/username，localStorage 持久化）
-├── router/       # 路由表 + 登录守卫
-├── layouts/      # MainLayout.vue（侧栏导航 + 顶栏 + 移动端抽屉）
-├── views/        # 9 个页面：Login/Dashboard/Keys/Upstreams/Routes/Pricing/Logs/Stats/Settings
-├── components/   # 共享 EChart.vue；页面私有组件按 components/<分组>/ 目录（pricing/settings/upstreams/stats）
-└── utils/        # format.ts（时间/金额）、consts.ts（协议/单位常量）、download.ts（文件下载）
+│                 # index.ts（分组 API 函数，路径自带 /api/ 前缀；页面不直接用 axios）
+├── stores/       # auth.ts（会话 JWT 在后端 HttpOnly Cookie，前端不可读；localStorage 仅存用户名）
+├── router/       # 路由表 + 登录守卫（Cookie 会话探测）
+├── layouts/      # MainLayout.vue（侧栏导航 + 顶栏；手机端为底部主导航）
+├── views/        # 路由页面：Login/Usage/Models/Keys/Settings；usage/、models/ 为分区组件
+├── components/   # EChart.vue 图表封装、common/ 通用组件、stats/ 统计卡，
+│                 # 其余按业务分组：models/pricing/settings/upstreams
+├── composables/  # 主题/密度/断点/持久化列等复用逻辑
+├── styles/       # 全局样式与主题变量
+└── utils/        # format.ts（时间/金额/百分比）、consts.ts（协议/单位常量）、
+                  # base.ts（部署前缀）、download.ts、clipboard.ts、chartTheme.ts
 ```
+
+`scripts/check-api-paths.mjs`（`npm run check`，已串在 `build` 前）校验 `apiBase()` 不拼接 `api`、
+且 `api/index.ts` 中每条请求路径都以 `/api/` 开头。

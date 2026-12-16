@@ -201,6 +201,50 @@ fn parse_rates_json(
     Ok((pairs, rates_out))
 }
 
+/// 币种代码规范化：去空白 + 大写；仅接受 3 位 ASCII 字母（ISO 4217 形态）。
+fn normalize_currency_code(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.len() == 3 && t.bytes().all(|b| b.is_ascii_alphabetic()) {
+        Some(t.to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+/// custom provider 的基准币种：取响应 JSON 顶层 `base` 字段（规范化 + 校验为币种代码）。
+///
+/// custom 的 `cfg.base` 语义是**域名/路径**（如 `fx.example.com/latest`），不是币种；
+/// 旧实现直接把它当 `currency_from` 写进 fx_rates，产出的汇率对（`fx.example.com->CNY`）
+/// 永远匹配不上任何换汇。响应未带合法 `base` 时明确报错，避免写入错误的基准币种。
+fn custom_base_currency(v: &serde_json::Value) -> ApiResult<String> {
+    let raw = v
+        .get("base")
+        .and_then(|b| b.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    normalize_currency_code(raw).ok_or_else(|| {
+        ApiError::bad_request(format!(
+            "custom 汇率响应缺少合法的 base 币种字段（当前 {raw:?}）；\
+             端点需返回形如 {{\"base\":\"USD\",\"rates\":{{\"CNY\":7.2}}}} 的 JSON"
+        ))
+    })
+}
+
+/// 汇率拉取端点 URL（frankfurter / custom / ecb）。后台探测、启动期自检与
+/// [`fetch_and_store`] 共用同一推导逻辑，避免「探测 URL 与实际拉取 URL 不一致」
+/// （例如 probe 漏掉 frankfurter 的 `symbols` 参数）。
+pub fn fetch_url(cfg: &crate::config::FxAutoFetchCfg) -> String {
+    match cfg.provider.as_str() {
+        "ecb" => "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml".into(),
+        "custom" => format!("https://{}", cfg.base),
+        _ => format!(
+            "https://api.frankfurter.app/latest?base={}&symbols={}",
+            cfg.base,
+            cfg.symbols.join(",")
+        ),
+    }
+}
+
 /// 解析 ECB 每日汇率 XML（base=EUR）。过滤到 symbols（非空时）；返回 (pairs, (EUR,cur,rate)) 列表。
 fn parse_ecb(xml: &[u8], symbols: &[String]) -> ApiResult<(Vec<String>, Vec<FxRateTuple>)> {
     use quick_xml::events::Event;
@@ -314,35 +358,31 @@ pub async fn fetch_and_store(
     cfg: &crate::config::FxAutoFetchCfg,
 ) -> ApiResult<serde_json::Value> {
     let timeout = std::time::Duration::from_secs(cfg.timeout_secs.max(1));
+    let url = fetch_url(cfg);
     // custom provider 的 base 由管理员配置，仍按出站 URL 做 SSRF 校验：
     // 禁止 http、回环、私网、云元数据等地址；否则汇率刷新可被用作内网探测。
-    let custom_url = if cfg.provider == "custom" {
-        let url = format!("https://{}", cfg.base);
+    if cfg.provider == "custom" {
         crate::netguard::check_outbound_url(&url).await?;
-        Some(url)
-    } else {
-        None
-    };
+    }
     let (pairs, prices): (Vec<String>, Vec<(String, String, Decimal)>) = match cfg.provider.as_str()
     {
         "ecb" => {
-            let url = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
-            let bytes = fetch_bytes(client, url, timeout).await?;
+            let bytes = fetch_bytes(client, &url, timeout).await?;
             parse_ecb(&bytes, &cfg.symbols)?
         }
         _ => {
-            // frankfurter（默认）与 custom：同形状 JSON，仅 URL 不同。
-            let url = custom_url.unwrap_or_else(|| {
-                format!(
-                    "https://api.frankfurter.app/latest?base={}&symbols={}",
-                    cfg.base,
-                    cfg.symbols.join(",")
-                )
-            });
+            // frankfurter（默认）与 custom：同形状 JSON，仅 URL 与基准币种来源不同。
             let bytes = fetch_bytes(client, &url, timeout).await?;
             let json: serde_json::Value = serde_json::from_slice(&bytes)
                 .map_err(|e| ApiError::internal(format!("汇率 JSON 解析失败: {e}")))?;
-            parse_rates_json(&json, &cfg.base)?
+            // frankfurter：基准币种就是配置的 cfg.base（默认 USD，行为不变）；
+            // custom：cfg.base 是域名/路径，基准币种只能取响应 JSON 的顶层 base。
+            let base = if cfg.provider == "custom" {
+                custom_base_currency(&json)?
+            } else {
+                cfg.base.clone()
+            };
+            parse_rates_json(&json, &base)?
         }
     };
 
@@ -529,6 +569,58 @@ mod tests {
         let (_, all) = parse_ecb(xml, &[]).unwrap();
         assert_eq!(all.len(), 3);
         let _ = pairs;
+    }
+
+    #[test]
+    fn custom_base_currency_from_json() {
+        // custom：基准币种取响应 JSON 顶层 base（不再把 cfg.base=域名/路径当币种）
+        let v = serde_json::json!({"base":"usd","rates":{"CNY":7.2}});
+        assert_eq!(custom_base_currency(&v).unwrap(), "USD");
+        let v = serde_json::json!({"base":" EUR ","rates":{"CNY":7.2}});
+        assert_eq!(custom_base_currency(&v).unwrap(), "EUR");
+        // 缺失 / 非法（含把 URL 当 base 的历史错误形态）→ 明确报错
+        for bad in [
+            serde_json::json!({"rates":{"CNY":7.2}}),
+            serde_json::json!({"base":null,"rates":{"CNY":7.2}}),
+            serde_json::json!({"base":"","rates":{"CNY":7.2}}),
+            serde_json::json!({"base":"fx.example.com/latest","rates":{"CNY":7.2}}),
+            serde_json::json!({"base":"US","rates":{"CNY":7.2}}),
+            serde_json::json!({"base":7,"rates":{"CNY":7.2}}),
+        ] {
+            let err = custom_base_currency(&bad).unwrap_err();
+            assert!(
+                err.to_string().contains("base"),
+                "错误信息应指明 base 字段问题: {err}"
+            );
+        }
+        // 走通解析链：custom base=USD → 产出 USD->CNY
+        let v = serde_json::json!({"base":"USD","rates":{"CNY":7.2}});
+        let base = custom_base_currency(&v).unwrap();
+        let (pairs, rates) = parse_rates_json(&v, &base).unwrap();
+        assert_eq!(rates.len(), 1);
+        assert_eq!(rates[0].0, "USD");
+        assert_eq!(rates[0].1, "CNY");
+        assert!(pairs.contains(&"USD->CNY".to_string()));
+    }
+
+    #[test]
+    fn fetch_url_matches_across_providers() {
+        let mut cfg = crate::config::FxAutoFetchCfg::default();
+        // frankfurter（默认）：带 base + symbols
+        assert_eq!(
+            fetch_url(&cfg),
+            "https://api.frankfurter.app/latest?base=USD&symbols=CNY"
+        );
+        // custom：只用配置的域名/路径（不带 symbols）
+        cfg.provider = "custom".into();
+        cfg.base = "fx.example.com/latest".into();
+        assert_eq!(fetch_url(&cfg), "https://fx.example.com/latest");
+        // ecb：固定 XML 地址
+        cfg.provider = "ecb".into();
+        assert_eq!(
+            fetch_url(&cfg),
+            "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+        );
     }
 
     #[test]

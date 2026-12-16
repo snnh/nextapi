@@ -205,15 +205,16 @@
         <el-table v-if="rankRows.length" :data="rankRows" max-height="420" size="small">
           <el-table-column label="模型" :min-width="isMobile ? 110 : isCompact ? 140 : splitLayout ? 130 : 180">
             <template #default="{ row }">
-              <el-link
-                type="primary"
-                :underline="false"
+              <!-- 钻取用原生 button：无 href 的 el-link 不可键盘聚焦，读屏/键盘用户无法触发 -->
+              <button
+                type="button"
                 class="model-link"
                 :title="row.model || ''"
+                :aria-label="`查看模型 ${row.model || '(未记录)'} 的请求日志`"
                 @click="drillToLogs(row.model)"
               >
                 {{ row.model || '—' }}
-              </el-link>
+              </button>
             </template>
           </el-table-column>
           <el-table-column
@@ -282,7 +283,15 @@ import type {
 } from '@/api/types'
 import { CURRENCIES, DIMENSION_OPTIONS, PROTOCOL_IN_LABELS } from '@/utils/consts'
 import { downloadBlob } from '@/utils/download'
-import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtTime, fmtTokens } from '@/utils/format'
+import {
+  fmtDur,
+  fmtInt,
+  fmtMoney,
+  fmtPct,
+  fmtPctOrNull,
+  fmtTime,
+  fmtTokens,
+} from '@/utils/format'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useTheme } from '@/composables/useTheme'
 import { readChartTheme } from '@/utils/chartTheme'
@@ -473,11 +482,6 @@ function hitRateOf(r: {
     Math.max(0, r.prompt_tokens ?? 0) + cr + Math.max(0, r.cache_write_tokens ?? 0)
   if (input <= 0) return null
   return cr / input
-}
-
-/** 命中率展示：null → '-'（分母为 0 时不误报 0%） */
-function fmtPctOrNull(v: number | null | undefined): string {
-  return v === null || v === undefined ? '-' : fmtPct(v)
 }
 
 /** 空态「清空筛选」：重置共享条件并立即触发两段重载 */
@@ -1212,12 +1216,26 @@ defineExpose({ refresh: loadData })
 }
 
 /* 模型名：单行省略（长模型名不再被硬切），完整名称走 title 原生提示 */
-.model-link,
-.model-link :deep(.el-link__inner) {
+.model-link {
   display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--nx-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.model-link:hover {
+  text-decoration: underline;
+}
+.model-link:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 2px;
 }
 
 /* 未计价条目：成本后的轻量计数标记 */
@@ -1363,8 +1381,7 @@ defineExpose({ refresh: loadData })
     flex-wrap: wrap;
     width: 100%;
   }
-  .model-link,
-  .model-link :deep(.el-link__inner) {
+  .model-link {
     overflow: visible;
     text-overflow: clip;
     white-space: normal;

@@ -49,8 +49,9 @@
     </div>
 
     <el-card shadow="never" class="section-card">
+      <ErrorState v-if="listError" :message="`代理列表加载失败：${listError}`" @retry="load" />
       <!-- 卡片视图：窄屏默认；宽屏可切换，代理地址、认证与直连名单更集中 -->
-      <div v-if="showCards" v-loading="loading" class="proxy-cards">
+      <div v-else-if="showCards" v-loading="loading" class="proxy-cards">
         <EmptyState v-if="!filtered.length" :title="keyword.trim() ? '无匹配的代理' : '暂无代理'">
           <template v-if="!keyword.trim()" #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新建代理</el-button>
@@ -265,6 +266,7 @@
 
 <script setup lang="ts">
 import EmptyState from '@/components/common/EmptyState.vue'
+import ErrorState from '@/components/common/ErrorState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
@@ -283,6 +285,8 @@ const emit = defineEmits<{ (e: 'goto-runtime'): void }>()
 
 const proxies = ref<ProxyOut[]>([])
 const loading = ref(false)
+/** 加载失败原因：非空时渲染 ErrorState（带重试），不落到「暂无代理」空态 */
+const listError = ref('')
 const saving = ref(false)
 const toggling = reactive(new Set<string>())
 
@@ -332,14 +336,23 @@ const defaultProxyLabel = computed(() => {
   return match ? `${match.name}（${match.kind}://${match.host}:${match.port}）` : defaultProxyId.value
 })
 
+/** 加载序号：手动刷新与操作后刷新并发时丢弃过期响应 */
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   try {
-    proxies.value = await proxyApi.list()
+    const rows = await proxyApi.list()
+    if (seq !== loadSeq) return
+    proxies.value = rows
+    listError.value = ''
   } catch (e) {
+    if (seq !== loadSeq) return
+    listError.value = errMsg(e)
     ElMessage.error(errMsg(e))
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 

@@ -23,6 +23,10 @@ pub const RESTART_REQUIRED_KEYS: &[&str] = &[
 /// hot 键空间中实际仅在进程启动时读取/固化的键（保存后下次启动生效）。
 /// 这类键仍在 HotConfig 中（便于 YAML/UI 统一存储），但 settings API 需标记
 /// restart_required，避免 UI 误以为保存即生效。
+///
+/// 注：`gateway.log_partition_days` 的分区跨度在首次启动时固化到 `app_meta`，
+/// 周期维护任务也在启动时捕获该值，运行期修改不会重建/迁移既有分区，故仍按
+/// 「下次启动生效」处理。
 pub const HOT_RESTART_REQUIRED_KEYS: &[&str] = &[
     "gateway.max_body_mb",
     "gateway.log_async",
@@ -31,6 +35,59 @@ pub const HOT_RESTART_REQUIRED_KEYS: &[&str] = &[
     "gateway.log_wal_file_max_mb",
     "gateway.log_partition_days",
 ];
+
+/// 文件级（YAML / `/api/config` 视图）中在进程启动时读取并固化的键：
+/// 不在 hot 键空间（不经 `/api/settings` 暴露，因此无法用 `restart_required`
+/// 标记），但经 `/api/config` 修改后需重启才生效，API 需显式提示。
+/// - `server.cors_origins`：启动时构建 CORS 层（main.rs）；
+/// - `server.cookie_same_site`：启动时固化到 `AppState.cookie_same_site`。
+pub const RESTART_REQUIRED_FILE_KEYS: &[&str] = &["server.cors_origins", "server.cookie_same_site"];
+
+/// 已知占位密钥（docker-compose.yml / config.example.yaml 中的 CHANGE_ME 等）——
+/// 公开仓库的固定占位串等同公开密钥，不可用于签名/加密。
+pub const KNOWN_PLACEHOLDERS: &[&str] = &["change_me", "changeme"];
+
+/// 是否命中已知占位密钥（大小写不敏感：避免 CHANGE_ME / change_me / ChangeMe 变体绕过）。
+pub fn is_placeholder_secret(v: &str) -> bool {
+    let lower = v.to_ascii_lowercase();
+    KNOWN_PLACEHOLDERS.iter().any(|p| lower.contains(p))
+}
+
+/// JWT 密钥强度校验（与启动校验同源，供 `/api/config`、`/api/settings` 复用）。
+///
+/// 空值一律放行：空密钥的语义由启动流程决定（可由 `NEXTAPI_ADMIN_JWT_SECRET`
+/// 提供、或 debug 模式生成临时密钥），写入端点不应据此误拒。
+pub fn validate_jwt_secret(secret: &str, debug: bool) -> Result<(), String> {
+    if secret.is_empty() {
+        return Ok(());
+    }
+    if is_placeholder_secret(secret) {
+        return Err(
+            "server.admin_jwt_secret 仍是占位值，请替换为随机密钥（openssl rand -base64 48）"
+                .into(),
+        );
+    }
+    // HS256 密钥长度直接决定离线爆破成本：非 debug 模式要求至少 32 字节。
+    if !debug && secret.len() < 32 {
+        return Err(
+            "server.admin_jwt_secret 太短（至少 32 字节），请用 `openssl rand -base64 48` 重新生成"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// 监听地址校验：空值放行（可由 `NEXTAPI_LISTEN` 提供），非空必须能解析为
+/// `SocketAddr`（与启动时的 `listen.parse::<SocketAddr>()` 完全一致，不支持域名）。
+pub fn validate_listen_addr(listen: &str) -> Result<(), String> {
+    let v = listen.trim();
+    if v.is_empty() {
+        return Ok(());
+    }
+    v.parse::<std::net::SocketAddr>()
+        .map(|_| ())
+        .map_err(|e| format!("server.listen 非法（需 IP:端口，如 0.0.0.0:3220）: {e}"))
+}
 
 /// 启动类配置键 → 环境变量映射（env 仅启动时读取，UI 只读展示）。
 pub const STARTUP_ENV_MAP: &[(&str, &str)] = &[
@@ -620,6 +677,30 @@ fn mask_string_field(v: &mut serde_json::Value) {
     }
 }
 
+/// 递归 JSON merge：以 `base` 为底，按 `patch` 覆盖（原地修改 `base`）。
+///
+/// - 两侧都是对象 → 逐键递归合并（`patch` 未出现的键保留 `base` 原值）；
+/// - 其它情况（标量、数组、null，或类型不一致）→ `patch` 整体替换 `base`。
+///
+/// 用途：`PUT /api/config` 支持**部分提交**——未提交的字段（含 `server.admin_jwt_secret`、
+/// `admin.password_hash`、`database.url` 等启动必需项）必须保留旧值，否则 `ConfigFile`
+/// 的 `serde(default)` 会把它们清空并落盘，导致服务重启后无法启动。
+pub fn merge_config_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (base, patch) {
+        (serde_json::Value::Object(base_map), serde_json::Value::Object(patch_map)) => {
+            for (k, v) in patch_map {
+                match base_map.get_mut(k) {
+                    Some(slot) => merge_config_json(slot, v),
+                    None => {
+                        base_map.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (slot, other) => *slot = other.clone(),
+    }
+}
+
 /// 导出配置时对敏感字段掩码（上游 api_key、admin_jwt_secret、database.url、代理密码等）。
 /// 输入为 ConfigFile 序列化后的 JSON，原地修改。
 pub fn mask_config_json(v: &mut serde_json::Value) {
@@ -861,6 +942,101 @@ mod tests {
         assert_eq!(v["proxies"][0]["password"], "***");
         assert_eq!(v["proxies"][1]["password"], ""); // 空字符串保持原样
         assert_eq!(v["server"]["listen"], "0.0.0.0:3220"); // 非敏感字段不受影响
+    }
+
+    #[test]
+    fn hot_restart_keys_include_startup_only_keys() {
+        // 分区天数在首次启动固化到 app_meta，周期任务也使用启动期捕获值，
+        // 运行期修改需重启才生效（与前端 STARTUP_ONLY_KEYS 口径一致）。
+        assert!(HOT_RESTART_REQUIRED_KEYS.contains(&"gateway.log_partition_days"));
+        // 该键仍在 hot 键空间（UI 可读可写）
+        let flat: std::collections::BTreeMap<_, _> =
+            hot_flat(&HotConfig::default()).into_iter().collect();
+        assert!(flat.contains_key("gateway.log_partition_days"));
+        // 仍需重启的固化键保留
+        assert!(HOT_RESTART_REQUIRED_KEYS.contains(&"gateway.max_body_mb"));
+        assert!(HOT_RESTART_REQUIRED_KEYS.contains(&"gateway.log_wal_dir"));
+        // 文件级固化键（不在 hot 键空间，仅 /api/config 可见）
+        for key in RESTART_REQUIRED_FILE_KEYS {
+            assert!(!flat.contains_key(*key), "{key} 不应在 hot 键空间");
+            assert!(!HOT_RESTART_REQUIRED_KEYS.contains(key));
+        }
+        assert!(RESTART_REQUIRED_FILE_KEYS.contains(&"server.cors_origins"));
+        assert!(RESTART_REQUIRED_FILE_KEYS.contains(&"server.cookie_same_site"));
+    }
+
+    #[test]
+    fn merge_config_json_partial_patch_keeps_old_fields() {
+        // 部分提交：未提交字段（启动必需项）必须保留旧值
+        let mut base = serde_json::json!({
+            "server": { "listen": "0.0.0.0:3220", "admin_jwt_secret": "real-secret", "debug": false },
+            "database": { "url": "postgres://u:p@h/db", "max_connections": 16 },
+            "admin": { "username": "admin", "password_hash": "$argon2$xxx" },
+            "gateway": { "log_partition_days": 30, "max_body_mb": 100 }
+        });
+        let patch = serde_json::json!({
+            "gateway": { "log_partition_days": 7 },
+            "proxies": [{ "name": "p1", "password": "***" }]
+        });
+        merge_config_json(&mut base, &patch);
+        assert_eq!(base["gateway"]["log_partition_days"], 7);
+        assert_eq!(base["gateway"]["max_body_mb"], 100); // 同层未提交键保留
+        assert_eq!(base["server"]["admin_jwt_secret"], "real-secret"); // 启动必需项保留
+        assert_eq!(base["database"]["url"], "postgres://u:p@h/db");
+        assert_eq!(base["admin"]["password_hash"], "$argon2$xxx");
+        // 新键（base 中不存在）直接写入
+        assert_eq!(base["proxies"][0]["name"], "p1");
+    }
+
+    #[test]
+    fn merge_config_json_replaces_arrays_and_scalars() {
+        let mut base = serde_json::json!({
+            "server": { "cors_origins": ["https://a.example", "https://b.example"] },
+            "proxies": [{ "name": "p1" }, { "name": "p2" }],
+            "gateway": { "max_body_mb": 100 }
+        });
+        let patch = serde_json::json!({
+            // 数组整体替换（不做元素级合并）
+            "server": { "cors_origins": ["https://c.example"] },
+            "proxies": [{ "name": "p3" }],
+            // 显式空串/零值覆盖旧值（清空语义由提交方负责）
+            "gateway": { "max_body_mb": 0 }
+        });
+        merge_config_json(&mut base, &patch);
+        assert_eq!(
+            base["server"]["cors_origins"],
+            serde_json::json!(["https://c.example"])
+        );
+        assert_eq!(base["proxies"], serde_json::json!([{ "name": "p3" }]));
+        assert_eq!(base["gateway"]["max_body_mb"], 0);
+    }
+
+    #[test]
+    fn jwt_secret_and_listen_validation() {
+        // 占位值（大小写不敏感）一律拒绝
+        for v in ["change_me", "CHANGE_ME", "ChangeMe", "my-changeme-key"] {
+            assert!(validate_jwt_secret(v, true).is_err(), "{v} 应被拒绝");
+        }
+        // 空值放行（可由 env 提供）
+        assert!(validate_jwt_secret("", false).is_ok());
+        // 非 debug：至少 32 字节
+        let short = "a".repeat(31);
+        let long = "a".repeat(32);
+        assert!(validate_jwt_secret(&short, false).is_err());
+        assert!(validate_jwt_secret(&long, false).is_ok());
+        // debug：允许短密钥
+        assert!(validate_jwt_secret(&short, true).is_ok());
+
+        // 监听地址：空放行（env 可提供），非空必须是 SocketAddr
+        assert!(validate_listen_addr("").is_ok());
+        assert!(validate_listen_addr("  ").is_ok());
+        assert!(validate_listen_addr("0.0.0.0:3220").is_ok());
+        assert!(validate_listen_addr("[::]:3220").is_ok());
+        assert!(validate_listen_addr("127.0.0.1:9000").is_ok());
+        assert!(validate_listen_addr("3220").is_err());
+        assert!(validate_listen_addr("0.0.0.0").is_err());
+        assert!(validate_listen_addr("example.com:3220").is_err());
+        assert!(validate_listen_addr("0.0.0.0:99999").is_err());
     }
 
     #[test]

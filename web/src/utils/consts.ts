@@ -2,20 +2,32 @@
 import type { PriceUnit, ProtocolName, QuotaUnit, QuotaWindow } from '@/api/types'
 
 // —— 协议 ——
-export const PROTOCOL_LABELS: Record<ProtocolName, string> = {
-  openai_chat: 'OpenAI Chat',
-  openai_responses: 'OpenAI Responses',
-  anthropic: 'Anthropic Messages',
-  gemini: 'Gemini',
-  images_openai: '图片 · OpenAI',
-  images_gemini: '图片 · Gemini',
-  images_dashscope_sync: '图片 · 阿里云同步',
-  images_dashscope_async: '图片 · 阿里云异步',
+/**
+ * 协议唯一事实源：wire 值 → { label: 完整名（配置/上游/路由表单），short: 简写（日志/统计维度） }。
+ * 下方 PROTOCOL_LABELS / PROTOCOL_IN_LABELS 均由本表派生：新增协议只改这里，避免两张表分叉。
+ */
+const PROTOCOL_META: Record<ProtocolName, { label: string; short: string }> = {
+  openai_chat: { label: 'OpenAI Chat', short: 'Chat' },
+  openai_responses: { label: 'OpenAI Responses', short: 'Responses' },
+  anthropic: { label: 'Anthropic Messages', short: 'Anthropic' },
+  gemini: { label: 'Gemini', short: 'Gemini' },
+  images_openai: { label: '图片 · OpenAI', short: '图片·OpenAI' },
+  images_gemini: { label: '图片 · Gemini', short: '图片·Gemini' },
+  images_dashscope_sync: { label: '图片 · 阿里云同步', short: '图片·阿里云同步' },
+  images_dashscope_async: { label: '图片 · 阿里云异步', short: '图片·阿里云异步' },
 }
 
-export const PROTOCOL_OPTIONS: { value: ProtocolName; label: string }[] = (
-  Object.keys(PROTOCOL_LABELS) as ProtocolName[]
-).map((v) => ({ value: v, label: PROTOCOL_LABELS[v] }))
+/** 协议取值顺序（与 PROTOCOL_META 声明顺序一致，下拉项顺序依赖它） */
+const PROTOCOL_NAMES = Object.keys(PROTOCOL_META) as ProtocolName[]
+
+/** 协议完整中文名（上游/路由/优先级表单用） */
+export const PROTOCOL_LABELS = Object.fromEntries(
+  PROTOCOL_NAMES.map((p): [string, string] => [p, PROTOCOL_META[p].label]),
+) as Record<ProtocolName, string>
+
+export const PROTOCOL_OPTIONS: { value: ProtocolName; label: string }[] = PROTOCOL_NAMES.map(
+  (v) => ({ value: v, label: PROTOCOL_LABELS[v] }),
+)
 
 export const STANDARD_PROTOCOLS: ProtocolName[] = ['openai_chat', 'openai_responses', 'anthropic', 'gemini']
 
@@ -137,17 +149,10 @@ export const DIMENSION_OPTIONS = [
   { value: 'protocol', label: '按协议' },
 ] as const
 
-/** protocol_in wire 值 → 展示名（日志/统计用） */
-export const PROTOCOL_IN_LABELS: Record<string, string> = {
-  openai_chat: 'Chat',
-  openai_responses: 'Responses',
-  anthropic: 'Anthropic',
-  gemini: 'Gemini',
-  images_openai: '图片·OpenAI',
-  images_gemini: '图片·Gemini',
-  images_dashscope_sync: '图片·阿里云同步',
-  images_dashscope_async: '图片·阿里云异步',
-}
+/** protocol_in wire 值 → 简写展示名（日志/统计维度用），由 PROTOCOL_META 派生 */
+export const PROTOCOL_IN_LABELS: Record<string, string> = Object.fromEntries(
+  PROTOCOL_NAMES.map((p): [string, string] => [p, PROTOCOL_META[p].short]),
+)
 
 // —— 状态码语义 ——
 export function statusType(s: number): 'success' | 'warning' | 'danger' | 'info' {

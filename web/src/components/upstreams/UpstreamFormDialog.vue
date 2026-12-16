@@ -870,6 +870,7 @@
 
 <script setup lang="ts">
 import { isSafeExternalUrl } from '@/utils/base'
+import { scrollToSection as scrollToSectionBase } from '@/utils/scroll'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { fmtTime } from '@/utils/format'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
@@ -2000,7 +2001,13 @@ async function submit(afterTest = false) {
       // 创建后转为编辑态：保存并测试可继续在同一弹窗内操作，二次保存走更新
       isEdit.value = true
       editingId.value = created.id
-      form.hasApiKey = !!body.api_key || form.hasApiKey
+      form.hasApiKey = !!created.has_api_key || !!body.api_key || form.hasApiKey
+      // 服务端可能补写 extra 键（默认值/指纹等）并写入 OAuth 状态：
+      // 必须回填快照与 OAuth 字段，否则继续编辑再保存时 buildExtra 会以空快照重建而丢键。
+      extraSnapshot.value = created.extra ? JSON.parse(JSON.stringify(created.extra)) : {}
+      form.hasOauth = created.has_oauth
+      form.oauthAccountId = created.oauth_account_id ?? ''
+      form.oauthExpiresAt = created.oauth_expires_at ?? ''
       if (!afterTest) ElMessage.success('上游已创建')
     }
     dirty.disarm()
@@ -2036,12 +2043,15 @@ async function submit(afterTest = false) {
   }
 }
 
-/** 抽屉内锚点跳转 */
+/** 抽屉内锚点跳转：滚动逻辑与其他表单弹窗共用 utils/scroll，这里只注入折叠分区展开 */
 function scrollToSection(id: string) {
-  // 分区本身可折叠时先展开，避免只滚到标题、内容仍收着
-  if (id === 'up-balance') balanceOpen.value = true
-  if (id === 'up-advanced') advancedOpen.value = ['advanced']
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  void scrollToSectionBase(id, {
+    before: () => {
+      // 分区本身可折叠时先展开，避免只滚到标题、内容仍收着
+      if (id === 'up-balance') balanceOpen.value = true
+      if (id === 'up-advanced') advancedOpen.value = ['advanced']
+    },
+  })
 }
 
 defineExpose({ open })

@@ -6,6 +6,12 @@ import { USER_KEY } from '@/api/http'
 
 const UI_PREVIEW = import.meta.env.DEV && import.meta.env.VITE_UI_PREVIEW === 'true'
 
+/** 取 HTTP 状态码（无响应/网络错误返回 null）；不直接依赖 axios，避免 store 与请求层耦合。 */
+function httpStatusOf(e: unknown): number | null {
+  const status = (e as { response?: { status?: number } } | null)?.response?.status
+  return typeof status === 'number' ? status : null
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const username = ref<string | null>(null)
   const loggedIn = ref(false)
@@ -25,21 +31,31 @@ export const useAuthStore = defineStore('auth', () => {
       return true
     }
     if (bootstrapPromise) return bootstrapPromise
-    bootstrapPromise = (async () => {
+    // 仅「成功」与「明确 401（未登录）」才缓存结论；网络抖动/后端未就绪等瞬时失败
+    // 不缓存（见下方 cacheable），否则用户必须刷新页面才能恢复。
+    let cacheable = true
+    const result = (async () => {
       try {
         const me = await authApi.me()
         username.value = me.username
         loggedIn.value = true
         localStorage.setItem(USER_KEY, me.username)
         return true
-      } catch {
+      } catch (e) {
         username.value = null
         loggedIn.value = false
         localStorage.removeItem(USER_KEY)
+        cacheable = httpStatusOf(e) === 401
         return false
       }
     })()
-    return bootstrapPromise
+    bootstrapPromise = result
+    // 并发去重仍由上面的 bootstrapPromise 保证；瞬时失败在本次结论落地后清空缓存，
+    // 后续导航（路由守卫）可重新探测。
+    void result.then(() => {
+      if (!cacheable && bootstrapPromise === result) bootstrapPromise = null
+    })
+    return result
   }
 
   async function login(user: string, pass: string, totpCode?: string) {

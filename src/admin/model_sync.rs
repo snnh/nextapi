@@ -51,11 +51,12 @@ pub async fn fetch_upstream_models(
     up: &UpstreamRow,
 ) -> Result<Vec<String>, String> {
     let snap = state.cache.snapshot();
+    // 客户端构建失败（TLS/代理异常）→ 错误向上返回，不 panic
     let client = {
         let hot = state.hot.load();
         state
             .client_pools
-            .client_for(up, &snap, &hot.proxy.default_proxy_id)
+            .client_for(up, &snap, &hot.proxy.default_proxy_id)?
     };
     let is_codex = up.kind == "codex";
     // Devin 渠道：GetUserStatus 模型目录（unary protobuf，已按计划门控过滤）

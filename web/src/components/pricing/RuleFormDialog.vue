@@ -195,6 +195,7 @@ import dayjs from 'dayjs'
 import { pricingApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { CURRENCIES, DIMENSION_KEY_HINTS, UNIT_OPTIONS } from '@/utils/consts'
+import { scrollToSection } from '@/utils/scroll'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import type { PriceRuleIn, PriceRuleRow, UpstreamOut } from '@/api/types'
@@ -451,11 +452,6 @@ async function submit() {
   } finally {
     saving.value = false
   }
-}
-
-/** 表单内锚点跳转：抽屉自身滚动，滚动位置由 CSS scroll-margin-top 预留 */
-function scrollToSection(id: string) {
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 defineExpose({ open })

@@ -191,8 +191,16 @@ impl LogSink {
                     }
                 }
                 Err(mpsc::error::TrySendError::Closed(ev)) => {
-                    let _ = ev;
-                    tracing::warn!("日志队列已关闭，丢弃事件");
+                    // 队列已关闭（关闭竞态）：不再直接丢弃（会永久丢记账/计费事件），
+                    // 与队列满分支一致改落 WAL 兜底；仅 WAL 追加失败才丢弃并 warn。
+                    let wal = self.wal.clone();
+                    let h = tokio::spawn(async move {
+                        let batch = [ev];
+                        if let Err(e) = wal.append(&batch).await {
+                            tracing::warn!("日志队列已关闭，WAL 兜底追加失败，数据丢弃: {e}");
+                        }
+                    });
+                    self.reap_pending(h);
                 }
             },
             None => {
@@ -215,6 +223,19 @@ impl LogSink {
                 self.reap_pending(h);
             }
         }
+    }
+
+    /// 登记并等待一个记账相关的后台任务（如流式收尾 finalize_stream）：
+    /// 任务句柄进入 pending，优雅关闭时 [`LogSink::wait_pending`] 会等待其落地，
+    /// 避免进程退出把尚未 sink.log 的计费事件丢掉。
+    ///
+    /// 调用方不得在持有锁时调用（任务可能立即开始执行）。
+    pub fn spawn_tracked<F>(&self, fut: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let h = tokio::spawn(fut);
+        self.reap_pending(h);
     }
 
     /// 登记后台任务句柄；先回收已完成的旧句柄，避免 pending 无界增长。
@@ -980,5 +1001,87 @@ mod tests {
         let mut acc3: Option<Decimal> = None;
         add_opt_sum(&mut acc3, Some(Decimal::from(1)));
         assert_eq!(acc3, Some(Decimal::from(1)));
+    }
+}
+
+#[cfg(test)]
+mod closed_queue_tests {
+    use super::*;
+
+    /// 最小可用 LogEvent（仅用于 WAL 落盘断言）。
+    fn sample_event(request_id: &str) -> LogEvent {
+        LogEvent {
+            request_id: request_id.to_string(),
+            ts: Utc::now(),
+            key_id: None,
+            model: "m".into(),
+            requested_model: None,
+            upstream_model: None,
+            upstream_id: None,
+            protocol_in: "openai_chat".into(),
+            protocol_out: "openai_chat".into(),
+            convert_mode: "none".into(),
+            stream: false,
+            status: 200,
+            error: None,
+            prompt_tokens: Some(1),
+            completion_tokens: Some(1),
+            cache_write_tokens: None,
+            cache_read_tokens: None,
+            images: None,
+            image_size: None,
+            video_seconds: None,
+            video_resolution: None,
+            video_task_type: None,
+            latency_ms: Some(1),
+            retry_count: 0,
+            ttfb_ms: None,
+            degraded: false,
+            usage_raw: None,
+            debug_payload: None,
+            cost_cny: None,
+            cost_usd: None,
+            pricing_source: None,
+            price_used: None,
+            fx_snapshot: None,
+            request_headers: None,
+        }
+    }
+
+    /// 回归：队列已关闭（TrySendError::Closed）不得直接丢弃事件，必须落 WAL 兜底。
+    #[tokio::test]
+    async fn closed_queue_falls_back_to_wal() {
+        let dir = std::env::temp_dir().join(format!("nextapi-wal-closed-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("创建临时 WAL 目录");
+        let wal = wal::WalWriter::new(dir.clone(), 4);
+        // 接收端立即 drop → try_send 返回 Closed
+        let (tx, rx) = mpsc::channel::<LogEvent>(4);
+        drop(rx);
+        // 惰性建池：不需要真实数据库（本路径只走 WAL）
+        let pool = PgPool::connect_lazy("postgres://u:p@127.0.0.1:1/none").expect("连接串可解析");
+        let sink = LogSink::new(
+            Some(tx),
+            pool,
+            wal,
+            prometheus_client::metrics::counter::Counter::default(),
+            prometheus_client::metrics::gauge::Gauge::default(),
+            "UTC".into(),
+            60,
+        );
+        let rid = format!("req-{}", Uuid::new_v4());
+        sink.log(sample_event(&rid));
+        // 兜底任务由 pending 登记，优雅关闭可等待（此前不登记会随 runtime 丢弃）
+        sink.wait_pending().await;
+
+        let mut found = false;
+        for entry in std::fs::read_dir(&dir).expect("读取 WAL 目录") {
+            let path = entry.expect("目录项").path();
+            let content = std::fs::read_to_string(&path).expect("读取 WAL 文件");
+            if content.contains(&rid) {
+                found = true;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found, "Closed 分支事件应落 WAL");
     }
 }

@@ -108,9 +108,31 @@ fn is_task_owner(row_key: Uuid, caller_key: Uuid) -> bool {
     row_key == caller_key
 }
 
+/// 超龄阈值兜底（配置越界时使用）：24h。
+const MAX_AGE_FALLBACK_HOURS: i64 = 24;
+
+/// max_age_hours → chrono Duration；超出可表示范围（Duration::hours 会 panic）返回 None。
+fn max_age_duration(max_age_hours: u64) -> Option<Duration> {
+    i64::try_from(max_age_hours)
+        .ok()
+        .and_then(Duration::try_hours)
+}
+
 /// 任务是否超龄（created_at <= now - max_age_hours）。
+///
+/// 配置的 max_age_hours 越界时 Duration::hours 会 panic（曾使轮询任务整体死亡），
+/// 故用 checked 运算：越界回退 24h 默认阈值；now 回退仍越界（极早/极晚时钟）时按
+/// 「非超龄」处理，保证轮询不中断。
 fn is_expired(created_at: DateTime<Utc>, now: DateTime<Utc>, max_age_hours: u64) -> bool {
-    created_at <= now - Duration::hours(max_age_hours as i64)
+    let fallback = Duration::hours(MAX_AGE_FALLBACK_HOURS);
+    let age = max_age_duration(max_age_hours).unwrap_or(fallback);
+    match now.checked_sub_signed(age) {
+        Some(cutoff) => created_at <= cutoff,
+        None => match now.checked_sub_signed(fallback) {
+            Some(cutoff) => created_at <= cutoff,
+            None => false,
+        },
+    }
 }
 
 /// 从任务查询结果 raw.output.results[].url 提取 [{url}]（纯函数，可测）。
@@ -307,10 +329,22 @@ async fn process_task(
             lists.push(p.no_proxy.as_slice());
         }
     }
+    // 客户端构建失败（TLS/代理异常）：本轮跳过该任务（留待下轮），不能让轮询任务 panic
     let client = if up.use_proxy && crate::upstream::no_proxy_match(&lists, &up.base_url) {
         state.client_pools.direct_client()
     } else {
         state.client_pools.client_for(up, snap, default_proxy_id)
+    };
+    let client = match client {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                "媒体任务上游客户端构建失败（留待下轮） {task_id}: {e}",
+                task_id = task.id
+            );
+            touch_task(state, task.id).await?;
+            return Ok(());
+        }
     };
 
     // 查询上游任务状态（失败 → warn 后留待下轮，不改动任务状态）。
@@ -603,6 +637,24 @@ mod tests {
         // 恰好等于 cutoff（左闭区间）视为超龄
         let exact = now - Duration::hours(24);
         assert!(is_expired(exact, now, 24));
+    }
+
+    #[test]
+    fn expired_tolerates_out_of_range_max_age() {
+        let now = Utc::now();
+        // 极端配置（u64::MAX / 超出 chrono Duration 范围）此前 Duration::hours panic 使轮询死亡
+        assert!(max_age_duration(u64::MAX).is_none());
+        assert!(max_age_duration(u64::MAX / 2).is_none());
+        // 越界回退 24h 默认阈值：48h 前超龄、1h 前不超龄
+        let old = now - Duration::hours(48);
+        let recent = now - Duration::hours(1);
+        assert!(is_expired(old, now, u64::MAX));
+        assert!(!is_expired(recent, now, u64::MAX));
+        // 正常范围仍按配置值判定
+        assert!(max_age_duration(72).is_some());
+        let h30 = now - Duration::hours(30);
+        assert!(!is_expired(h30, now, 72));
+        assert!(is_expired(h30, now, 24));
     }
 
     #[test]

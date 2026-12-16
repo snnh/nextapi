@@ -9,6 +9,11 @@ web/node_modules
 web/dist
 
 # 本地配置与文档
+.env
+.env.*
+config.local.yaml
+initial-admin-password.txt
+*.wal
 config.yaml
 config.example.yaml
 PLAN.md

@@ -175,7 +175,9 @@ watch(
   range,
   () => {
     if (programmaticRange) return
-    rangePreset.value = matchRollingPreset(range.value) ?? 'custom'
+    // 清空区间 = 全部时间（sharedQuery 输出 all=1），预设必须同步为 'all'，
+    // 否则 UI 会显示「自定义」而实际查询的是全部时间。
+    rangePreset.value = range.value ? (matchRollingPreset(range.value) ?? 'custom') : 'all'
   },
 )
 

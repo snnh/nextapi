@@ -102,7 +102,9 @@ impl UpstreamError {
 pub struct ClientPools {
     /// 代理连接池（key 含代理配置摘要）；直连单独放 OnceLock，热路径免锁。
     inner: RwLock<HashMap<String, reqwest::Client>>,
-    direct: OnceLock<reqwest::Client>,
+    /// 直连客户端：成功与失败结果一并缓存（构建失败后每次请求都复用同一错误，
+    /// 不再重复重建，也绝不 panic）。
+    direct: OnceLock<Result<reqwest::Client, String>>,
 }
 
 impl ClientPools {
@@ -120,12 +122,14 @@ impl ClientPools {
     ///
     /// 缓存键使用加载快照时预计算的代理 URL 摘要（代理修改后自动命中新键，不会沿用旧连接池）；
     /// 代理不存在/已禁用/URL 非法时直接返回直连客户端，不把直连结果缓存在代理键下。
+    /// 客户端构建失败（TLS 后端/代理配置异常等）以 `Err(原因)` 返回，由调用方转成
+    /// 上游错误或 ApiError——此前 build 用 `expect`，失败会让每个请求都 panic。
     pub fn client_for(
         &self,
         up: &UpstreamRow,
         snap: &Snapshot,
         default_proxy_id: &str,
-    ) -> reqwest::Client {
+    ) -> Result<reqwest::Client, String> {
         let proxy_row = if !up.use_proxy {
             None
         } else if let Some(pid) = up.proxy_id {
@@ -163,7 +167,7 @@ impl ClientPools {
             .unwrap_or_else(|p| p.into_inner())
             .get(&key)
         {
-            return client.clone();
+            return Ok(client.clone());
         }
         let url = proxy.proxy_url();
         let built = match reqwest::Proxy::all(&url) {
@@ -176,29 +180,34 @@ impl ClientPools {
         self.get_or_build(&key, Some(built))
     }
 
-    /// 直连客户端（no_proxy 命中或代理不可用时使用），构建一次后无锁复用。
-    pub fn direct_client(&self) -> reqwest::Client {
+    /// 直连客户端（no_proxy 命中或代理不可用时使用），构建一次后无锁复用；
+    /// 构建失败结果同样缓存（不会每次请求重复尝试构建）。
+    pub fn direct_client(&self) -> Result<reqwest::Client, String> {
         self.direct.get_or_init(|| Self::build_client(None)).clone()
     }
 
-    fn get_or_build(&self, key: &str, proxy: Option<reqwest::Proxy>) -> reqwest::Client {
+    fn get_or_build(
+        &self,
+        key: &str,
+        proxy: Option<reqwest::Proxy>,
+    ) -> Result<reqwest::Client, String> {
         if let Some(c) = self
             .inner
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .get(key)
         {
-            return c.clone();
+            return Ok(c.clone());
         }
-        let client = Self::build_client(proxy);
+        let client = Self::build_client(proxy)?;
         let mut inner = self.inner.write().unwrap_or_else(|p| p.into_inner());
-        inner
+        Ok(inner
             .entry(key.to_string())
             .or_insert_with(|| client.clone())
-            .clone()
+            .clone())
     }
 
-    fn build_client(proxy: Option<reqwest::Proxy>) -> reqwest::Client {
+    fn build_client(proxy: Option<reqwest::Proxy>) -> Result<reqwest::Client, String> {
         crate::tls::ensure_crypto_provider();
         let mut b = reqwest::Client::builder()
             .pool_max_idle_per_host(32)
@@ -210,7 +219,11 @@ impl ClientPools {
         if let Some(p) = proxy {
             b = b.proxy(p);
         }
-        b.build().expect("构建 reqwest Client 失败")
+        b.build().map_err(|e| {
+            let msg = format!("构建 reqwest Client 失败: {e}");
+            tracing::error!("{msg}");
+            msg
+        })
     }
 }
 
@@ -738,6 +751,10 @@ pub fn probe_err_json(latency_ms: u64, error: impl std::fmt::Display) -> serde_j
 /// 流式上游调用：建立 SSE 连接，返回响应（调用方随后消费 body bytes_stream）。
 /// 首字节前的失败表现为返回 Err（可重试/故障转移）；首字节后的失败由流自然断流表达。
 /// 支持原始字节请求体（纯透传零拷贝）或 JSON Value。
+///
+/// `timeout_ms`（>0）只约束「建连 + 等待响应头」阶段，**不是**整条流的总超时：
+/// reqwest 的请求级 timeout 覆盖响应体读取，会把正常长流硬切断（默认 600s 即断）。
+/// 流建立后的读空闲超时由调用方用 [`StreamSource::with_idle_timeout`] 施加。
 pub async fn execute_stream_payload(
     client: &reqwest::Client,
     url: &str,
@@ -746,7 +763,7 @@ pub async fn execute_stream_payload(
     timeout_ms: i32,
     on_headers: Option<&(dyn Fn(&reqwest::header::HeaderMap) + Send + Sync)>,
 ) -> Result<reqwest::Response, UpstreamError> {
-    let resp = post_payload(client, url, headers, payload, timeout_ms).await?;
+    let resp = post_stream_payload(client, url, headers, payload, timeout_ms).await?;
     let status = resp.status();
     if let Some(cb) = on_headers {
         cb(resp.headers());
@@ -788,6 +805,28 @@ async fn post_payload(
         Err(e) if e.is_timeout() => Err(UpstreamError::Timeout),
         Err(e) if e.is_connect() => Err(UpstreamError::Connect(e.to_string())),
         Err(e) => Err(UpstreamError::Connect(e.to_string())),
+    }
+}
+
+/// 流式请求发送：`header_timeout_ms` 只覆盖「建连 + 响应头」阶段（超时取消请求），
+/// 不给 reqwest 设请求级 timeout——否则响应体读取被总超时连带掐断，长流无法完成。
+async fn post_stream_payload(
+    client: &reqwest::Client,
+    url: &str,
+    headers: reqwest::header::HeaderMap,
+    payload: RequestPayload<'_>,
+    header_timeout_ms: i32,
+) -> Result<reqwest::Response, UpstreamError> {
+    // timeout_ms=0：reqwest 侧不设总超时
+    let fut = post_payload(client, url, headers, payload, 0);
+    if header_timeout_ms > 0 {
+        match tokio::time::timeout(Duration::from_millis(header_timeout_ms as u64), fut).await {
+            Ok(r) => r,
+            // 超时取消请求，与 reqwest 超时同一语义（可重试/故障转移）
+            Err(_) => Err(UpstreamError::Timeout),
+        }
+    } else {
+        fut.await
     }
 }
 
@@ -861,6 +900,51 @@ impl StreamSource {
             StreamSource::Bytes(s) => s,
         }
     }
+
+    /// 附加「读空闲超时」：每次等待下一块数据超过 `idle` 即报错断流（总时长不限，
+    /// 长流不会被硬切）。`idle = None` 时原样返回（不设超时）。
+    pub fn with_idle_timeout(self, idle: Option<Duration>) -> StreamSource {
+        match idle {
+            Some(d) => StreamSource::Bytes(idle_timeout_stream(self.into_byte_stream(), d)),
+            None => self,
+        }
+    }
+}
+
+/// 给字节流套一层读空闲超时：单次 `next()` 超过 `idle` 无数据即产出一个 `Err`
+/// 并结束流（上游卡死不再无限等待；正常长流每有数据就重置计时，不受影响）。
+pub fn idle_timeout_stream(inner: ByteStream, idle: Duration) -> ByteStream {
+    struct St {
+        inner: ByteStream,
+        idle: Duration,
+        done: bool,
+    }
+    Box::pin(stream::unfold(
+        St {
+            inner,
+            idle,
+            done: false,
+        },
+        |mut st| async move {
+            if st.done {
+                return None;
+            }
+            match tokio::time::timeout(st.idle, st.inner.next()).await {
+                Ok(Some(item)) => Some((item, st)),
+                Ok(None) => None,
+                Err(_) => {
+                    st.done = true;
+                    Some((
+                        Err(format!(
+                            "上游流读取空闲超时（{}s 无数据）",
+                            st.idle.as_secs()
+                        )),
+                        st,
+                    ))
+                }
+            }
+        },
+    ))
 }
 
 /// 透传 SSE 改写流：把上游字节流解析为 SSE 事件，改写每个 chunk JSON 的
@@ -1383,7 +1467,9 @@ mod tests {
         let mut up = make_upstream();
         up.use_proxy = false;
         let snap = Snapshot::default();
-        let c = pools.client_for(&up, &snap, "");
+        let c = pools
+            .client_for(&up, &snap, "")
+            .expect("直连客户端应构建成功");
         // 直连：无代理也能构建
         drop(c.post("http://127.0.0.1:1").send());
     }
@@ -1413,7 +1499,9 @@ mod tests {
         let mut up = make_upstream();
         up.use_proxy = true;
         up.proxy_id = Some(pid);
-        let c = pools.client_for(&up, &snap, "");
+        let c = pools
+            .client_for(&up, &snap, "")
+            .expect("代理客户端应构建成功");
         drop(c.post("http://127.0.0.1:1").send());
     }
 
@@ -1424,9 +1512,50 @@ mod tests {
         up.use_proxy = true;
         up.proxy_id = Some(Uuid::new_v4()); // 不存在
         let snap = Snapshot::default();
-        let c = pools.client_for(&up, &snap, "");
+        let c = pools
+            .client_for(&up, &snap, "")
+            .expect("代理缺失时回退直连，应构建成功");
         // 构建直连客户端（关键是不 panic）
         drop(c.post("http://127.0.0.1:1").send());
+    }
+
+    /// 读空闲超时：有数据照常转发，静默超过 idle 即产出一个 Err 并结束流
+    /// （上游卡死不再无限等待；长流只要持续有数据就不会被切）。
+    #[tokio::test]
+    async fn idle_timeout_stream_errors_when_silent() {
+        let inner: ByteStream = Box::pin(stream::unfold(0usize, |n| async move {
+            if n == 0 {
+                return Some((Ok(Bytes::from_static(b"a")), 1usize));
+            }
+            // 之后永不产出数据：模拟上游卡死
+            std::future::pending::<()>().await;
+            None
+        }));
+        let mut s = idle_timeout_stream(inner, Duration::from_millis(30));
+        assert_eq!(
+            s.next().await.expect("首块应有数据").expect("首块应成功"),
+            Bytes::from_static(b"a")
+        );
+        let err = s
+            .next()
+            .await
+            .expect("应有一个错误项")
+            .expect_err("应为 Err");
+        assert!(err.contains("空闲超时"), "错误信息应说明空闲超时: {err}");
+        assert!(s.next().await.is_none(), "错误后流应结束");
+    }
+
+    /// idle = None 时不包装（不设读空闲超时）。
+    #[tokio::test]
+    async fn with_idle_timeout_none_keeps_stream() {
+        let inner: ByteStream = Box::pin(stream::iter(vec![Ok(Bytes::from_static(b"x"))]));
+        let src = StreamSource::Bytes(inner).with_idle_timeout(None);
+        let mut s = src.into_byte_stream();
+        assert_eq!(
+            s.next().await.expect("应有数据").expect("应成功"),
+            Bytes::from_static(b"x")
+        );
+        assert!(s.next().await.is_none());
     }
 
     fn make_upstream() -> UpstreamRow {

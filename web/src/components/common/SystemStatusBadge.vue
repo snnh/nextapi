@@ -167,8 +167,6 @@ async function refresh() {
   loading.value = false
 }
 
-/** 秒级运行时长人性化 */
-
 function gotoLogs() {
   router.push({ name: 'usage', hash: '#usage-logs' })
 }

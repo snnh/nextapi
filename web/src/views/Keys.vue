@@ -2,9 +2,6 @@
   <div class="page keys-page">
     <div class="page-head keys-head">
       <div class="keys-head-copy">
-        <p class="page-desc">
-          密钥格式为 <span class="mono">sk-nx-…</span>，完整值只在创建或轮换时显示一次。
-        </p>
         <span class="keys-security">
           <el-icon><Lock /></el-icon>
           关闭后无法再次查看，请立即保存
@@ -22,7 +19,7 @@
 
     <div class="keys-section-head">
       <h2 class="keys-section-title">密钥概览</h2>
-      <span class="keys-section-note">点击卡片筛选</span>
+      <span class="keys-section-note">全部密钥统计（不受搜索影响） · 点击卡片筛选</span>
     </div>
 
     <section class="key-overview" aria-label="密钥概览与状态筛选">
@@ -760,7 +757,7 @@ const statusFilters = computed(() => {
   const counts = { all: keys.value.length, enabled: 0, disabled: 0, expired: 0 }
   for (const r of keys.value) counts[keyStatus(r)]++
   return [
-    { value: 'all' as const, label: '全部密钥', count: counts.all, tone: 'info' as StatusTone, icon: Key, hint: '当前密钥总数' },
+    { value: 'all' as const, label: '全部密钥', count: counts.all, tone: 'info' as StatusTone, icon: Key, hint: '不随搜索变化' },
     { value: 'enabled' as const, label: '启用中', count: counts.enabled, tone: 'success' as StatusTone, icon: CircleCheck, hint: '可正常调用' },
     { value: 'disabled' as const, label: '已停用', count: counts.disabled, tone: 'neutral' as StatusTone, icon: CircleClose, hint: '调用会被拒绝' },
     { value: 'expired' as const, label: '已过期', count: counts.expired, tone: 'danger' as StatusTone, icon: Clock, hint: '需轮换或延期' },
@@ -989,21 +986,28 @@ const dialogTitle = computed(() => {
 /** 展示完整 Key（创建/轮换成功）时禁止 X / Esc 关闭，只能点「我已保存」 */
 const showingSecret = computed(() => !!secretKey.value)
 
+/** 加载序号：手动刷新 / 操作后刷新并发时丢弃过期响应 */
+let loadSeq = 0
+
 async function loadKeys() {
+  const seq = ++loadSeq
   pageLoading.value = true
   try {
-    keys.value = await keyApi.list()
+    const rows = await keyApi.list()
+    if (seq !== loadSeq) return
+    keys.value = rows
     listError.value = ''
   } catch (e) {
+    if (seq !== loadSeq) return
     listError.value = errMsg(e)
     ElMessage.error(errMsg(e))
   } finally {
-    pageLoading.value = false
+    if (seq === loadSeq) pageLoading.value = false
   }
 }
 
-const KEYS_HELP =
-  '密钥格式为 sk-nx-…，完整值只在创建或轮换时显示一次；关闭后无法再次查看，请立即保存。'
+// 页面说明统一放顶栏 HelpTip（正文里的安全提示已单独展示，不再逐字重复）
+const KEYS_HELP = '密钥格式为 sk-nx-…，完整值只在创建或轮换时显示一次。'
 const { setHeader, clearHeader } = usePageHeader()
 setHeader({ help: KEYS_HELP })
 onUnmounted(clearHeader)
@@ -1159,12 +1163,16 @@ async function removeKey(row: ApiKeyRow) {
 }
 
 async function rotateKey(row: ApiKeyRow) {
+  // 行级守卫：已有轮换在进行中时不再发起（rotatingId 同时驱动「轮换中」标记与按钮禁用）
+  if (rotatingId.value) return
   const ok = await confirmDanger({
     title: '轮换密钥',
     message: `将为「${rowName(row)}」生成新密钥，旧密钥立刻失效，需同步更新所有客户端。`,
     confirmText: '确认轮换',
   })
   if (!ok) return
+  // 确认期间可能已有另一次轮换启动
+  if (rotatingId.value) return
   rotatingId.value = row.id
   try {
     const resp = await keyApi.rotate(row.id)
@@ -1392,7 +1400,8 @@ function gotoModels() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-top: 8px;
+  /* 说明文字已移到顶栏 HelpTip，这里只剩安全提示标签，不再需要与段落拉开间距 */
+  margin-top: 2px;
   padding: 3px 9px;
   border-radius: var(--nx-radius-round);
   background: var(--nx-inset);
