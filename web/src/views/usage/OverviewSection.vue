@@ -5,7 +5,9 @@
       <div class="section-head-main">
         <h2 class="section-title">用量统计</h2>
         <span class="hint">
-          {{ granularityHint }}<template v-if="lastLoadedAt"> · 更新于 {{ fmtTime(lastLoadedAt) }}</template>
+          {{ granularityHint }}<template v-if="lastLoadedAt">
+            · 更新于 <span :title="fmtTime(lastLoadedAt)">{{ fmtLogTime(lastLoadedAt) }}</span>
+          </template>
         </span>
       </div>
       <div class="section-head-actions overview-head-actions">
@@ -58,13 +60,20 @@
         <template #header>
           <div class="chart-head">
             <span>{{ chartTitle }}</span>
+            <!-- 手机：按钮组过窄且触控区不足，改用下拉（≥36px 触控高度）；桌面保留瞬时切换的按钮组 -->
             <div class="metric-switch">
-              <el-radio-group v-model="metric" size="small" aria-label="趋势指标">
-                <el-radio-button value="requests">请求数</el-radio-button>
-                <el-radio-button value="tokens">Token 数</el-radio-button>
-                <el-radio-button value="cache">缓存命中</el-radio-button>
-                <el-radio-button value="hit">命中率</el-radio-button>
-                <el-radio-button value="cost">成本</el-radio-button>
+              <el-select
+                v-if="isMobile"
+                v-model="metric"
+                class="metric-select"
+                aria-label="趋势指标"
+              >
+                <el-option v-for="m in METRIC_OPTIONS" :key="m.value" :label="m.label" :value="m.value" />
+              </el-select>
+              <el-radio-group v-else v-model="metric" size="small" aria-label="趋势指标">
+                <el-radio-button v-for="m in METRIC_OPTIONS" :key="m.value" :value="m.value">
+                  {{ m.label }}
+                </el-radio-button>
               </el-radio-group>
             </div>
           </div>
@@ -96,6 +105,9 @@
         </div>
         <div class="hint metric-note">
           Token = 输入 + 输出 + 缓存读 + 缓存写；命中率只统计输入侧。
+          <template v-if="axisThinned">
+            · 当前 {{ bucketCount }} 个数据点，横轴标签已自动稀疏显示，数值在明细表与 CSV 中完整保留。
+          </template>
         </div>
       </el-card>
 
@@ -108,7 +120,8 @@
             <span class="hint">{{ dimLabelText }}</span>
           </div>
         </template>
-        <el-table :data="detailRows" max-height="420" size="small">
+        <!-- 行数可能很多（桶 × 维度）：max-height 内部滚动 + row-key 稳定复渲染，不无限撑高页面 -->
+        <el-table :data="detailRows" :row-key="detailRowKey" max-height="420" size="small">
           <el-table-column v-if="!isMobile && !isCompact" label="时间" :width="splitLayout ? 116 : 140">
             <template #default="{ row }">{{ row.bucketText }}</template>
           </el-table-column>
@@ -138,8 +151,10 @@
           </el-table-column>
         </el-table>
         <div class="table-foot">
-          <span class="hint">共 {{ detailRows.length }} 行</span>
-          <span class="hint">时间桶 {{ hourMode ? '按小时' : '按天' }}</span>
+          <span class="hint">共 {{ detailRows.length }} 行 · 表内滚动查看</span>
+          <span class="hint">
+            {{ hourMode ? '按小时' : '按天' }}汇总 · 全量明细可用上方「导出 CSV」
+          </span>
         </div>
       </el-card>
 
@@ -286,6 +301,7 @@ import { downloadBlob } from '@/utils/download'
 import {
   fmtDur,
   fmtInt,
+  fmtLogTime,
   fmtMoney,
   fmtPct,
   fmtPctOrNull,
@@ -327,6 +343,14 @@ const dimension = ref<SeriesDimension>('')
 const currency = ref<StatsCurrency>('CNY')
 const { keys, upstreams, ensureLoaded } = useUsageOptions()
 const metric = ref<Metric>('requests')
+/** 指标切换项：桌面渲染按钮组、手机渲染下拉，共用同一份定义 */
+const METRIC_OPTIONS: { value: Metric; label: string }[] = [
+  { value: 'requests', label: '请求数' },
+  { value: 'tokens', label: 'Token 数' },
+  { value: 'cache', label: '缓存命中' },
+  { value: 'hit', label: '命中率' },
+  { value: 'cost', label: '成本' },
+]
 const { isMobile, isCompact, isTablet } = useBreakpoint()
 const { resolved: themeResolved } = useTheme()
 
@@ -801,6 +825,11 @@ const chartTitle = computed(() => {
 // —— 维度明细表（中文数值感知排序：模型名等含数字时稳定） ——
 const detailCollator = new Intl.Collator('zh-Hans-CN', { numeric: true })
 
+/** 明细行唯一键（桶 + 维度）：避免刷新时整表重建 */
+function detailRowKey(row: { bucket: string; dimension: string }): string {
+  return `${row.bucket}|${row.dimension}`
+}
+
 const detailRows = computed(() =>
   sortedPoints.value
     .map((p) => ({
@@ -825,6 +854,19 @@ const chartAriaLabel = computed(
     `用量趋势图：${metricName.value}，${granularityHint.value}` +
     `${dimension.value ? `，按${dimLabelText.value}分组` : ''}，共 ${sortedPoints.value.length} 个数据点`,
 )
+
+/** 横轴稀疏阈值与目标标签数：超过阈值才计算显式 interval（再配合 hideOverlap） */
+const AXIS_LABEL_SOFT_MAX = 60
+const AXIS_LABEL_TARGET = 8
+
+/** 图表实际的时间桶数量（分组时同一桶会有多行，需按 bucket 去重） */
+const bucketCount = computed(() =>
+  dimension.value
+    ? new Set(sortedPoints.value.map((p) => p.bucket)).size
+    : sortedPoints.value.length,
+)
+/** 长区间（如近一年）：横轴标签已做稀疏处理，口径注里说明一句 */
+const axisThinned = computed(() => bucketCount.value > AXIS_LABEL_SOFT_MAX)
 
 /** 当前指标的数值（请求/总Token/缓存命中/命中率/成本），null 表示无值 */
 function metricValue(p: SeriesPoint): number | null {
@@ -915,6 +957,16 @@ const chartOption = computed<EChartsOption>(() => {
   const axisLabel = {
     formatter: (n: number) => fmtAxisValue(n),
   }
+  /** 命中率固定 0–100% 纵轴：避免自动缩放把 99.9% 与 100% 的差放大成悬崖 */
+  const yRange = metric.value === 'hit' ? { min: 0, max: 1 } : {}
+  /**
+   * 横轴标签：桶数量多（如近一年 365 个）时按目标 ~8 个标签计算 interval，
+   * 再配合 hideOverlap 让窄屏也能自动隐藏重叠标签（tooltip / 明细表仍是全量）。
+   */
+  const xAxisLabelOf = (count: number) => ({
+    interval: count > AXIS_LABEL_SOFT_MAX ? Math.ceil(count / AXIS_LABEL_TARGET) : 0,
+    hideOverlap: true,
+  })
 
   if (!dimension.value) {
     let seriesName: string
@@ -947,8 +999,13 @@ const chartOption = computed<EChartsOption>(() => {
       tooltip: { trigger: 'axis', formatter: axisTooltip },
       legend: { data: [seriesName], top: 8 },
       grid,
-      xAxis: { type: 'category', boundaryGap: seriesType === 'bar', data: labels },
-      yAxis: { type: 'value', axisLabel },
+      xAxis: {
+        type: 'category',
+        boundaryGap: seriesType === 'bar',
+        data: labels,
+        axisLabel: xAxisLabelOf(labels.length),
+      },
+      yAxis: { type: 'value', axisLabel, ...yRange },
       series: [
         seriesType === 'bar'
           ? {
@@ -962,7 +1019,8 @@ const chartOption = computed<EChartsOption>(() => {
               name: seriesName,
               type: 'line',
               smooth: true,
-              connectNulls: true,
+              // 无数据的桶保持断点：不要用直线跨过空桶（命中率尤甚，会画出不存在的 100%）
+              connectNulls: false,
               lineStyle: { color, width: 2 },
               itemStyle: { color },
               areaStyle: { color, opacity: 0.1 },
@@ -995,7 +1053,8 @@ const chartOption = computed<EChartsOption>(() => {
       name: label,
       type: 'line' as const,
       smooth: true,
-      connectNulls: true,
+      // 某维度在该桶无数据时断开，避免跨空桶拉直线造成误读
+      connectNulls: false,
       data: buckets.map((b) => byBuck.get(b) ?? null),
     }
   })
@@ -1009,8 +1068,13 @@ const chartOption = computed<EChartsOption>(() => {
       top: 8,
     },
     grid,
-    xAxis: { type: 'category', boundaryGap: false, data: dimLabels },
-    yAxis: { type: 'value', name: metricName.value, axisLabel },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: dimLabels,
+      axisLabel: xAxisLabelOf(dimLabels.length),
+    },
+    yAxis: { type: 'value', name: metricName.value, axisLabel, ...yRange },
     series,
   }
 })
@@ -1291,8 +1355,23 @@ defineExpose({ refresh: loadData })
 }
 
 @media (max-width: 839px) {
+  /* 手机：指标切换改下拉并保证 ≥36px 触控高度（原 5px 8px 的按钮组点不中） */
+  .metric-switch {
+    width: 100%;
+  }
+  .metric-select {
+    width: 100%;
+  }
+  .metric-select :deep(.el-select__wrapper) {
+    min-height: 36px;
+  }
+  /* 万一仍渲染按钮组（如断点切换瞬间），内边距也提到 36px 触控高度 */
   .metric-switch :deep(.el-radio-button__inner) {
-    padding: 5px 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 12px;
   }
 }
 

@@ -1,5 +1,6 @@
 <template>
-  <div class="section-body" v-loading="pageLoading">
+  <!-- 首次加载用列表骨架，后续刷新（已有数据）才用 loading 蒙层，避免整块遮罩 -->
+  <div class="section-body" v-loading="pageLoading && !firstLoad">
     <!-- 页面说明与页级操作：标题由顶栏统一负责 -->
     <div class="page-head">
       <p class="page-desc">{{ MODEL_TAB_COPY.upstreams.pageDesc }}</p>
@@ -35,6 +36,7 @@
               clearable
               :prefix-icon="Search"
               placeholder="搜索名称 / 地址 / 类型"
+              aria-label="搜索上游名称、地址或类型"
             />
             <el-select v-model="statusFilter" class="status-filter" aria-label="状态筛选">
               <el-option label="全部状态" value="all" />
@@ -57,7 +59,24 @@
         </div>
       </template>
 
-      <ErrorState v-if="listError" :message="`上游列表加载失败：${listError}`" @retry="loadUpstreams" />
+      <!-- 首次加载：骨架占位（不遮挡、不跳动），刷新时仍走外层 loading 蒙层 -->
+      <div v-if="firstLoad" class="up-skeleton" aria-busy="true" aria-label="上游列表加载中">
+        <div v-for="i in 5" :key="i" class="up-skeleton-row">
+          <div class="up-skeleton-lines">
+            <SkeletonBlock width="38%" height="15" />
+            <SkeletonBlock width="24%" height="12" />
+          </div>
+          <SkeletonBlock width="18%" height="12" />
+          <SkeletonBlock width="12%" height="12" />
+          <SkeletonBlock width="64px" height="24" radius="8px" />
+        </div>
+      </div>
+
+      <ErrorState
+        v-else-if="listError"
+        :message="`上游列表加载失败：${listError}`"
+        @retry="loadUpstreams"
+      />
 
       <!-- 卡片视图：窄屏默认；宽屏也可手动切换为卡片，便于一眼看到状态、凭证与额度。 -->
       <div v-else-if="showCards" class="up-cards">
@@ -480,6 +499,7 @@ import QuotaDialog from '@/components/upstreams/QuotaDialog.vue'
 import DevinReauthDialog from '@/components/upstreams/DevinReauthDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
+import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import RowActions from '@/components/common/RowActions.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
@@ -521,6 +541,9 @@ const formDialogRef = ref<InstanceType<typeof UpstreamFormDialog>>()
 
 /** 加载序号：手动刷新 / 操作后刷新并发时丢弃过期响应 */
 let loadSeq = 0
+
+/** 首屏加载（还没有任何数据）：用骨架占位替代整块 loading 蒙层 */
+const firstLoad = computed(() => pageLoading.value && upstreams.value.length === 0)
 
 async function loadUpstreams() {
   const seq = ++loadSeq
@@ -982,6 +1005,37 @@ function closeRevealSecret() {
 }
 .status-filter {
   width: 140px;
+}
+/* 首屏骨架：与列表行同构，加载完成时布局不跳动 */
+.up-skeleton {
+  display: flex;
+  flex-direction: column;
+}
+.up-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 13px 4px;
+  border-bottom: 1px solid var(--nx-border-subtle);
+}
+.up-skeleton-row:last-child {
+  border-bottom: 0;
+}
+.up-skeleton-lines {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+@media (max-width: 599px) {
+  .up-skeleton-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .up-skeleton-lines {
+    flex: 1 1 100%;
+  }
 }
 .up-name {
   color: var(--nx-text);

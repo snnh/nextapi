@@ -54,50 +54,60 @@
 
     <el-container>
       <el-header class="header">
-        <div class="header-left">
-          <el-button
-            v-if="isMobile && header?.back"
-            class="header-back"
-            link
-            :icon="ArrowLeft"
-            :title="header.back.label"
-            :aria-label="header.back.label"
-            @click="header.back.action()"
-          />
-          <el-button
-            v-if="isDesktop"
-            class="collapse-btn"
-            link
-            :icon="menuBtnIcon"
-            :title="collapsed ? '展开侧栏' : '收起侧栏'"
-            :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
-            :aria-expanded="!collapsed"
-            aria-controls="app-nav"
-            @click="toggleCollapsed"
-          />
-          <h1 class="page-title" tabindex="-1">{{ pageTitle }}</h1>
-          <!-- 页面说明：各断点都渲染（正文里的 page-desc 在手机端会隐藏，这里始终可达） -->
-          <span v-if="header?.help" class="header-help">
-            <HelpTip :content="header.help" aria-label="页面说明" />
-          </span>
-        </div>
-        <div class="header-right">
-          <SystemStatusBadge />
-          <span v-if="!isPhone" class="density-slot"><DensityToggle /></span>
-          <ThemeToggle />
-          <el-dropdown @command="onCommand" trigger="click">
-            <el-button class="user" link :aria-label="`用户菜单：${auth.username ?? 'admin'}`">
-              <el-icon><UserFilled /></el-icon>
-              <span class="username">{{ auth.username ?? 'admin' }}</span>
-              <el-icon><ArrowDown /></el-icon>
-            </el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="password">修改密码</el-dropdown-item>
-                <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+        <!-- 内层与 .page 同宽同边距，让顶栏左右基线对齐内容区 -->
+        <div class="header-inner">
+          <div class="header-left">
+            <el-button
+              v-if="isMobile && header?.back"
+              class="header-back"
+              link
+              :icon="ArrowLeft"
+              :title="header.back.label"
+              :aria-label="header.back.label"
+              @click="header.back.action()"
+            />
+            <el-button
+              v-if="isDesktop"
+              class="collapse-btn"
+              link
+              :icon="menuBtnIcon"
+              :title="collapsed ? '展开侧栏' : '收起侧栏'"
+              :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+              :aria-expanded="!collapsed"
+              aria-controls="app-nav"
+              @click="toggleCollapsed"
+            />
+            <!-- 桌面端：模块名 / 当前子页；手机端只显示当前页名 -->
+            <h1 class="page-title" tabindex="-1">
+              <span class="page-title-main">{{ pageTitle }}</span>
+              <template v-if="subTitle">
+                <span class="page-title-sep" aria-hidden="true">/</span>
+                <span class="page-title-sub">{{ subTitle }}</span>
+              </template>
+            </h1>
+            <!-- 页面说明：各断点都渲染（正文里的 page-desc 在手机端会隐藏，这里始终可达） -->
+            <span v-if="header?.help" class="header-help">
+              <HelpTip :content="header.help" aria-label="页面说明" />
+            </span>
+          </div>
+          <div class="header-right">
+            <SystemStatusBadge />
+            <span v-if="!isPhone" class="density-slot"><DensityToggle /></span>
+            <ThemeToggle />
+            <el-dropdown @command="onCommand" trigger="click">
+              <el-button class="user" link :aria-label="`用户菜单：${auth.username ?? 'admin'}`">
+                <el-icon><UserFilled /></el-icon>
+                <span class="username">{{ auth.username ?? 'admin' }}</span>
+                <el-icon><ArrowDown /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="password">修改密码</el-dropdown-item>
+                  <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </div>
       </el-header>
       <el-main id="main" class="main" :class="{ 'main-phone': isPhone }" tabindex="-1">
@@ -181,9 +191,42 @@ const pwdDlg = ref<InstanceType<typeof ChangePwdDialog>>()
 
 const { isPhone, isDesktop, isMobile } = useBreakpoint()
 const { header } = usePageHeader()
-/** 手机子页详情显示当前页名；其它场景沿用模块标题 */
+/** 模块名：来自路由表 meta.title，不随子页切换变化 */
+const moduleTitle = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : ''))
+/** 手机子页详情显示当前页名；桌面端显示模块名（子页挂在面包屑尾项） */
 const pageTitle = computed(
-  () => (isMobile.value && header.value?.title) || route.meta.title || '',
+  () => (isMobile.value && header.value?.title) || moduleTitle.value || '',
+)
+/**
+ * 桌面端子页线索（面包屑尾项）：
+ * 优先用页面注册的 breadcrumb（自动省略与模块名重复的首项），否则退回 header.title。
+ */
+const subTitle = computed(() => {
+  if (isMobile.value) return ''
+  const h = header.value
+  if (!h) return ''
+  if (h.breadcrumb?.length) {
+    return h.breadcrumb.filter((s, i) => !!s && !(i === 0 && s === moduleTitle.value)).join(' / ')
+  }
+  return h.title && h.title !== moduleTitle.value ? h.title : ''
+})
+/**
+ * 浏览器标签标题：桌面端「模块 · 子页」，手机端补上模块名便于多标签区分。
+ * 非 MainLayout 页面（如 /login）由 router/index.ts 的 afterEach 兜底。
+ */
+const docTitle = computed(() => {
+  const child = isMobile.value ? (header.value?.title ?? '') : subTitle.value
+  if (moduleTitle.value && child && child !== moduleTitle.value) {
+    return `${moduleTitle.value} · ${child}`
+  }
+  return moduleTitle.value || child
+})
+watch(
+  docTitle,
+  (t) => {
+    document.title = t ? `${t} · NextAPI` : 'NextAPI'
+  },
+  { immediate: true, flush: 'post' },
 )
 /** 平板/小屏笔记本走窄图标栏；桌面才显示可折叠的完整侧栏 */
 const isRail = computed(() => !isPhone.value && !isDesktop.value)
@@ -397,11 +440,22 @@ async function onCommand(cmd: string) {
   border-bottom: 1px solid var(--nx-border);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   height: var(--nx-header-h);
-  padding: 0 20px;
+  padding: 0;
   transition: background-color var(--nx-dur-base) var(--nx-ease),
     border-color var(--nx-dur-base) var(--nx-ease);
+}
+/* 顶栏内容与 .page 同宽同边距：1440 上限 + 32 / 中屏 24 / 手机 12（手机比正文 16 略收，给顶栏按钮留位置） */
+.header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nx-space-4);
+  width: 100%;
+  max-width: 1440px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 0 32px;
 }
 .header-left {
   display: flex;
@@ -457,13 +511,32 @@ async function onCommand(cmd: string) {
   color: var(--nx-text);
 }
 .page-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
   margin: 0;
-  font-size: 18px;
+  font-size: var(--nx-font-page-title);
   font-weight: 600;
   color: var(--nx-text);
   white-space: nowrap;
+}
+.page-title-main,
+.page-title-sub {
+  /* flex 子项默认 min-width:auto，不置 0 时省略号不生效 */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.page-title-sep {
+  flex: none;
+  color: var(--nx-text-placeholder);
+  font-weight: 400;
+}
+/* 面包屑尾项：字号同 h1，权重略轻，与模块名形成层级 */
+.page-title-sub {
+  color: var(--nx-text-2);
+  font-weight: 500;
 }
 /* 非交互元素：程序化聚焦用于读屏播报，不显示焦点环 */
 .page-title:focus {
@@ -539,8 +612,15 @@ async function onCommand(cmd: string) {
   outline-offset: -2px;
 }
 
+/* 中屏（平板 / 折叠屏）：与 .page 的 24px 页边距对齐 */
+@media (max-width: 1439px) {
+  .header-inner {
+    padding: 0 24px;
+  }
+}
+
 @media (max-width: 599px) {
-  .header {
+  .header-inner {
     padding: 0 12px;
   }
   .header-help {

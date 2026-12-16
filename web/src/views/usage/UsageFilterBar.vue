@@ -107,9 +107,10 @@
         <el-button :disabled="totalActiveCount === 0" @click="reset">重置筛选</el-button>
       </div>
 
+      <!-- 一行口径注：自动刷新语义统一在页头 autoRefreshHint，段内专属项在各自段头说明 -->
       <p class="filter-hint">
         <el-icon><InfoFilled /></el-icon>
-        修改后自动刷新，两段共用；今日范围每分钟自动更新；统计维度 / 币种与 request_id 在各段内单独设置。
+        修改后自动生效，用量统计与请求日志共用同一份条件。
       </p>
       <p v-if="allTime" class="filter-warning">
         <el-icon><WarningFilled /></el-icon>

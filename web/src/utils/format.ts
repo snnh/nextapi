@@ -8,6 +8,18 @@ export function fmtTime(iso?: string | null): string {
   return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : '-'
 }
 
+/**
+ * 紧凑时间（日志列表、「更新于」等场景）：今年省略年份（MM-DD HH:mm:ss），
+ * 跨年补年份并压缩到分钟（YYYY-MM-DD HH:mm），避免窄列被挤爆；
+ * 需要完整时间时由调用方放在 title 里（完整格式见 fmtTime）。
+ */
+export function fmtLogTime(iso?: string | null): string {
+  if (!iso) return '-'
+  const d = dayjs(iso)
+  if (!d.isValid()) return '-'
+  return d.year() === dayjs().year() ? d.format('MM-DD HH:mm:ss') : d.format('YYYY-MM-DD HH:mm')
+}
+
 /** Decimal 字符串 → 展示（截断 6 位？后端已按 display_precision 舍入；此处仅格式化千分位） */
 export function fmtMoney(v?: string | number | null): string {
   if (v === null || v === undefined || v === '') return '-'

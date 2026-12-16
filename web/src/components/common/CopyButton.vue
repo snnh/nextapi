@@ -8,11 +8,14 @@
       @click.stop="onCopy"
     />
   </el-tooltip>
+  <!-- 复制反馈播报：图标按钮只换图标 + tooltip，读屏感知不到，这里用 live region 补一句 -->
+  <span class="sr-only" role="status" aria-live="polite">{{ feedback }}</span>
 </template>
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { Check, CopyDocument } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { copyText } from '@/utils/clipboard'
 
 const props = withDefaults(
@@ -25,16 +28,29 @@ const props = withDefaults(
 )
 
 const copied = ref(false)
+const feedback = ref('')
 let timer: number | undefined
 
-async function onCopy() {
-  const ok = await copyText(props.text, '已复制', { toast: false })
-  if (!ok) return
-  copied.value = true
+function resetSoon() {
   if (timer) window.clearTimeout(timer)
   timer = window.setTimeout(() => {
     copied.value = false
+    feedback.value = ''
   }, 1500)
+}
+
+async function onCopy() {
+  const ok = await copyText(props.text, '已复制', { toast: false })
+  if (!ok) {
+    copied.value = false
+    feedback.value = `${props.label}失败，请手动复制`
+    ElMessage.error('复制失败，请手动复制')
+    resetSoon()
+    return
+  }
+  copied.value = true
+  feedback.value = `${props.label}：已复制`
+  resetSoon()
 }
 
 onBeforeUnmount(() => {
@@ -43,6 +59,18 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 仅读屏可见的播报文本（绝对定位，不影响父级 inline-flex 的间距） */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .copy-button {
   flex-shrink: 0;
   width: 28px;

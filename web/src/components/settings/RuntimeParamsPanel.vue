@@ -6,10 +6,14 @@
         ref="searchInputRef"
         v-model="keyword"
         class="search-input"
+        aria-label="搜索运行参数"
         clearable
         :prefix-icon="Search"
-        placeholder="搜索名称、键名或说明（Ctrl+F）"
+        placeholder="搜索名称、键名或说明（按 / 或 Ctrl+K 聚焦）"
       />
+      <el-tooltip content="按 / 或 Ctrl+K 聚焦搜索框" placement="top">
+        <span class="search-kbd" aria-hidden="true"><kbd>/</kbd></span>
+      </el-tooltip>
       <el-select v-model="sourceFilter" class="source-filter" aria-label="来源筛选">
         <el-option label="全部来源" value="all" />
         <el-option label="配置文件" value="file" />
@@ -38,7 +42,7 @@
 
     <template v-else>
       <!-- 搜索无命中 -->
-      <EmptyState v-if="searching && !filteredItems.length" :title="emptySearchDesc" />
+      <EmptyState v-if="searching && !filteredItems.length" announce :title="emptySearchDesc" />
 
       <!-- 分组展示：普通模式折叠分组，搜索模式平铺命中项 -->
       <el-collapse
@@ -836,24 +840,48 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 }
 /**
  * 面板当前是否可见：Settings 用 v-show 常驻挂载（切 Tab 只切 display），
- * 隐藏时下列快捷键必须放行，否则 Ctrl+S 会静默保存、Ctrl+F 会劫持浏览器查找。
+ * 隐藏时下列快捷键必须放行，否则 Ctrl+S 会静默保存、/ 会把焦点抢到看不见的搜索框。
  */
 function isPanelVisible(): boolean {
   const el = rootRef.value
   if (!el) return false
   return el.getClientRects().length > 0 && el.offsetParent !== null
 }
+/** 事件是否发生在可编辑控件内（此时 / 应当照常输入字符，而不是抢去聚焦搜索框） */
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el || typeof el.tagName !== 'string') return false
+  const tag = el.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return el.isContentEditable === true
+}
+/** 是否位于弹层（对话框 / 下拉 / 气泡）内：弹层打开时不抢占键盘 */
+function inOverlay(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  return !!el && typeof el.closest === 'function' && !!el.closest('.el-overlay, .el-popper')
+}
+function focusSearch() {
+  searchInputRef.value?.focus()
+}
 function onKeydown(e: KeyboardEvent) {
   if (!isPanelVisible()) return
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && dirtyCount.value) {
+  const key = e.key.toLowerCase()
+  if ((e.ctrlKey || e.metaKey) && key === 's' && dirtyCount.value && !inOverlay(e.target)) {
     e.preventDefault()
     void save()
     return
   }
-  // Ctrl/⌘+F：直接聚焦参数搜索框（浏览器自带查找对长列表无效）
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+  // Ctrl/⌘+K 聚焦参数搜索框（不再劫持浏览器的 Ctrl/⌘+F 查找）
+  if ((e.ctrlKey || e.metaKey) && key === 'k' && !inOverlay(e.target)) {
     e.preventDefault()
-    searchInputRef.value?.focus()
+    focusSearch()
+    return
+  }
+  // / 聚焦搜索框：仅在没有修饰键、焦点不在输入框/文本域/下拉/可编辑区域内、且无弹层时生效
+  if (key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (isEditableTarget(e.target) || inOverlay(e.target)) return
+    e.preventDefault()
+    focusSearch()
   }
 }
 async function loadProxies() {
@@ -892,6 +920,28 @@ onBeforeUnmount(() => {
 .settings-toolbar .source-filter {
   width: 132px;
   flex-shrink: 0;
+}
+/* 搜索框旁的快捷键提示（纯装饰，真实说明在 placeholder 与 tooltip 里） */
+.search-kbd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--nx-border);
+  border-bottom-width: 2px;
+  border-radius: var(--nx-radius-sm);
+  background: var(--nx-subtle);
+  color: var(--nx-text-3);
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+}
+.search-kbd kbd {
+  font-family: inherit;
+  font-size: 11px;
 }
 .dot.file {
   background: var(--nx-text-3);
@@ -1237,6 +1287,10 @@ html[data-density='relaxed'] .setting-row {
   .settings-toolbar .search-input,
   .settings-toolbar .source-filter {
     width: 100%;
+  }
+  /* 手机无物理键盘，快捷键提示无意义且挤占一行 */
+  .search-kbd {
+    display: none;
   }
   /* 手机：说明保留 2 行，兼顾可读与高度 */
   .help-line {

@@ -1,5 +1,6 @@
 <template>
-  <div class="section-body" v-loading="pageLoading">
+  <!-- 首次加载用骨架占位，已有数据后的刷新才走 loading 蒙层 -->
+  <div class="section-body" v-loading="pageLoading && !firstLoad">
     <div class="page-head">
       <p class="page-desc">{{ MODEL_TAB_COPY.aliases.pageDesc }}</p>
       <div class="page-head-actions">
@@ -13,6 +14,7 @@
         v-model="keyword"
         class="search-input"
         placeholder="搜索别名 / 实际模型"
+        aria-label="搜索别名或实际模型"
         clearable
         :prefix-icon="Search"
       />
@@ -21,7 +23,23 @@
     </div>
 
     <el-card shadow="never" class="section-card">
-      <ErrorState v-if="listError" title="别名列表加载失败" :message="listError" @retry="load" />
+      <!-- 首屏骨架：与列表行同构，避免整块 loading 蒙层造成跳动 -->
+      <div v-if="firstLoad" class="alias-skeleton" aria-busy="true" aria-label="别名列表加载中">
+        <div v-for="i in 5" :key="i" class="alias-skeleton-row">
+          <div class="alias-skeleton-lines">
+            <SkeletonBlock width="34%" height="15" />
+            <SkeletonBlock width="22%" height="12" />
+          </div>
+          <SkeletonBlock width="18%" height="12" />
+          <SkeletonBlock width="64px" height="24" radius="8px" />
+        </div>
+      </div>
+      <ErrorState
+        v-else-if="listError"
+        title="别名列表加载失败"
+        :message="listError"
+        @retry="load"
+      />
       <template v-else>
       <!-- 卡片视图：窄屏默认；宽屏可切换为卡片，别名与目标模型更易扫读 -->
       <div v-if="showCards" class="alias-cards">
@@ -106,7 +124,7 @@
               trigger="click"
               @command="(c: string) => onRowAction(c, row)"
             >
-              <el-button size="small">
+              <el-button size="small" :aria-label="`别名操作 ${row.alias}`">
                 操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
               </el-button>
               <template #dropdown>
@@ -157,17 +175,22 @@
         @keyup.enter="onFormKeyEnter"
       >
         <el-form-item label="别名" prop="alias">
-          <el-input v-model="dlg.form.alias" placeholder="调用方请求时使用的模型名，例如 fast-gpt" />
+          <el-input
+            v-model="dlg.form.alias"
+            aria-label="别名"
+            placeholder="调用方请求时使用的模型名，例如 fast-gpt"
+          />
         </el-form-item>
         <el-form-item label="实际模型" prop="model">
           <el-autocomplete
             class="w-full"
             v-model="dlg.form.model"
             :fetch-suggestions="suggestModels"
+            aria-label="实际模型"
             placeholder="选择要指向的模型，也可直接输入模型 ID"
             clearable
             @focus="loadModelOptions"
-            />
+          />
           <div class="hint w-full">可从现有路由和别名中选择，也可以直接输入新模型 ID。</div>
         </el-form-item>
         <el-form-item label="启用">
@@ -197,6 +220,7 @@ import CopyText from '@/components/common/CopyText.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import type { AliasIn, ModelAliasRow } from '@/api/types'
@@ -207,6 +231,8 @@ import { MODEL_TAB_COPY } from './modelCopy'
 
 const items = ref<ModelAliasRow[]>([])
 const pageLoading = ref(false)
+/** 首屏加载（还没有任何数据）：用骨架占位替代整块 loading 蒙层 */
+const firstLoad = computed(() => pageLoading.value && items.value.length === 0)
 /** 列表加载失败信息（非空时展示失败态 + 重试，而不是空表格） */
 const listError = ref('')
 const route = useRoute()
@@ -457,6 +483,29 @@ watch(
 </script>
 
 <style scoped>
+/* 首屏骨架：与列表行同构 */
+.alias-skeleton {
+  display: flex;
+  flex-direction: column;
+}
+.alias-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 13px 4px;
+  border-bottom: 1px solid var(--nx-border-subtle);
+}
+.alias-skeleton-row:last-child {
+  border-bottom: 0;
+}
+.alias-skeleton-lines {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
 /* 窄屏折到别名下方的实际模型名 */
 .alias-cards {
   display: flex;

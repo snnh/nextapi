@@ -5,15 +5,15 @@
     </div>
 
     <!-- 手机：3 个主 Tab + 更多，避免 5 个页签横向溢出 -->
-    <div v-if="isNarrow" class="mobile-tabs" role="tablist" aria-label="价格管理页签">
+    <!-- 自定义 Tab 为一组切换按钮：下拉触发器不是 tab，避免 role="tab" + menu 语义混用 -->
+    <div v-if="isNarrow" class="mobile-tabs" role="group" aria-label="价格管理页签">
       <button
         v-for="t in MOBILE_TABS"
         :key="t.name"
         type="button"
         class="mobile-tab"
         :class="{ 'is-active': activeTab === t.name }"
-        role="tab"
-        :aria-selected="activeTab === t.name"
+        :aria-pressed="activeTab === t.name"
         @click="selectTab(t.name)"
       >
         {{ t.label }}
@@ -23,9 +23,9 @@
           type="button"
           class="mobile-tab mobile-tab-more-btn"
           :class="{ 'is-active': isMoreTabActive }"
-          role="tab"
-          :aria-selected="isMoreTabActive"
+          :aria-label="`${moreTabLabel}：展开导入导出与汇率`"
           aria-haspopup="menu"
+          :aria-current="isMoreTabActive ? 'true' : undefined"
         >
           {{ moreTabLabel }}
           <el-icon><ArrowDown /></el-icon>
@@ -50,6 +50,7 @@
             filterable
             clearable
             placeholder="按上游筛选"
+            aria-label="按上游筛选价格规则"
             @change="loadRules"
           >
             <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
@@ -58,6 +59,7 @@
             v-model="filterModel"
             class="filter-select"
             :placeholder="isNarrow ? '搜索模型名' : '按模型名筛选'"
+            aria-label="搜索模型名"
             clearable
           />
           <el-button :icon="Refresh" class="tool-icon" title="刷新" aria-label="刷新" @click="loadRules">
@@ -1372,7 +1374,9 @@ watch(
 .mobile-tab {
   flex: 1 1 0;
   min-width: 0;
-  height: 36px;
+  /* 触控友好：命中区不低于 40px */
+  min-height: 40px;
+  height: 40px;
   padding: 0 8px;
   border: 0;
   border-radius: 12px;

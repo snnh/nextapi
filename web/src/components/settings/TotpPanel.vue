@@ -6,7 +6,10 @@
       <code>UPDATE admin_users SET totp_enabled = false, totp_secret_enc = NULL;</code>
     </el-alert>
 
-    <div v-if="loading" v-loading="true" class="loading-box" />
+    <div v-if="loading" v-loading="true" class="loading-box" aria-busy="true" aria-label="正在读取二次验证状态" />
+
+    <!-- 加载失败：不落回「未启用」，避免误导用户以为二次验证没开 -->
+    <ErrorState v-else-if="loadError" :message="`二次验证状态加载失败：${loadError}`" @retry="load" />
 
     <template v-else>
       <!-- 状态行 -->
@@ -27,6 +30,7 @@
               <el-input
                 class="w-200"
                 v-model="setupPassword"
+                aria-label="当前登录密码"
                 type="password"
                 show-password
                 autocomplete="current-password"
@@ -45,9 +49,9 @@
             <img v-if="qrDataUrl" :src="qrDataUrl" class="qr" alt="TOTP 二维码" />
             <div class="secret-col">
               <div class="secret-label">无法扫码？手动输入机密：</div>
-              <el-input :model-value="setup.secret" readonly class="secret-input">
+              <el-input :model-value="setup.secret" readonly aria-label="TOTP 密钥（手动输入用）" class="secret-input">
                 <template #append>
-                  <el-button @click="copySecret">复制</el-button>
+                  <el-button aria-label="复制 TOTP 密钥" @click="copySecret">复制</el-button>
                 </template>
               </el-input>
             </div>
@@ -57,6 +61,7 @@
               <el-input
                 class="w-180"
                 v-model="enableCode"
+                aria-label="认证器 6 位动态验证码"
                 inputmode="numeric"
                 placeholder="认证器 6 位数字"
                 maxlength="6"
@@ -75,12 +80,13 @@
 
       <!-- 已启用：禁用流程 -->
       <template v-else>
-        <el-button v-if="!disabling" type="danger" plain @click="disabling = true">禁用 TOTP</el-button>
+        <el-button v-if="!disabling" type="danger" plain @click="openDisable">禁用 TOTP</el-button>
         <el-form v-else inline @submit.prevent>
           <el-form-item label="密码">
             <el-input
               class="w-180"
               v-model="disableForm.password"
+              aria-label="当前登录密码"
               type="password"
               show-password
               autocomplete="current-password"
@@ -90,6 +96,7 @@
             <el-input
               class="w-140"
               v-model="disableForm.code"
+              aria-label="认证器 6 位动态验证码"
               inputmode="numeric"
               placeholder="6 位数字"
               maxlength="6"
@@ -105,7 +112,7 @@
             >
               确认禁用
             </el-button>
-            <el-button :disabled="busy" @click="disabling = false">取消</el-button>
+            <el-button :disabled="busy" @click="cancelDisable">取消</el-button>
           </el-form-item>
         </el-form>
       </template>
@@ -119,6 +126,7 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import QRCode from 'qrcode'
 import { authApi } from '@/api'
+import ErrorState from '@/components/common/ErrorState.vue'
 import { errMsg } from '@/api/http'
 import { copyText } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
@@ -128,6 +136,8 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
+/** 加载失败原因：非空时渲染 ErrorState，避免把「读取失败」显示成「未启用」 */
+const loadError = ref('')
 const busy = ref(false)
 const setupPassword = ref("")
 const status = ref<TotpStatusResp | null>(null)
@@ -138,17 +148,28 @@ const disabling = ref(false)
 const disableForm = reactive({ password: '', code: '' })
 
 async function load() {
+  if (loading.value) return // 防连点
   loading.value = true
+  loadError.value = ''
   try {
     status.value = await authApi.totpStatus()
   } catch (e) {
-    ElMessage.error(errMsg(e))
+    loadError.value = errMsg(e)
+    status.value = null
   } finally {
     loading.value = false
   }
 }
 
+/** 进入禁用流程：清空上一次的输入，避免残留验证码 */
+function openDisable() {
+  disableForm.password = ''
+  disableForm.code = ''
+  disabling.value = true
+}
+
 async function doSetup() {
+  if (busy.value) return // 防重复点击
   busy.value = true
   try {
     setup.value = await authApi.totpSetup(setupPassword.value)
@@ -163,6 +184,7 @@ async function doSetup() {
 }
 
 async function doEnable() {
+  if (busy.value) return
   busy.value = true
   try {
     await authApi.totpEnable(enableCode.value)
@@ -177,6 +199,7 @@ async function doEnable() {
 }
 
 async function doDisable() {
+  if (busy.value) return
   busy.value = true
   try {
     await authApi.totpDisable(disableForm.password, disableForm.code)
@@ -217,6 +240,12 @@ function cancelSetup() {
   setup.value = null
   qrDataUrl.value = ''
   enableCode.value = ''
+}
+
+function cancelDisable() {
+  disabling.value = false
+  disableForm.password = ''
+  disableForm.code = ''
 }
 
 function copySecret() {

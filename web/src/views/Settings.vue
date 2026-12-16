@@ -1,12 +1,12 @@
 <template>
-  <div class="page set-page" v-loading="settingsLoading">
+  <div class="page set-page">
     <!-- 宽屏：页级说明与刷新；手机/平板把刷新放进首页工具条/详情头部 -->
     <div v-if="isWide" class="page-head">
       <div class="page-head-copy">
         <p class="page-desc">
           集中管理运行参数、代理、更新检查、审计与安全设置。热生效项保存后立即应用，标注「下次启动」的项需重启服务。
         </p>
-        <div class="page-head-summary" aria-label="设置项概览">
+        <div v-if="settings.length" class="page-head-summary" aria-label="设置项概览">
           <span><b>{{ settings.length }}</b> 项可配置</span>
           <span>热生效 <b>{{ hotCount }}</b></span>
           <span>需重启 <b>{{ restartCount }}</b></span>
@@ -28,8 +28,15 @@
       </div>
     </el-alert>
 
+    <!-- 首次进入且尚无数据：只在内容区放骨架，不用整页蒙层挡住页面（后续刷新由按钮自身 loading 表达） -->
+    <div v-if="firstLoading" class="settings-skeleton" role="status" aria-label="正在加载设置">
+      <SkeletonBlock :width="220" :height="18" />
+      <SkeletonBlock :height="120" radius="var(--nx-radius-lg)" />
+      <SkeletonBlock :height="120" radius="var(--nx-radius-lg)" />
+    </div>
+
     <!-- 手机/平板：设置首页（分组列表） -->
-    <div v-if="showHome" class="settings-home">
+    <div v-if="!firstLoading && showHome" class="settings-home">
       <div class="settings-home-tools">
         <el-input
           v-model="keyword"
@@ -80,7 +87,12 @@
     </div>
 
     <!-- 宽屏双栏 / 窄屏详情；v-if 控制首次挂载，v-show 保留返回列表后的未保存状态 -->
-    <div v-if="contentMounted" v-show="showContent" class="settings-layout" :class="{ 'is-wide': isWide }">
+    <div
+      v-if="!firstLoading && contentMounted"
+      v-show="showContent"
+      class="settings-layout"
+      :class="{ 'is-wide': isWide }"
+    >
       <div v-if="isWide" class="settings-side">
         <el-input
           v-model="keyword"
@@ -156,7 +168,7 @@
           <RuntimeParamsPanel
             ref="runtimePanelRef"
             :settings="settings"
-            @saved="loadSettings"
+            @saved="reloadSettings"
             @dirty-change="runtimeDirty = $event"
           />
         </div>
@@ -181,7 +193,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import type { Component } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
@@ -203,12 +226,53 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 import { usePageHeader } from '@/composables/usePageHeader'
 import SettingsNav, { type SettingsNavItem } from '@/components/settings/SettingsNav.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import RuntimeParamsPanel from '@/components/settings/RuntimeParamsPanel.vue'
-import ProxyPanel from '@/components/settings/ProxyPanel.vue'
-import UpdateCheckPanel from '@/components/settings/UpdateCheckPanel.vue'
-import AuditPanel from '@/components/settings/AuditPanel.vue'
-import SystemInfoPanel from '@/components/settings/SystemInfoPanel.vue'
-import TotpPanel from '@/components/settings/TotpPanel.vue'
+import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
+
+/** 异步面板的首帧占位：轻量骨架，避免切分类时内容区空白闪烁 */
+const PanelLoading = defineComponent({
+  name: 'PanelLoading',
+  setup() {
+    return () =>
+      h('div', { class: 'panel-loading', role: 'status', 'aria-label': '正在加载内容' }, [
+        h(SkeletonBlock, { width: '32%', height: 18 }),
+        h(SkeletonBlock, { height: 120, radius: 'var(--nx-radius-lg)' }),
+        h(SkeletonBlock, { height: 120, radius: 'var(--nx-radius-lg)' }),
+      ])
+  },
+})
+
+/** 设置面板按需加载：120ms 内加载完成则不出现占位，避免快网络下闪一下骨架 */
+const ASYNC_PANEL_DELAY = 120
+const RuntimeParamsPanel = defineAsyncComponent({
+  loader: () => import('@/components/settings/RuntimeParamsPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const ProxyPanel = defineAsyncComponent({
+  loader: () => import('@/components/settings/ProxyPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const UpdateCheckPanel = defineAsyncComponent({
+  loader: () => import('@/components/settings/UpdateCheckPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const AuditPanel = defineAsyncComponent({
+  loader: () => import('@/components/settings/AuditPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const TotpPanel = defineAsyncComponent({
+  loader: () => import('@/components/settings/TotpPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const SystemInfoPanel = defineAsyncComponent({
+  loader: () => import('@/components/settings/SystemInfoPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
 
 /** 设置分类名，用于侧栏/列表与 ?tab= 深链恢复 */
 const TAB_NAMES = ['runtime', 'proxy', 'update', 'audit', 'security', 'system'] as const
@@ -283,6 +347,10 @@ const { setHeader, clearHeader } = usePageHeader()
 
 const runtimePanelRef = ref<InstanceType<typeof RuntimeParamsPanel> | null>(null)
 const runtimeDirty = ref(0)
+/** 运行参数是否有未保存修改：面板未就绪时回退到 dirty-change 事件计数 */
+function runtimeHasUnsaved(): boolean {
+  return runtimePanelRef.value?.isDirty ?? runtimeDirty.value > 0
+}
 const activeTab = ref<TabName>('runtime')
 /** 窄屏是否停在分类列表；宽屏忽略此值 */
 const navListOpen = ref(true)
@@ -294,7 +362,10 @@ const totpEnabled = ref<boolean | null>(null)
 /** 已访问过的分类才挂载，避免一次性渲染全部设置面板 */
 const visited = reactive(new Set<TabName>(['runtime']))
 const settings = ref<SettingItem[]>([])
+/** 手动刷新 / 重试按钮的 loading（不再用于整页蒙层） */
 const settingsLoading = ref(false)
+/** 首次进入且尚无数据：只渲染内容区骨架 */
+const firstLoading = ref(true)
 const loadError = ref('')
 
 const showHome = computed(() => !isWide.value && navListOpen.value)
@@ -305,15 +376,21 @@ const currentTab = computed<SettingsTab>(
   () => SETTINGS_TABS.find((t) => t.name === activeTab.value) ?? SETTINGS_TABS[0],
 )
 
-// 手机详情：页名与说明进顶栏，返回替换正文里的「全部设置」
+/** 模块名：与路由表 meta.title 同源，用于桌面端面包屑首项 */
+const moduleTitle = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : '系统设置'))
+
+// 详情态：子页标题进顶栏（桌面端作面包屑「系统设置 / 运行参数」），
+// 手机端额外挂返回动作，替代正文里的「全部设置」
 watch(
   [isMobile, showContent, currentTab],
   () => {
-    if (isMobile.value && showContent.value) {
+    if (showContent.value) {
       setHeader({
         title: currentTab.value.label,
-        help: currentTab.value.summary,
-        back: { label: '返回全部设置', action: goHome },
+        breadcrumb: [moduleTitle.value, currentTab.value.label],
+        // 说明只给手机端：桌面端详情头部已展示同一句 summary
+        help: isMobile.value ? currentTab.value.summary : undefined,
+        back: isMobile.value ? { label: '返回全部设置', action: goHome } : undefined,
       })
     } else {
       clearHeader()
@@ -322,7 +399,7 @@ watch(
   { immediate: true },
 )
 
-onUnmounted(clearHeader)
+onBeforeUnmount(clearHeader)
 
 const needsRestart = (it: SettingItem) => it.restart_required || STARTUP_ONLY_KEYS.has(it.key)
 const hotCount = computed(() => settings.value.filter((it) => !needsRestart(it)).length)
@@ -415,6 +492,20 @@ async function loadSettings() {
     loadError.value = errMsg(e)
   } finally {
     settingsLoading.value = false
+    firstLoading.value = false
+  }
+}
+
+/**
+ * 面板保存后的静默重取：不点亮刷新按钮、不遮挡表单，
+ * 避免用户点「保存」后整块表单被 loading 盖住。
+ */
+async function reloadSettings() {
+  loadError.value = ''
+  try {
+    settings.value = await settingsApi.view()
+  } catch (e) {
+    loadError.value = errMsg(e)
   }
 }
 
@@ -430,7 +521,7 @@ async function loadTotpStatus() {
 
 /** 手动刷新：有未保存修改时先确认，避免一键丢弃 */
 async function refreshSettings() {
-  if (runtimePanelRef.value?.isDirty) {
+  if (runtimeHasUnsaved()) {
     try {
       await ElMessageBox.confirm(
         '刷新会重新读取服务端配置并丢弃「运行参数」中尚未保存的修改。继续刷新吗？',
@@ -451,7 +542,7 @@ async function refreshSettings() {
 
 /** 分类间切换：未保存修改仍保留在已挂载的面板里，只做提醒不强制丢弃 */
 async function onBeforeLeave(): Promise<boolean> {
-  const dirty = runtimePanelRef.value?.isDirty ?? false
+  const dirty = runtimeHasUnsaved()
   if (!dirty) return true
   try {
     await ElMessageBox.confirm(
@@ -472,7 +563,7 @@ async function onBeforeLeave(): Promise<boolean> {
 
 /** 返回设置列表：同样保留已挂载的运行参数面板，不丢未保存修改 */
 async function onBeforeHome(): Promise<boolean> {
-  const dirty = runtimePanelRef.value?.isDirty ?? false
+  const dirty = runtimeHasUnsaved()
   if (!dirty) return true
   try {
     await ElMessageBox.confirm(
@@ -533,7 +624,7 @@ async function goHome() {
 
 /** 离开设置页时同样保护未保存修改（SPA 路由跳转） */
 onBeforeRouteLeave(async () => {
-  if (!runtimePanelRef.value?.isDirty) return true
+  if (!runtimeHasUnsaved()) return true
   try {
     await ElMessageBox.confirm(
       '「运行参数」存在未保存的修改。离开后这些修改会丢失，仍要离开吗？',
@@ -597,6 +688,14 @@ onMounted(() => {
 
 <style scoped>
 .page-head-copy {
+  min-width: 0;
+}
+
+/* 首次加载骨架：只占内容区（不铺蒙层），块宽由 SkeletonBlock 自身控制 */
+.settings-skeleton {
+  display: grid;
+  gap: var(--nx-space-4);
+  width: 100%;
   min-width: 0;
 }
 .page-head-summary {
@@ -677,10 +776,10 @@ onMounted(() => {
   min-width: 0;
 }
 
-/* 内容卡统一为大圆角表面，避免保留旧的描边卡片 */
+/* 内容卡统一为大圆角表面（--nx-radius-lg，与全局卡片体系一致），避免保留旧的描边卡片 */
 .set-page :deep(.section-card) {
   border: 0;
-  border-radius: 20px;
+  border-radius: var(--nx-radius-lg);
   box-shadow: var(--nx-shadow-card);
 }
 .set-page :deep(.section-card > .el-card__header) {
@@ -732,7 +831,7 @@ onMounted(() => {
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 11px;
+  border-radius: var(--nx-radius-md);
   background: var(--nx-accent-soft);
   color: var(--nx-accent);
   font-size: var(--nx-font-lg);
@@ -745,7 +844,7 @@ onMounted(() => {
 .settings-detail-copy h2 {
   margin: 0;
   color: var(--nx-text);
-  font-size: 18px;
+  font-size: var(--nx-font-page-title);
   font-weight: 600;
   line-height: 1.35;
 }

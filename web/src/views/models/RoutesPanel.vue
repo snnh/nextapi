@@ -21,9 +21,10 @@
           class="w-260"
           v-model="modelKeyword"
           placeholder="搜索模型名 / 上游 / 别名"
+          aria-label="搜索模型名、上游或别名"
           clearable
           :prefix-icon="Search"
-          />
+        />
         <el-button :icon="Refresh" @click="refresh">刷新</el-button>
         <div class="spacer" />
         <el-button :icon="Plus" @click="openCreate">新增路由</el-button>
@@ -33,8 +34,8 @@
         <div v-if="diffTotal > 0" class="hint diff-summary">
           待保存：新增 {{ draftDiff.added }} · 修改 {{ draftDiff.modified }} · 删除 {{ draftDiff.deleted }}
         </div>
-        <template v-if="dirtyCount > 0">
-          <div class="hint">{{ dirtyCount }} 条改动未保存</div>
+        <template v-if="diffTotal > 0">
+          <div class="hint">{{ diffTotal }} 条改动未保存</div>
           <el-button @click="discardLocal">放弃改动</el-button>
           <el-button type="primary" :loading="saving" @click="saveAll">保存全部</el-button>
         </template>
@@ -45,6 +46,7 @@
           v-model="routeKeyword"
           class="w-200"
           placeholder="搜索模型 / 上游"
+          aria-label="搜索路由的模型或上游"
           clearable
           :prefix-icon="Search"
         />
@@ -58,11 +60,17 @@
         <el-button :icon="Refresh" @click="refresh">刷新</el-button>
         <el-button @click="discardLocal">放弃改动</el-button>
         <div class="spacer" />
-        <div class="hint" v-if="dirtyCount > 0">{{ dirtyCount }} 条改动未保存</div>
+        <div class="hint" v-if="diffTotal > 0">{{ diffTotal }} 条改动未保存</div>
         <div v-if="diffTotal > 0" class="hint diff-summary">
           新增 {{ draftDiff.added }} · 修改 {{ draftDiff.modified }} · 删除 {{ draftDiff.deleted }}
         </div>
-        <el-button type="primary" :loading="saving" @click="saveAll">
+        <el-button
+          type="primary"
+          :loading="saving"
+          :disabled="diffTotal === 0"
+          :title="diffTotal === 0 ? '没有待保存的改动' : `用当前列表覆盖线上 ${drafts.length} 条路由`"
+          @click="saveAll"
+        >
           保存全部改动（{{ drafts.length }} 条）
         </el-button>
       </template>
@@ -491,7 +499,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, ArrowDown, Refresh, Search } from '@element-plus/icons-vue'
 import { aliasApi, pricingApi, routeApi, upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
@@ -829,30 +837,25 @@ const dialogTitle = computed(() => (isEdit.value ? '编辑路由' : '新增路�
 /** 脏表单守卫：弹窗内有未保存修改时关闭前二次确认 */
 const dirtyGuard = useDirtyGuard(() => form)
 
-const dirtyCount = computed(() => drafts.value.filter((r) => isRowDirty(r)).length)
+/** 常驻差异摘要：新增 / 修改 / 删除；删除全部路由时也能提前看到影响 */
+const draftDiff = computed(() => computeDiff())
+const diffTotal = computed(
+  () => draftDiff.value.added + draftDiff.value.modified + draftDiff.value.deleted,
+)
 const { routeDirty } = useModelBadges()
 
-/** 未保存的路由草稿：离开页面 / 关闭标签前二次确认，避免静默丢失 */
+/** 未保存的路由草稿：离开页面 / 关闭标签前二次确认，避免静默丢失（含纯删除改动） */
 async function confirmLeaveDrafts(): Promise<boolean> {
-  if (dirtyCount.value === 0) return true
-  try {
-    await ElMessageBox.confirm(
-      `有 ${dirtyCount.value} 条路由改动尚未保存，离开后将丢失。`,
-      '未保存的路由改动',
-      {
-        type: 'warning',
-        confirmButtonText: '丢弃并离开',
-        cancelButtonText: '继续编辑',
-      },
-    )
-    return true
-  } catch {
-    return false
-  }
+  if (diffTotal.value === 0) return true
+  return confirmDanger({
+    title: '未保存的路由改动',
+    message: `有 ${diffTotal.value} 条路由改动尚未保存，离开后这些改动将被丢弃且不可恢复。`,
+    confirmText: '丢弃并离开',
+  })
 }
 
 function onBeforeUnload(e: BeforeUnloadEvent) {
-  if (dirtyCount.value === 0) return
+  if (diffTotal.value === 0) return
   e.preventDefault()
   e.returnValue = ''
 }
@@ -860,7 +863,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 onBeforeRouteLeave(() => confirmLeaveDrafts())
 
 watch(
-  dirtyCount,
+  diffTotal,
   (n) => {
     routeDirty.value = n
     if (n > 0) window.addEventListener('beforeunload', onBeforeUnload)
@@ -872,11 +875,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   routeDirty.value = 0
 })
-/** 常驻差异摘要：新增 / 修改 / 删除；删除全部路由时也能提前看到影响 */
-const draftDiff = computed(() => computeDiff())
-const diffTotal = computed(
-  () => draftDiff.value.added + draftDiff.value.modified + draftDiff.value.deleted,
-)
 
 // —— 数据加载 ——
 async function loadData() {
@@ -1107,24 +1105,20 @@ async function saveAll() {
     return
   }
   if (drafts.value.length === 0) {
-    // 0 条清空沿用原确认文案
-    try {
-      await ElMessageBox.confirm('当前没有任何路由，保存后会清空线上的全部路由。确定继续？', '保存确认', {
-        type: 'warning',
-      })
-    } catch {
-      return
-    }
+    // 0 条清空沿用原确认文案（红色危险按钮 + 不可点遮罩关闭）
+    const ok = await confirmDanger({
+      title: '保存全部',
+      message: '当前没有任何路由，保存后会清空线上的全部路由，且不可恢复。确定继续？',
+      confirmText: '清空并保存',
+    })
+    if (!ok) return
   } else {
-    try {
-      await ElMessageBox.confirm(
-        `检测到改动：新增 ${diff.added} · 修改 ${diff.modified} · 删除 ${diff.deleted}。确定后用当前列表覆盖线上路由。`,
-        '保存全部',
-        { type: 'warning' },
-      )
-    } catch {
-      return
-    }
+    const ok = await confirmDanger({
+      title: '保存全部',
+      message: `检测到改动：新增 ${diff.added} · 修改 ${diff.modified} · 删除 ${diff.deleted}。确定后用当前列表覆盖线上全部路由，被移除的路由会立刻失效。`,
+      confirmText: '覆盖线上路由',
+    })
+    if (!ok) return
   }
   saving.value = true
   try {
@@ -1141,33 +1135,30 @@ async function saveAll() {
 
 // —— 刷新 / 放弃本地修改 ——
 async function refresh() {
-  if (!(await confirmIfDirty('当前有未保存的修改，刷新后不会提交，确定继续？'))) return
+  if (diffTotal.value > 0) {
+    const ok = await confirmDanger({
+      title: '刷新确认',
+      message: `当前有 ${diffTotal.value} 条未保存的修改，刷新后这些改动会被线上配置覆盖且不可恢复。`,
+      confirmText: '刷新并丢弃改动',
+    })
+    if (!ok) return
+  }
   await loadData()
-  ElMessage.success('已刷新')
 }
 
 async function discardLocal() {
-  if (dirtyCount.value === 0) {
+  if (diffTotal.value === 0) {
     ElMessage.info('当前没有未保存的修改')
     return
   }
-  try {
-    await ElMessageBox.confirm('确定放弃所有未保存的改动？', '放弃改动', { type: 'warning' })
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: '放弃改动',
+    message: `将放弃 ${diffTotal.value} 条未保存的路由改动，恢复为线上当前配置，且不可恢复。`,
+    confirmText: '放弃改动',
+  })
+  if (!ok) return
   await loadData()
   ElMessage.success('已放弃本地改动')
-}
-
-async function confirmIfDirty(msg: string): Promise<boolean> {
-  if (dirtyCount.value === 0) return true
-  try {
-    await ElMessageBox.confirm(msg, '刷新确认', { type: 'warning' })
-    return true
-  } catch {
-    return false
-  }
 }
 
 // —— diff ——

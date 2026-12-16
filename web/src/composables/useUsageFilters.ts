@@ -126,6 +126,10 @@ let tickTimer: ReturnType<typeof setTimeout> | null = null
 let suppressWatchBroadcast = false
 /** 脱离组件生命周期的监听作用域：两段组件卸载后仍保留，重新进入页面继续联动。 */
 let filterScope: EffectScope | null = null
+/** 待写入 URL 的合并快照：同一路由 query 下两段连续 syncUrl 时避免互相覆盖专属键 */
+let pendingNavQuery: Record<string, string> | null = null
+/** 上次同步时的 route.query 规范化键，用于识别外部/完成后的 query 变化 */
+let lastSyncedRouteKey = ''
 
 function applyPreset(v: string | number | boolean | undefined) {
   const preset = typeof v === 'string' ? (v as RangePreset) : 'today'
@@ -239,6 +243,8 @@ export function useUsageFilters() {
 
   /** 从当前 URL query 恢复共享条件；无共享参数时回落默认（不沿用上次离开时的单例状态） */
   function syncFromRouteOnEnter() {
+    pendingNavQuery = null
+    lastSyncedRouteKey = ''
     if (tickTimer) {
       clearTimeout(tickTimer)
       tickTimer = null
@@ -341,9 +347,21 @@ export function useUsageFilters() {
    * `extra` 里值为 undefined/'' 的键会被删除。
    */
   function syncUrl(extra: Record<string, string | number | undefined> = {}) {
-    const q: Record<string, string> = {}
-    for (const [k, v] of Object.entries(route.query)) {
-      if (typeof v === 'string') q[k] = v
+    const routeKey = canonical(route.query)
+    // 路由 query 发生外部变化（浏览器前进/后退、导航完成）时，旧的待写入缓冲失效
+    if (routeKey !== lastSyncedRouteKey) {
+      pendingNavQuery = null
+      lastSyncedRouteKey = routeKey
+    }
+    let q: Record<string, string>
+    if (pendingNavQuery) {
+      // 同一 flush 内另一段刚写了自己的专属键：基于待写入快照继续合并
+      q = { ...pendingNavQuery }
+    } else {
+      q = {}
+      for (const [k, v] of Object.entries(route.query)) {
+        if (typeof v === 'string') q[k] = v
+      }
     }
     for (const k of SHARED_FILTER_KEYS) delete q[k]
     Object.assign(q, sharedQuery())
@@ -351,8 +369,11 @@ export function useUsageFilters() {
       if (v === undefined || v === '') delete q[k]
       else q[k] = String(v)
     }
-    if (canonical(q) === canonical(route.query)) return
-    router.replace({ path: route.path, query: q, hash: route.hash })
+    const nextKey = canonical(q)
+    if (pendingNavQuery && nextKey === canonical(pendingNavQuery)) return
+    if (!pendingNavQuery && nextKey === routeKey) return
+    pendingNavQuery = q
+    void router.replace({ path: route.path, query: q, hash: route.hash })
   }
 
   return {

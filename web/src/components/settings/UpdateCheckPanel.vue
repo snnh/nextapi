@@ -17,7 +17,14 @@
           前往运行参数 →
         </el-button>
       </div>
-      <el-button type="primary" :loading="checking" :icon="Refresh" class="check-btn" @click="check">
+      <el-button
+        type="primary"
+        :loading="checking"
+        :disabled="checking"
+        :icon="Refresh"
+        class="check-btn"
+        @click="check"
+      >
         立即检查更新
       </el-button>
     </el-card>
@@ -34,6 +41,10 @@
         前往运行参数 →
       </el-button>
     </el-alert>
+
+    <div v-if="!resp && !checking && !needRepoHint" class="hint check-hint">
+      尚未检查：点击上方「立即检查更新」获取最新版本。
+    </div>
 
     <el-card v-if="resp" shadow="never" class="result-card">
       <template #header>
@@ -121,6 +132,7 @@ function fmtVal(v: SettingItem['value']): string {
 }
 
 async function check() {
+  if (checking.value) return // 防重复点击：一次检查只发一个请求
   checking.value = true
   // 新一轮检查前清空上次结果与提示：避免失败时残留旧版本对比
   resp.value = null
@@ -170,6 +182,9 @@ async function check() {
 }
 .check-btn {
   margin-top: 14px;
+}
+.check-hint {
+  margin-bottom: 16px;
 }
 .version-row {
   display: flex;

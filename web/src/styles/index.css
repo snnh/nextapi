@@ -135,6 +135,15 @@ html {
   margin-bottom: var(--nx-space-4);
 }
 
+/* 按需加载面板的首帧占位（defineAsyncComponent 的 loadingComponent 复用）：
+   只放骨架块，不铺蒙层，避免切 Tab 时内容区空白闪烁 */
+.panel-loading {
+  display: grid;
+  gap: var(--nx-space-3);
+  padding: var(--nx-space-2) 0;
+  min-height: 120px;
+}
+
 /* 页面级页签容器：不做卡片（内容各卡自带边框），只控制 tab 头与内容的间距 */
 .page-tabs .el-tabs__header {
   margin-bottom: var(--nx-space-4);

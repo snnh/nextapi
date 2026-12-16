@@ -6,13 +6,27 @@
     :close-on-click-modal="false"
     @closed="resetForm"
   >
-    <p v-if="errorMsg" class="dialog-error" role="alert" aria-live="polite">{{ errorMsg }}</p>
+    <p v-if="errorMsg" class="dialog-error" role="alert">{{ errorMsg }}</p>
     <el-form ref="formRef" :model="form" :rules="rules" label-width="90px" @submit.prevent>
       <el-form-item label="原密码" prop="old_password">
-        <el-input v-model="form.old_password" type="password" show-password autocomplete="current-password" />
+        <el-input
+          v-model="form.old_password"
+          aria-label="原密码"
+          type="password"
+          show-password
+          autocomplete="current-password"
+        />
       </el-form-item>
       <el-form-item label="新密码" prop="new_password">
-        <el-input v-model="form.new_password" type="password" show-password autocomplete="new-password" data-lpignore="true" data-1p-ignore />
+        <el-input
+          v-model="form.new_password"
+          aria-label="新密码（至少 8 位）"
+          type="password"
+          show-password
+          autocomplete="new-password"
+          data-lpignore="true"
+          data-1p-ignore
+        />
         <div v-if="pwdStrength !== null" class="pwd-strength">
           <el-progress
             :percentage="pwdStrength.pct"
@@ -20,12 +34,22 @@
             :color="pwdStrength.color"
             :show-text="false"
             class="pwd-bar"
+            aria-hidden="true"
           />
-          <span class="pwd-label">{{ pwdStrength.text }}</span>
+          <!-- 强度文字变化需让读屏感知：作为 live region 播报 -->
+          <span class="pwd-label" role="status" aria-live="polite">{{ pwdStrength.text }}</span>
         </div>
       </el-form-item>
       <el-form-item label="确认新密码" prop="confirm">
-        <el-input v-model="form.confirm" type="password" show-password autocomplete="new-password" data-lpignore="true" data-1p-ignore />
+        <el-input
+          v-model="form.confirm"
+          aria-label="确认新密码"
+          type="password"
+          show-password
+          autocomplete="new-password"
+          data-lpignore="true"
+          data-1p-ignore
+        />
       </el-form-item>
     </el-form>
     <template #footer>
@@ -82,15 +106,15 @@ const pwdStrength = computed<PwdStrength>(() => {
   const hasLower = /[a-z]/.test(pw)
   const hasSymbol = /[^a-zA-Z0-9]/.test(pw)
   if (hasUpper && hasLower && hasDigit && hasSymbol) {
-    return { pct: 100, color: 'var(--el-color-success)', text: '强（含大小写字母、数字与符号）' }
+    return { pct: 100, color: 'var(--nx-success)', text: '强（含大小写字母、数字与符号）' }
   }
   if (hasLetter && hasDigit) {
-    return { pct: 66, color: 'var(--el-color-primary)', text: '中（含字母与数字）' }
+    return { pct: 66, color: 'var(--nx-accent)', text: '中（含字母与数字）' }
   }
   if (pw.length >= 8) {
-    return { pct: 33, color: 'var(--el-color-warning-dark-2)', text: '弱（仅长度达标，建议混入字母与数字）' }
+    return { pct: 33, color: 'var(--nx-warning)', text: '弱（仅长度达标，建议混入字母与数字）' }
   }
-  return { pct: 0, color: 'var(--el-color-danger)', text: '长度不足 8 位' }
+  return { pct: 0, color: 'var(--nx-danger)', text: '长度不足 8 位' }
 })
 
 function open() {

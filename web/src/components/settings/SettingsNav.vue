@@ -11,7 +11,7 @@
           :aria-current="it.key === active ? 'page' : undefined"
           @click="emit('select', it.key)"
         >
-          <span class="set-icon" :class="`tone-${it.tone ?? 'neutral'}`">
+          <span class="set-icon" :class="`tone-${it.tone ?? 'neutral'}`" aria-hidden="true">
             <el-icon><component :is="it.icon" /></el-icon>
           </span>
           <span class="set-copy">
@@ -22,7 +22,7 @@
             <span v-if="it.status" class="set-status" :class="`tone-${it.tone ?? 'neutral'}`">
               {{ it.status }}
             </span>
-            <el-icon class="set-arrow"><ArrowRight /></el-icon>
+            <el-icon class="set-arrow" aria-hidden="true"><ArrowRight /></el-icon>
           </span>
         </button>
       </div>

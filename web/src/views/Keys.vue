@@ -1,12 +1,7 @@
 <template>
   <div class="page keys-page">
+    <!-- 页头只留操作区：页名与说明统一放进顶栏（HelpTip），避免正文重复提示 -->
     <div class="page-head keys-head">
-      <div class="keys-head-copy">
-        <span class="keys-security">
-          <el-icon><Lock /></el-icon>
-          关闭后无法再次查看，请立即保存
-        </span>
-      </div>
       <div class="page-head-actions">
         <el-button type="primary" :icon="Plus" title="新建密钥" aria-label="新建密钥" @click="openCreate">
           新建密钥
@@ -52,6 +47,7 @@
         clearable
         :prefix-icon="Search"
         placeholder="按名称或密钥前缀搜索"
+        aria-label="搜索密钥名称或前缀"
       />
       <span class="spacer" />
       <el-button v-if="hasFilter" link type="primary" @click="clearFilters">清除筛选</el-button>
@@ -224,7 +220,10 @@
               </div>
               <div class="key-metric">
                 <span class="key-metric__label">最近使用</span>
-                <strong class="key-metric__value" :title="fmtTime(row.last_used_at)">{{ shortTime(row.last_used_at) }}</strong>
+                <strong
+                  class="key-metric__value"
+                  :title="row.last_used_at ? fmtTime(row.last_used_at) : '从未使用'"
+                >{{ usedTime(row.last_used_at) }}</strong>
               </div>
               <div class="key-metric">
                 <span class="key-metric__label">到期</span>
@@ -332,7 +331,7 @@
             </el-table-column>
             <el-table-column v-if="!isNarrow && !isTablet" label="最近使用" width="120">
               <template #default="{ row }">
-                <span :title="fmtTime(row.last_used_at)">{{ shortTime(row.last_used_at) }}</span>
+                <span :title="row.last_used_at ? fmtTime(row.last_used_at) : '从未使用'">{{ usedTime(row.last_used_at) }}</span>
               </template>
             </el-table-column>
             <el-table-column v-if="!isNarrow && !isTablet" label="到期" width="120">
@@ -549,9 +548,12 @@
                 :controls="false"
                 placeholder="留空不限"
               />
-              <div class="form-hint">
-                0 或留空 = 不限；60 秒滑动窗口，近似限额：请求前按 max_tokens 预留，完成后按实际
-                用量结算；未传 max_tokens 时只能按窗口内已完成用量拦截。编辑时清空输入可移除限制。
+              <div class="form-hint form-hint-with-tip">
+                <span>0 或留空 = 不限；编辑时清空输入可移除限制。</span>
+                <HelpTip
+                  aria-label="TPM 限额计算方式说明"
+                  content="按 60 秒滑动窗口近似限额：请求前按 max_tokens 预留，完成后按实际用量结算；未传 max_tokens 时只能按窗口内已完成用量拦截。"
+                />
               </div>
             </el-form-item>
           </div>
@@ -672,10 +674,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { ArrowDown, CircleCheck, CircleClose, Clock, CopyDocument, Key, Lock, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, CircleCheck, CircleClose, Clock, CopyDocument, Key, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { keyApi } from '@/api'
 import { errMsg } from '@/api/http'
@@ -691,6 +693,7 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
 import { invalidateUsageOptions } from '@/composables/useUsageOptions'
 import EmptyState from '@/components/common/EmptyState.vue'
+import HelpTip from '@/components/common/HelpTip.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import TablePager from '@/components/common/TablePager.vue'
@@ -713,14 +716,15 @@ const rotatingId = ref('')
 const selectedIds = reactive(new Set<string>())
 const bulkAction = ref<'' | 'enable' | 'disable' | 'delete'>('')
 const { isMobile: isNarrow, isCompact, isTablet } = useBreakpoint()
-const { viewMode: listView, isCard: showCards } = useListView('keys', 'card')
+// 默认视图交给断点决定：宽屏表格（信息密度高）、手机卡片（触控友好）
+const { viewMode: listView, isCard: showCards } = useListView('keys', 'auto')
 
 // —— 搜索 + 客户端分页 ——
 const searchText = ref('')
 type StatusFilter = 'all' | 'enabled' | 'disabled' | 'expired'
 const statusFilter = ref<StatusFilter>('all')
 const currentPage = ref(1)
-const pageSize = ref(10)
+const pageSize = ref(20)
 
 type StatusTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral'
 
@@ -795,6 +799,20 @@ function shortTime(iso?: string | null): string {
   if (!iso) return '-'
   const d = dayjs(iso)
   return d.isValid() ? d.format('YYYY-MM-DD') : '-'
+}
+
+/**
+ * 「最近使用」分级展示：越近的时间给出越细的精度
+ * 今天 → HH:mm；今年 → MM-DD HH:mm；更早 → YYYY-MM-DD（完整时间在 title 属性中）
+ */
+function usedTime(iso?: string | null): string {
+  if (!iso) return '未使用'
+  const d = dayjs(iso)
+  if (!d.isValid()) return '-'
+  const now = dayjs()
+  if (d.isSame(now, 'day')) return d.format('HH:mm')
+  if (d.isSame(now, 'year')) return d.format('MM-DD HH:mm')
+  return d.format('YYYY-MM-DD')
 }
 
 /** 7 天内到期：卡片用警示色，避免用户错过轮换窗口 */
@@ -1010,7 +1028,7 @@ async function loadKeys() {
 const KEYS_HELP = '密钥格式为 sk-nx-…，完整值只在创建或轮换时显示一次。'
 const { setHeader, clearHeader } = usePageHeader()
 setHeader({ help: KEYS_HELP })
-onUnmounted(clearHeader)
+onBeforeUnmount(clearHeader)
 
 onMounted(loadKeys)
 
@@ -1055,7 +1073,7 @@ async function toggleEnabled(row: ApiKeyRow, val: boolean) {
   try {
     const updated = await keyApi.update(row.id, body)
     Object.assign(row, updated)
-    ElMessage.success(val ? '已启用' : '已禁用')
+    // 开关本身已反馈状态，成功不再弹提示，避免逐次打扰；失败才提示并回滚
   } catch (e) {
     row.enabled = !val
     ElMessage.error(errMsg(e))
@@ -1388,29 +1406,13 @@ function gotoModels() {
   --key-tile-radius: 20px;
 }
 
-/* ---------- 页头 ---------- */
+/* ---------- 页头（纯操作区，说明统一进顶栏 HelpTip） ---------- */
 .keys-head {
-  align-items: flex-start;
-}
-.keys-head-copy {
-  min-width: 0;
-  max-width: 760px;
-}
-.keys-security {
-  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  /* 说明文字已移到顶栏 HelpTip，这里只剩安全提示标签，不再需要与段落拉开间距 */
-  margin-top: 2px;
-  padding: 3px 9px;
-  border-radius: var(--nx-radius-round);
-  background: var(--nx-inset);
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-  line-height: 1.6;
 }
-.keys-security .el-icon {
-  color: var(--nx-accent);
+/* 只有一个子元素时仍靠右对齐，与用量页页头保持一致 */
+.keys-head .page-head-actions {
+  margin-left: auto;
 }
 
 /* ---------- 分组标题 ---------- */
@@ -1995,6 +1997,12 @@ function gotoModels() {
   font-size: var(--nx-font-caption);
   line-height: 1.5;
 }
+/* 长说明折叠进 HelpTip：提示行只保留一句话，问号紧随其后 */
+.form-hint-with-tip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .switch-line {
   display: flex;
   align-items: center;
@@ -2164,9 +2172,6 @@ function gotoModels() {
 
 @media (max-width: 839px) {
   /* 页名在顶栏，说明进顶栏问号；正文只留新建/刷新操作 */
-  .keys-head-copy {
-    display: none;
-  }
   .keys-search {
     flex: 1 1 240px;
     width: auto;

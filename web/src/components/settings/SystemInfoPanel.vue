@@ -25,6 +25,7 @@
         检测本次浏览器请求链路上后端实际收到的 Host、协议、客户端 IP 与可信代理判定；
         API 客户端（curl/SDK）的链路可能不同。
       </div>
+      <div v-if="!diag && diagLoading" class="hint">正在检测…</div>
       <el-descriptions v-if="diag" :column="descColumns" border>
         <el-descriptions-item label="访问地址">
           <span class="mono">{{ diag.request.scheme }}://{{ diag.request.host || '-' }}</span>
@@ -134,9 +135,18 @@
         <span class="mono">***</span> = 已设置；导出文件中的 <span class="mono">***</span> 回传即保持原值。
       </div>
       <div class="config-actions">
-        <el-button type="primary" :loading="exporting" :icon="Download" @click="exportYaml">导出 YAML</el-button>
+        <el-button type="primary" :loading="exporting" :disabled="exporting" :icon="Download" @click="exportYaml">
+          导出 YAML
+        </el-button>
         <el-button :icon="Upload" @click="openImport">导入 YAML/JSON</el-button>
-        <el-button :loading="reloading" :icon="Refresh" @click="reload">热加载配置</el-button>
+        <el-button :loading="reloading" :disabled="reloading" :icon="Refresh" @click="reload">
+          热加载配置
+        </el-button>
+      </div>
+      <div v-if="configError" class="config-error">
+        <el-alert type="error" :closable="false" show-icon :title="`配置内容加载失败：${configError}`">
+          <el-button link type="primary" size="small" @click="loadConfig">重试</el-button>
+        </el-alert>
       </div>
       <el-collapse v-model="configOpen" class="config-collapse">
         <el-collapse-item name="config">
@@ -163,6 +173,7 @@
         v-model="importText"
         type="textarea"
         :rows="12"
+        aria-label="导入的 YAML 或 JSON 配置内容"
         placeholder="粘贴 YAML 或 JSON 配置内容"
         class="import-textarea"
       />
@@ -178,7 +189,9 @@
       <div class="hint" style="margin-top: 8px">粘贴内容或选择本地文件；掩码字段 <span class="mono">***</span> 回传即保持原值。</div>
       <template #footer>
         <el-button @click="importVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingConfig" @click="doImport">写入并热加载</el-button>
+        <el-button type="primary" :loading="savingConfig" :disabled="savingConfig" @click="doImport">
+          写入并热加载
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -209,6 +222,8 @@ const exporting = ref(false)
 const reloading = ref(false)
 const savingConfig = ref(false)
 const configOpen = ref<string[]>(['config'])
+/** 配置内容加载失败原因（卡片内可重试，不再只弹一次 toast 后静默空白） */
+const configError = ref('')
 const importVisible = ref(false)
 const importText = ref('')
 
@@ -267,8 +282,11 @@ async function loadVersion() {
 async function loadConfig() {
   try {
     config.value = await configApi.get()
+    configError.value = ''
   } catch (e) {
-    ElMessage.error(errMsg(e))
+    const msg = errMsg(e)
+    configError.value = msg
+    ElMessage.error(msg)
   }
 }
 
@@ -290,6 +308,7 @@ function exportYaml() {
 }
 
 async function reload() {
+  if (reloading.value) return // 防连点
   reloading.value = true
   try {
     await configApi.reload()
@@ -317,6 +336,7 @@ function onFileChange(file: UploadFile) {
 }
 
 async function doImport() {
+  if (savingConfig.value) return // 防重复提交
   if (!importText.value.trim()) {
     ElMessage.warning('请粘贴或选择 YAML/JSON 内容')
     return
@@ -381,6 +401,9 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .config-collapse {
+  margin-top: 12px;
+}
+.config-error {
   margin-top: 12px;
 }
 .notes-title {

@@ -3,7 +3,7 @@
     <div class="section-head">
       <div class="section-head-main">
         <h2 class="section-title" tabindex="-1">请求日志</h2>
-        <span class="hint">默认今天；筛选条件会写入网址，可直接分享。</span>
+        <span class="hint">筛选条件写入网址，可直接分享。</span>
       </div>
       <div class="section-head-actions">
         <el-tooltip
@@ -29,10 +29,7 @@
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="cursor" :icon="Sort">
-                {{ cursorMode ? '退出连续浏览' : '连续浏览' }}
-              </el-dropdown-item>
-              <el-dropdown-item command="cleanup" :icon="Delete" divided>
+              <el-dropdown-item command="cleanup" :icon="Delete">
                 清理旧日志
               </el-dropdown-item>
             </el-dropdown-menu>
@@ -49,6 +46,20 @@
       <span class="quick-summary" :title="activeSummary">{{ activeSummary }}</span>
       <span v-if="rangePreset === 'all'" class="quick-warning">全部时间可能超时</span>
       <span class="spacer" />
+      <!-- 连续浏览（游标模式）直接开关：原来藏在「更多」下拉里，深页浏览时不易发现 -->
+      <el-button
+        class="quick-cursor"
+        :class="{ 'is-active': cursorMode }"
+        :type="cursorMode ? 'primary' : undefined"
+        :plain="cursorMode"
+        :icon="Sort"
+        :aria-pressed="cursorMode"
+        :aria-label="cursorMode ? '退出连续浏览' : '开启连续浏览'"
+        :title="cursorMode ? '连续浏览中：向下追加加载，深页不退化' : '连续浏览：逐页追加加载，深页不退化'"
+        @click="toggleCursorMode"
+      >
+        <span v-if="!isMobile">{{ cursorMode ? '退出连续浏览' : '连续浏览' }}</span>
+      </el-button>
       <el-popover
         v-model:visible="quickMoreOpen"
         placement="bottom-end"
@@ -83,7 +94,7 @@
             <el-button @click="resetLogFilters">重置</el-button>
             <el-button type="primary" @click="applyQuickFilters">应用</el-button>
           </div>
-          <p class="hint">时间、模型、Key、上游、结果、流式与降级条件在页面顶部统一设置，两段共用。</p>
+          <p class="hint">其余条件（时间/模型/Key/上游等）用页面顶部筛选条，两段共用。</p>
         </div>
       </el-popover>
       <el-button
@@ -100,7 +111,9 @@
     <el-card shadow="never" class="section-card">
       <div class="table-head">
         <span class="hint">{{ resultCountLabel }}</span>
-        <span v-if="lastLoadedAt" class="hint">更新于 {{ fmtTime(lastLoadedAt) }}</span>
+        <span v-if="lastLoadedAt" class="hint" :title="fmtTime(lastLoadedAt)">
+          更新于 {{ fmtLogTime(lastLoadedAt) }}
+        </span>
         <div class="spacer" />
         <ListViewToggle v-model="listView" />
         <el-popover v-if="showList && !isMobile && !isCompact" placement="bottom-end" :width="200" trigger="click">
@@ -145,7 +158,7 @@
         v-loading="loading"
         class="log-table"
         size="small"
-        max-height="calc(100dvh - 300px)"
+        :max-height="tableMaxHeight"
         @row-click="openDetail"
       >
         <template #empty>
@@ -166,7 +179,7 @@
             </template>
           </EmptyState>
         </template>
-        <el-table-column v-if="!isMobile" label="时间" width="125">
+        <el-table-column v-if="!isMobile" label="时间" width="132">
           <template #default="{ row }">
             <div class="time-cell">
               <span class="time-main" :title="fmtTime(row.ts)">{{ fmtLogTime(row.ts) }}</span>
@@ -207,11 +220,12 @@
               <span class="hint proto-line">
                 {{ protoLabel(row.protocol_in) }} → {{ protoLabel(row.protocol_out) }}
                 <el-tag
-                  v-if="row.convert_mode !== 'passthrough'"
+                  v-if="isConverted(row.convert_mode)"
                   size="small"
                   type="warning"
                   effect="plain"
                   class="convert-tag"
+                  :title="convertLabel(row.convert_mode)"
                 >
                   转换
                 </el-tag>
@@ -298,11 +312,17 @@
             <el-button v-if="activeLogFilterCount > 0" @click="resetAllFilters">清空筛选</el-button>
           </template>
         </EmptyState>
+        <!-- 整卡可点：同时提供键盘可达（tabindex + role="button"），Enter/Space 打开详情 -->
         <article
           v-for="row in displayRows"
           :key="row.request_id"
           class="log-card"
+          role="button"
+          tabindex="0"
+          :aria-label="`查看请求 ${row.request_id} 详情，模型 ${row.model || '未知'}，状态 ${row.status}`"
           @click="openDetail(row)"
+          @keydown.enter="openDetailByKey($event, row)"
+          @keydown.space="openDetailByKey($event, row)"
         >
           <div class="log-card-head">
             <el-tag effect="plain" :type="statusType(row.status)" size="small">{{ row.status }}</el-tag>
@@ -317,7 +337,7 @@
           </div>
           <div class="log-card-meta hint">
             <div class="log-card-meta-row">
-              <span>{{ fmtLogTime(row.ts) }}</span>
+              <span :title="fmtTime(row.ts)">{{ fmtLogTime(row.ts) }}</span>
               <span v-if="row.request_id" class="mono" :title="row.request_id">#{{ row.request_id.slice(-8) }}</span>
             </div>
             <div class="log-card-meta-row">
@@ -420,7 +440,7 @@
                 <el-descriptions-item label="协议链">
                   {{ protoLabel(detail.protocol_in) }} → {{ protoLabel(detail.protocol_out) }}
                 </el-descriptions-item>
-                <el-descriptions-item label="转换方式">{{ detail.convert_mode || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="转换方式">{{ convertLabel(detail.convert_mode) }}</el-descriptions-item>
               </el-descriptions>
             </section>
 
@@ -447,7 +467,7 @@
                   {{ detail.video_task_type }}
                 </el-descriptions-item>
                 <el-descriptions-item label="计价来源">
-                  {{ detail.pricing_source || '未计价' }}
+                  {{ pricingLabel(detail.pricing_source) }}
                 </el-descriptions-item>
                 <el-descriptions-item label="成本">
                   <span v-if="detail.cost_cny != null || detail.cost_usd != null">
@@ -505,10 +525,11 @@
           type="datetime"
           placeholder="选择分区截止时间"
           :clearable="false"
+          :disabled-date="disableFutureDate"
           />
       </div>
       <div class="hint" style="margin-bottom: 10px">
-        实际截止时间会按分区边界向前对齐；配额计数不受影响。
+        实际截止时间会按分区边界向前对齐；独立配额计数不受影响。
       </div>
 
       <div v-if="cleanupPreviewDone">
@@ -547,7 +568,7 @@
       <template #footer>
         <el-button @click="cleanupVisible = false">取消</el-button>
         <el-button type="primary" :loading="cleanupLoading" @click="runCleanupPreview">
-          预览（dry-run）
+          预览待删分区
         </el-button>
         <el-button
           v-if="cleanupPreview.length"
@@ -573,7 +594,7 @@ import { errMsg } from '@/api/http'
 import type { CleanupSummary, LogItem, PartitionInfo } from '@/api/types'
 import { PROTOCOL_IN_LABELS, RANGE_PRESET_LABELS, statusType } from '@/utils/consts'
 import { downloadBlob } from '@/utils/download'
-import { fmtBytes, fmtDur, fmtInt, fmtMoney, fmtTime, fmtTokens } from '@/utils/format'
+import { fmtBytes, fmtDur, fmtInt, fmtLogTime, fmtMoney, fmtTime, fmtTokens } from '@/utils/format'
 import { confirmDanger } from '@/utils/confirm'
 import { copyText } from '@/utils/clipboard'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -628,6 +649,7 @@ const activeLogFilterCount = computed(() => activeCount.value + advancedFilterCo
 watch(advancedFilterCount, (n) => (logFilterCount.value = n), { immediate: true })
 onBeforeUnmount(() => {
   logFilterCount.value = 0
+  window.removeEventListener('resize', onWindowResize)
 })
 
 /** 移动端筛选摘要：一行说清当前条件，避免只剩一个光秃秃的「筛选」按钮 */
@@ -666,6 +688,31 @@ const firstLoad = computed(() => loading.value && displayRows.value.length === 0
 const listError = ref('')
 /** 响应式：手机端用卡片列表，平板（≤1280）隐藏低优先列 */
 const { isMobile, isCompact, isTablet } = useBreakpoint()
+
+// —— 表体高度：视口高 - 固定占用（顶栏 + 页头 + 筛选条 + 段头 + 表头 + 分页）——
+/** 顶栏高度取自设计变量，改布局不用再改这里的魔法数字 */
+function cssPxVar(name: string, fallback: number): number {
+  try {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(name)
+    const n = Number.parseFloat(raw)
+    return Number.isFinite(n) ? n : fallback
+  } catch {
+    return fallback
+  }
+}
+/** 表体之外的固定占用（页头/筛选条/段头/表头/分页等），顶栏单独算 */
+const LOG_TABLE_CHROME_PX = 244
+/** 小屏安全下限：再矮也不把表格压成两三行 */
+const LOG_TABLE_MIN_PX = 340
+const viewportH = ref(typeof window === 'undefined' ? 900 : window.innerHeight)
+/** el-table 的 max-height（px）：随视口高度自适应，同时保证不低于下限 */
+const tableMaxHeight = computed(() => {
+  const chrome = cssPxVar('--nx-header-h', 56) + LOG_TABLE_CHROME_PX
+  return Math.max(LOG_TABLE_MIN_PX, viewportH.value - chrome)
+})
+function onWindowResize() {
+  viewportH.value = window.innerHeight
+}
 const { viewMode: listView, isList: showList } = useListView('logs')
 
 // —— 桌面表格列显隐（时间/模型/状态/操作固定） ——
@@ -805,13 +852,12 @@ async function loadMoreCursor() {
   }
 }
 
-/** 切换游标浏览 / 页码模式 */
-/** 低频操作菜单：游标浏览 / 清理旧日志，避免页头按钮过多 */
+/** 「更多」菜单：只留低频的清理旧日志（连续浏览开关已放到工具栏直连按钮） */
 function onLogMoreCommand(command: string) {
-  if (command === 'cursor') toggleCursorMode()
-  else if (command === 'cleanup') openCleanup()
+  if (command === 'cleanup') openCleanup()
 }
 
+/** 切换连续浏览（游标）与页码模式；由工具栏开关直接调用 */
 function toggleCursorMode() {
   cursorMode.value = !cursorMode.value
   cursorCapped.value = false
@@ -934,6 +980,8 @@ watch(rollingTick, () => {
 onMounted(() => {
   // 顶部筛选条已统一加载并提示失败，这里只保证「更多」下拉可用
   ensureLoaded().catch(() => {})
+  window.addEventListener('resize', onWindowResize, { passive: true })
+  onWindowResize()
   restoreFromQuery()
   if (cursorMode.value) loadCursorFirstPage()
   else loadLogs()
@@ -946,15 +994,38 @@ function keyText(row?: LogItem | null): string {
   return parts.length ? parts.join(' · ') : '-'
 }
 
-function fmtLogTime(iso?: string | null): string {
-  if (!iso) return '-'
-  const d = dayjs(iso)
-  return d.isValid() ? d.format('MM-DD HH:mm:ss') : '-'
-}
-
 function protoLabel(v?: string | null): string {
   if (!v) return '-'
   return PROTOCOL_IN_LABELS[v] ?? v
+}
+
+/** 转换方式：后端枚举 → 面向用户的说法（未知值原样回退，不静默丢掉） */
+const CONVERT_MODE_LABELS: Record<string, string> = {
+  none: '未发生转换',
+  passthrough: '原样透传',
+  convert: '协议转换',
+  media_passthrough: '媒体原样透传',
+  media_adapt: '媒体参数适配',
+}
+
+function convertLabel(v?: string | null): string {
+  if (!v) return '-'
+  return CONVERT_MODE_LABELS[v] ?? v
+}
+
+/** 是否真的做了转换（none / 透传类不显示「转换」标记，避免误读） */
+function isConverted(v?: string | null): boolean {
+  return v === 'convert' || v === 'media_adapt'
+}
+
+/** 计价来源：bound = 命中模型价格表；其它值原样回退 */
+const PRICING_SOURCE_LABELS: Record<string, string> = {
+  bound: '按模型价格表计价',
+}
+
+function pricingLabel(v?: string | null): string {
+  if (!v) return '未计价'
+  return PRICING_SOURCE_LABELS[v] ?? v
 }
 
 // —— 详情抽屉 ——
@@ -993,6 +1064,18 @@ function openDetail(row: LogItem) {
   detailVisible.value = true
   detailRequestId.value = row.request_id
   fetchDetail()
+}
+
+/**
+ * 卡片键盘激活：Enter / Space 打开详情。
+ * 只响应落在卡片自身的按键（event.target === currentTarget），
+ * 卡片内的「详情」按钮等自有交互不会因为冒泡被重复触发。
+ */
+function openDetailByKey(e: KeyboardEvent, row: LogItem) {
+  // 仅处理卡片自身获得焦点时的 Enter/Space：内部按钮/链接按键不能被 preventDefault 拦掉
+  if (e.target !== e.currentTarget) return
+  e.preventDefault()
+  openDetail(row)
 }
 
 function retryDetail() {
@@ -1069,6 +1152,11 @@ const cleanupEffectiveBefore = ref<string | null>(null)
 const cleanupSummary = ref<CleanupSummary | null>(null)
 const cleanupHourlyRows = ref(0)
 
+/** 截止时间不能晚于当前时间：未来日期禁用（日历里直接点不动） */
+function disableFutureDate(d: Date): boolean {
+  return d.getTime() > Date.now()
+}
+
 function openCleanup() {
   cleanupBefore.value = null
   cleanupPreview.value = []
@@ -1081,7 +1169,12 @@ function openCleanup() {
 
 async function runCleanupPreview() {
   if (!cleanupBefore.value) {
-    ElMessage.warning('请选择 before 日期')
+    ElMessage.warning('请先选择截止时间')
+    return
+  }
+  // 手动输入也可能绕过 disabled-date，这里再兜一层
+  if (cleanupBefore.value.getTime() > Date.now()) {
+    ElMessage.warning('截止时间不能晚于当前时间')
     return
   }
   cleanupLoading.value = true
@@ -1107,8 +1200,8 @@ async function confirmCleanup() {
     message:
       `将删除 ${cleanupPreview.value.length} 个完整分区` +
       `${rows != null ? `（约 ${fmtInt(rows)} 行明细）` : ''}，` +
-      '按分区边界整分区 DROP，明细与滚动聚合表同步清理，数据不可恢复；' +
-      '独立配额计数器 quota_usage 不受影响。',
+      '按分区边界整分区删除，明细与滚动聚合表同步清理，数据不可恢复；' +
+      '独立配额计数不受影响。',
     confirmText: '确认删除',
   })
   if (!ok) return
@@ -1157,6 +1250,10 @@ defineExpose({ refresh })
   color: var(--nx-text-3);
   font-size: var(--nx-font-small);
 }
+/* 连续浏览直连开关：开启时按钮转主色（type=primary）+ 加粗，一眼能看出当前模式 */
+.quick-cursor.is-active {
+  font-weight: 600;
+}
 .quick-filter-trigger {
   display: inline-flex;
   flex: none;
@@ -1204,7 +1301,7 @@ defineExpose({ refresh })
   margin: 0;
 }
 @media (max-width: 839px) {
-  /* 手机上收成一行：筛选入口 + 条件摘要 + 刷新，吸顶也不占屏 */
+  /* 手机上收成一行：筛选入口 + 条件摘要 + 连续浏览 + 刷新，吸顶也不占屏 */
   .log-quick-filters {
     position: sticky;
     flex-wrap: nowrap;
@@ -1214,6 +1311,15 @@ defineExpose({ refresh })
   .log-quick-filters .el-button {
     flex: none;
     margin-left: 0;
+    /* EP 默认按钮高 32px：工具栏是高频触控区，统一抬到 36px */
+    height: 36px;
+  }
+  .log-quick-filters .el-button.is-circle {
+    width: 36px;
+  }
+  /* 摘要已说明当前条件，标签让位给操作按钮（320px 下不再挤掉按钮） */
+  .quick-label {
+    display: none;
   }
   .quick-summary {
     display: block;
@@ -1508,6 +1614,10 @@ defineExpose({ refresh })
 /* 日志行/卡片整行进入详情；内部按钮阻止冒泡 */
 .log-table :deep(.el-table__row) {
   cursor: pointer;
+}
+/* 表体高度由 :max-height 自适应（视口矮时不至于压成两行），再给一条最小高度兜底 */
+.log-table :deep(.el-table__body-wrapper) {
+  min-height: 180px;
 }
 .row-error {
   display: block;

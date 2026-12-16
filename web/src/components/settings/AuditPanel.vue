@@ -1,17 +1,26 @@
 <template>
   <div class="audit-panel">
     <div class="toolbar">
-      <el-input v-model="action" placeholder="按 action 过滤" clearable class="filter-input" @keyup.enter="search" @clear="search" />
       <el-input
-        v-model="objectType"
-        placeholder="按 object_type 过滤"
+        v-model="action"
+        aria-label="按操作类型过滤"
+        placeholder="按操作类型过滤（如 key.create）"
         clearable
         class="filter-input"
         @keyup.enter="search"
         @clear="search"
       />
-      <el-button type="primary" :icon="Search" @click="search">查询</el-button>
-      <el-button :icon="Refresh" @click="reset">重置</el-button>
+      <el-input
+        v-model="objectType"
+        aria-label="按对象类型过滤"
+        placeholder="按对象类型过滤（如 api_key）"
+        clearable
+        class="filter-input"
+        @keyup.enter="search"
+        @clear="search"
+      />
+      <el-button type="primary" :icon="Search" :loading="loading" @click="search">查询</el-button>
+      <el-button :icon="Refresh" :disabled="loading" @click="reset">重置</el-button>
       <div class="spacer" />
       <ListViewToggle v-model="listView" />
       <span class="hint">管理端操作审计（登录 / 增删改 / 清理等）。</span>
@@ -21,7 +30,7 @@
     <el-card v-else shadow="never" class="section-card">
       <!-- 卡片视图：窄屏默认；宽屏可切换，时间、管理员与对象信息更集中 -->
       <div v-if="showCards" v-loading="loading" class="audit-cards">
-        <EmptyState v-if="!rows.length" title="暂无审计日志" description="调整筛选条件或稍后再试" />
+        <EmptyState v-if="!rows.length && !loading" announce title="暂无审计日志" description="调整筛选条件或稍后再试" />
         <article v-for="row in rows" :key="row.id" class="audit-card">
           <div class="audit-card-head">
             <el-tag size="small" type="primary" effect="plain" class="mono">{{ row.action }}</el-tag>
@@ -30,10 +39,10 @@
           <div class="audit-card-meta">
             <span v-if="row.admin_name">管理员 {{ row.admin_name }}</span>
             <span>{{ row.object_type || '—' }}</span>
-            <CopyText v-if="row.object_id" :text="row.object_id" :truncate="18" />
+            <CopyText v-if="row.object_id" :text="row.object_id" :truncate="18" copy-label="复制对象 ID" />
           </div>
           <div class="audit-card-meta">
-            <span v-if="row.ip">IP <CopyText :text="row.ip" /></span>
+            <span v-if="row.ip">IP <CopyText :text="row.ip" copy-label="复制 IP" /></span>
             <span v-else class="muted">无 IP</span>
           </div>
           <div v-if="hasSummary(row)" class="audit-card-foot">
@@ -44,7 +53,7 @@
 
       <el-table v-else :data="rows" v-loading="loading" size="small">
         <template #empty>
-          <EmptyState title="暂无审计日志" description="调整筛选条件或稍后再试" />
+          <EmptyState v-if="!loading" announce title="暂无审计日志" description="调整筛选条件或稍后再试" />
         </template>
         <el-table-column v-if="!isMobile" label="时间" width="160">
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
@@ -75,13 +84,13 @@
         </el-table-column>
         <el-table-column v-if="!isMobile" prop="object_id" label="对象 ID" min-width="200">
           <template #default="{ row }">
-            <CopyText v-if="row.object_id" :text="row.object_id" :truncate="16" />
+            <CopyText v-if="row.object_id" :text="row.object_id" :truncate="16" copy-label="复制对象 ID" />
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <el-table-column v-if="!isMobile && !isTablet && !isDense" prop="ip" label="IP" min-width="130">
           <template #default="{ row }">
-            <CopyText v-if="row.ip" :text="row.ip" />
+            <CopyText v-if="row.ip" :text="row.ip" copy-label="复制 IP" />
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>

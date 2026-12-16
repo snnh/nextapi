@@ -8,8 +8,8 @@
         @select="onNavSelect"
       />
 
-      <div v-if="isWide || !navListOpen" class="models-content">
-        <!-- 已访问过的子页才挂载（v-show 保留筛选与滚动状态） -->
+      <div v-show="isWide || !navListOpen" class="models-content">
+        <!-- 已访问过的子页才挂载（v-show 保留筛选与滚动状态）；四个面板按需异步加载 -->
         <div v-if="visited.has('upstreams')" v-show="activeTab === 'upstreams'">
           <UpstreamsPanel />
         </div>
@@ -28,19 +28,63 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Coin, Connection, Operation, Switch } from '@element-plus/icons-vue'
 import SectionNav, { type SectionNavItem } from '@/components/common/SectionNav.vue'
+import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useModelBadges } from '@/composables/useModelBadges'
 import { usePageHeader } from '@/composables/usePageHeader'
 import { pricingApi } from '@/api'
-import UpstreamsPanel from '@/views/models/UpstreamsPanel.vue'
 import { MODEL_TAB_COPY } from '@/views/models/modelCopy'
-import RoutesPanel from '@/views/models/RoutesPanel.vue'
-import AliasesPanel from '@/views/models/AliasesPanel.vue'
-import PricingPanel from '@/views/models/PricingPanel.vue'
+
+/** 异步面板的首帧占位：轻量骨架，避免切子页时内容区空白闪烁 */
+const PanelLoading = defineComponent({
+  name: 'PanelLoading',
+  setup() {
+    return () =>
+      h('div', { class: 'panel-loading', role: 'status', 'aria-label': '正在加载内容' }, [
+        h(SkeletonBlock, { width: '32%', height: 18 }),
+        h(SkeletonBlock, { height: 96, radius: 'var(--nx-radius-lg)' }),
+        h(SkeletonBlock, { height: 96, radius: 'var(--nx-radius-lg)' }),
+      ])
+  },
+})
+
+/** 面板按需加载：120ms 内加载完成则不出现占位，避免快网络下闪一下骨架 */
+const ASYNC_PANEL_DELAY = 120
+const UpstreamsPanel = defineAsyncComponent({
+  loader: () => import('@/views/models/UpstreamsPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const RoutesPanel = defineAsyncComponent({
+  loader: () => import('@/views/models/RoutesPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const AliasesPanel = defineAsyncComponent({
+  loader: () => import('@/views/models/AliasesPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
+const PricingPanel = defineAsyncComponent({
+  loader: () => import('@/views/models/PricingPanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
 
 const TAB_KEYS = ['upstreams', 'routes', 'aliases', 'pricing'] as const
 type TabKey = (typeof TAB_KEYS)[number]
@@ -128,23 +172,31 @@ function backToNavList() {
   nextTick(scrollContentTop)
 }
 
+/** 模块名：与路由表 meta.title 同源，用于桌面端面包屑首项 */
+const moduleTitle = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : '模型接入'))
+/** 子页内容是否可见：停在子页列表时不提供子页线索 */
+const contentVisible = computed(() => isWide.value || !navListOpen.value)
+
 watch(
-  [isMobile, navListOpen, activeLabel],
+  [isMobile, contentVisible, activeLabel, activeTab],
   () => {
-    if (isMobile.value && !navListOpen.value) {
-      setHeader({
-        title: activeLabel.value,
-        help: TAB_HELP[activeTab.value],
-        back: { label: '返回模型接入', action: backToNavList },
-      })
-    } else {
+    if (!contentVisible.value) {
       clearHeader()
+      return
     }
+    setHeader({
+      title: activeLabel.value,
+      // 桌面端：面包屑「模型接入 / 上游供应商」；手机端只用 title 显示当前页名
+      breadcrumb: [moduleTitle.value, activeLabel.value],
+      // 说明只给手机端（桌面端子页正文里已有 page-desc，避免重复）
+      help: isMobile.value ? TAB_HELP[activeTab.value] : undefined,
+      back: isMobile.value ? { label: '返回模型接入', action: backToNavList } : undefined,
+    })
   },
   { immediate: true },
 )
 
-onUnmounted(clearHeader)
+onBeforeUnmount(clearHeader)
 
 // 页签同步到 URL（刷新 / 深链 / 分享保持）
 watch(activeTab, (v) => {
@@ -193,10 +245,10 @@ onMounted(() => {
   min-width: 0;
 }
 
-/* 子页统一表面：大圆角、无边框、轻阴影；表格与搜索沿用同一套层级 */
+/* 子页统一表面：大圆角（--nx-radius-xl）、无边框、轻阴影；表格与搜索沿用同一套层级 */
 .models-page :deep(.section-card) {
   border: 0;
-  border-radius: 24px;
+  border-radius: var(--nx-radius-xl);
   box-shadow: var(--nx-shadow-card);
 }
 .models-page :deep(.section-card > .el-card__header) {
@@ -205,10 +257,11 @@ onMounted(() => {
 .models-page :deep(.search-input .el-input__wrapper) {
   border-radius: var(--nx-radius-round);
 }
+/* 卡片列表项比外框收一档圆角，形成嵌套层级 */
 .models-page :deep(.up-card),
 .models-page :deep(.route-card) {
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--nx-radius-lg);
   background: var(--nx-surface);
   box-shadow: var(--nx-shadow-card);
 }

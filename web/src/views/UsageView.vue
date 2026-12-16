@@ -1,5 +1,15 @@
 <template>
   <div class="page usage-page">
+    <!-- 404 兜底：路由把未知路径重定向到 /usage?from=<原地址>，这里给出可关闭的说明 -->
+    <el-alert
+      v-if="notFoundFrom"
+      class="not-found-alert"
+      type="warning"
+      show-icon
+      :title="`原地址 ${notFoundFrom} 不存在，已跳转到用量与日志`"
+      @close="dismissNotFoundFrom"
+    />
+
     <!-- 页头：刷新全部（两段唯一的联动入口）；页面说明统一放在顶栏 HelpTip，避免与正文重复 -->
     <div class="page-head">
       <div class="page-head-actions usage-head-actions">
@@ -28,14 +38,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import OverviewSection from '@/views/usage/OverviewSection.vue'
 import LogsSection from '@/views/usage/LogsSection.vue'
 import UsageFilterBar from '@/views/usage/UsageFilterBar.vue'
 import { useLazySection } from '@/composables/useLazySection'
 import { usePageHeader } from '@/composables/usePageHeader'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useUsageFilters } from '@/composables/useUsageFilters'
 
 const overviewRef = ref<InstanceType<typeof OverviewSection> | null>(null)
@@ -43,6 +53,7 @@ const logsRef = ref<InstanceType<typeof LogsSection> | null>(null)
 const logsAnchor = ref<HTMLElement | null>(null)
 const { ready: logsReady, forceReady: forceLogsReady } = useLazySection(logsAnchor)
 const route = useRoute()
+const router = useRouter()
 const { rangePreset, model, refreshRollingRange, syncFromRouteOnEnter } = useUsageFilters()
 // 进入页面先按 URL 恢复共享条件；无 query 时回落默认，避免沿用上次离开时的筛选
 syncFromRouteOnEnter()
@@ -50,10 +61,46 @@ syncFromRouteOnEnter()
 const refreshing = ref(false)
 /** 钻取 / 深链定位日志段时的读屏播报 */
 const drillAnnouncement = ref('')
-/** 页头刷新状态说明：明确自动刷新只作用于「今日」滚动区间 */
-const autoRefreshHint = computed(() =>
-  rangePreset.value === 'today' ? '今日数据每 60 秒自动更新' : '刷新会把区间更新到当前时间',
-)
+/**
+ * 自动刷新语义的唯一文案出口（页头一行）：明确只作用于「今日」滚动区间，
+ * 其它预设只有手动刷新会把结束时间推进到当前。筛选条/日志段不再重复这句话。
+ */
+const autoRefreshHint = computed(() => {
+  if (rangePreset.value === 'today') return '今日范围每 60 秒自动更新'
+  if (['7d', '30d', '90d', '1y'].includes(rangePreset.value)) {
+    return '刷新会把区间推进到当前时间'
+  }
+  return '修改筛选后自动生效'
+})
+
+// —— 404 兜底提示（路由把未知路径重定向到 /usage?from=<原地址>）——
+/** 已被用户关闭的来源地址（同一地址不再重复提示） */
+const dismissedFrom = ref('')
+/** 触发提示的来源地址原文；无 from 或已关闭时为空 */
+const notFoundFromRaw = computed(() => {
+  const v = route.query.from
+  const raw = (Array.isArray(v) ? v[0] : v) ?? ''
+  const s = String(raw).trim()
+  return s && s !== dismissedFrom.value ? s : ''
+})
+/** 展示用（过长地址截断，完整地址在 title 里） */
+const notFoundFrom = computed(() => {
+  const s = notFoundFromRaw.value
+  return s.length > 80 ? `${s.slice(0, 80)}…` : s
+})
+
+/** 关闭提示：先从本地隐藏，再把 from 从 URL 去掉（保留筛选参数，不触发重载） */
+function dismissNotFoundFrom() {
+  dismissedFrom.value = notFoundFromRaw.value
+  if (!('from' in route.query)) return
+  const q: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    if (k === 'from') continue
+    const val = Array.isArray(v) ? v[0] : v
+    if (typeof val === 'string' && val !== '') q[k] = val
+  }
+  void router.replace({ path: route.path, query: q, hash: route.hash })
+}
 /** 今日视图的滚动刷新间隔；只在页面可见且预设为 today 时执行。 */
 const AUTO_REFRESH_MS = 60_000
 let autoRefreshTimer: number | undefined
@@ -61,7 +108,7 @@ let autoRefreshTimer: number | undefined
 const USAGE_HELP = '按时间范围查看请求量、Token、成本与延迟；页面底部可直接排查具体请求。'
 const { setHeader, clearHeader } = usePageHeader()
 setHeader({ help: USAGE_HELP })
-onUnmounted(clearHeader)
+onBeforeUnmount(clearHeader)
 
 onMounted(async () => {
   // 深链/状态徽标直达日志段：跳过懒加载等待，挂载后滚到目标。
@@ -168,6 +215,11 @@ async function refreshAll() {
 
 .usage-page {
   --usage-section-gap: var(--nx-space-6);
+}
+
+/* 404 兜底提示：贴在页头之上，不参与页头对齐 */
+.not-found-alert {
+  margin-bottom: var(--nx-space-4);
 }
 
 /* 页头只剩操作区：保持右对齐，与其它页面的页头布局一致 */

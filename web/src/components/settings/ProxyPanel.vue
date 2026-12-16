@@ -31,6 +31,7 @@
       <el-input
         v-model="keyword"
         :prefix-icon="Search"
+        aria-label="按名称或主机地址过滤代理"
         placeholder="按名称 / host 过滤"
         clearable
         class="search-input"
@@ -52,7 +53,11 @@
       <ErrorState v-if="listError" :message="`代理列表加载失败：${listError}`" @retry="load" />
       <!-- 卡片视图：窄屏默认；宽屏可切换，代理地址、认证与直连名单更集中 -->
       <div v-else-if="showCards" v-loading="loading" class="proxy-cards">
-        <EmptyState v-if="!filtered.length" :title="keyword.trim() ? '无匹配的代理' : '暂无代理'">
+        <EmptyState
+          v-if="!filtered.length && !loading"
+          announce
+          :title="keyword.trim() ? '无匹配的代理' : '暂无代理'"
+        >
           <template v-if="!keyword.trim()" #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate">新建代理</el-button>
           </template>
@@ -97,7 +102,11 @@
 
       <el-table v-else :data="filtered" v-loading="loading" size="small">
         <template #empty>
-          <EmptyState :title="keyword.trim() ? '无匹配的代理' : '暂无代理'" />
+          <EmptyState
+            v-if="!loading"
+            announce
+            :title="keyword.trim() ? '无匹配的代理' : '暂无代理'"
+          />
         </template>
         <el-table-column prop="name" label="名称" :min-width="isNarrow ? 100 : 160" :show-overflow-tooltip="!isNarrow">
           <template #default="{ row }">
@@ -167,8 +176,8 @@
               trigger="click"
               @command="(c: string) => onRowAction(c, row)"
             >
-              <el-button size="small">
-                操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              <el-button size="small" :aria-label="`代理「${row.name}」的操作`">
+                操作<el-icon class="el-icon--right" aria-hidden="true"><ArrowDown /></el-icon>
               </el-button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -183,7 +192,15 @@
                 <el-button size="small" :loading="testing.has(row.id)" @click="test(row)">测试</el-button>
               </el-tooltip>
               <el-button size="small" @click="openEdit(row)">编辑</el-button>
-              <el-button size="small" type="danger" :loading="deleting.has(row.id)" @click="remove(row)">删除</el-button>
+              <el-button
+                size="small"
+                type="danger"
+                :loading="deleting.has(row.id)"
+                :disabled="deleting.has(row.id)"
+                @click="remove(row)"
+              >
+                删除
+              </el-button>
             </template>
           </template>
         </el-table-column>
@@ -248,7 +265,14 @@
         <el-form-item label="直连名单">
           <div class="tags-editor">
             <el-tag effect="plain" v-for="(t, i) in dlg.form.no_proxy" :key="i" closable size="small" @close="removeTag(i)">{{ t }}</el-tag>
-            <el-input v-model="noProxyInput" placeholder="域名/CIDR/*后缀 回车添加" size="small" class="tag-input" @keyup.enter="addTag" />
+            <el-input
+              v-model="noProxyInput"
+              aria-label="添加直连名单条目"
+              placeholder="域名/CIDR/*后缀 回车添加"
+              size="small"
+              class="tag-input"
+              @keyup.enter="addTag"
+            />
           </div>
           <div class="hint">与全局 proxy.no_proxy 取并集命中即直连。</div>
         </el-form-item>

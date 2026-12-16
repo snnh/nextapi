@@ -554,6 +554,7 @@
                 v-model="modelSearch"
                 size="small"
                 placeholder="搜索模型名"
+                aria-label="搜索模型名"
                 clearable
                 class="model-search"
                 :prefix-icon="Search"
@@ -564,6 +565,7 @@
                 v-model="modelStatusFilter"
                 size="small"
                 class="model-filter"
+                aria-label="按路由状态筛选模型"
               >
                 <el-option label="全部状态" value="all" />
                 <el-option label="仅未路由" value="new" />

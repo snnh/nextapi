@@ -7,7 +7,7 @@
         <h1 class="title">NextAPI 管理后台</h1>
         <div class="subtitle">自托管 LLM 网关</div>
       </div>
-      <p v-if="errorMsg" class="login-error" role="alert" aria-live="polite">{{ errorMsg }}</p>
+      <p v-if="errorMsg" class="login-error" role="alert">{{ errorMsg }}</p>
       <el-form
         ref="formRef"
         :model="form"
@@ -18,10 +18,10 @@
       >
         <el-form-item label="用户名" prop="username">
           <el-input
+            ref="usernameInput"
             v-model="form.username"
             name="username"
             autocomplete="username"
-            autofocus
             placeholder="用户名"
             :prefix-icon="User"
             clearable
@@ -30,7 +30,7 @@
         <el-form-item label="密码" prop="password">
           <el-input
             v-model="form.password"
-            name="current-password"
+            name="password"
             autocomplete="current-password"
             type="password"
             placeholder="密码"
@@ -60,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Key, Lock, User } from '@element-plus/icons-vue'
@@ -74,6 +74,7 @@ const route = useRoute()
 const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
+const usernameInput = ref<{ focus: () => void } | null>(null)
 const totpInput = ref<{ focus: () => void } | null>(null)
 const loading = ref(false)
 /** 后端返回 totp_required 后展示验证码输入框 */
@@ -89,6 +90,16 @@ const rules: FormRules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
+
+/**
+ * 挂载后聚焦用户名：用 ref 聚焦替代 autofocus 属性。
+ * 手机端不聚焦——自动弹出软键盘会把错误提示和「登录」按钮挤出可视区。
+ */
+onMounted(async () => {
+  if (window.matchMedia('(max-width: 839px)').matches) return
+  await nextTick()
+  usernameInput.value?.focus()
+})
 
 /** 登录后跳转只允许站内绝对路径，防止 redirect 查询参数变成开放重定向。 */
 function safeRedirect(raw: unknown): string {
@@ -169,7 +180,7 @@ async function handleLogin() {
 .login-card {
   width: 400px;
   max-width: 100%;
-  border-radius: 24px;
+  border-radius: var(--nx-radius-xl);
   border: 1px solid var(--nx-border-subtle);
   background: var(--nx-surface);
   box-shadow: var(--nx-shadow-card);
@@ -205,7 +216,7 @@ async function handleLogin() {
   margin: 0 0 16px;
   padding: 9px 12px;
   border: 1px solid var(--nx-danger-border);
-  border-radius: 12px;
+  border-radius: var(--nx-radius);
   background: var(--nx-danger-soft);
   color: var(--nx-danger);
   font-size: var(--nx-font-small);
@@ -237,7 +248,7 @@ async function handleLogin() {
     right: 10px;
   }
   .login-card {
-    border-radius: 20px;
+    border-radius: var(--nx-radius-lg);
   }
   .login-card :deep(.el-card__body) {
     padding: 24px 18px 18px;

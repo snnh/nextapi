@@ -145,6 +145,8 @@
   --nx-font-title: 16px;
   --nx-font-lg: 20px;
   --nx-font-stat: 24px;
+  /* 顶栏页面标题（h1）：与正文 h2 区分层级 */
+  --nx-font-page-title: 18px;
 
   /* ---------- 间距 ---------- */
   --nx-space-1: 4px;
@@ -303,9 +305,9 @@ html.dark {
   --nx-skeleton-base: #27282c;
   --nx-skeleton-highlight: #313338;
 
-  --nx-border: #2e3035;
-  --nx-border-subtle: #26282c;
-  --nx-border-strong: #3e4147;
+  --nx-border: #3a3d43;
+  --nx-border-subtle: #2f3238;
+  --nx-border-strong: #4b4f57;
 
   --nx-text: #f2f3f5;
   --nx-text-2: #c4c7cc;
@@ -589,7 +591,7 @@ html.dark .el-card {
   --el-button-active-text-color: var(--nx-accent-active);
 }
 
-/* 卡片：细边框，无默认阴影；hover 只强化边框 */
+/* 卡片：1px 细边框 + 轻投影定轮廓；hover 只强化边框，不再叠阴影 */
 .el-card {
   --el-card-border-color: var(--nx-border-subtle);
   --el-card-border-radius: var(--nx-radius-lg);
@@ -856,6 +858,7 @@ html[data-density='compact'] {
   --nx-font-title: 15px;
   --nx-font-lg: 19px;
   --nx-font-stat: 22px;
+  --nx-font-page-title: 17px;
   --nx-space-1: 3px;
   --nx-space-2: 6px;
   --nx-space-3: 10px;
@@ -874,6 +877,7 @@ html[data-density='relaxed'] {
   --nx-font-title: 17px;
   --nx-font-lg: 21px;
   --nx-font-stat: 26px;
+  --nx-font-page-title: 19px;
   --nx-space-1: 5px;
   --nx-space-2: 10px;
   --nx-space-3: 14px;
@@ -920,6 +924,26 @@ html[data-density='relaxed'] .el-table th.el-table__cell {
   .el-dialog .el-button--small,
   .el-drawer .el-button--small {
     min-height: 32px;
+  }
+  /* 表格行 / 卡片行内的 link、text 操作按钮：触控高度补到 36px。
+     只加块方向内边距与 min-height，不改字号与横向 padding，
+     紧凑表格里不会明显撑破行高（桌面端仍保持行内紧凑排布）。 */
+  .page .el-button.is-link,
+  .page .el-button.is-text,
+  .el-dialog .el-button.is-link,
+  .el-dialog .el-button.is-text,
+  .el-drawer .el-button.is-link,
+  .el-drawer .el-button.is-text {
+    min-height: 36px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  /* 表格单元格内块方向内边距再收一档：min-height 已给足触控高度，
+     额外的 padding 只会把行撑高 */
+  .el-table .el-button.is-link,
+  .el-table .el-button.is-text {
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
 }
 
