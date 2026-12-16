@@ -26,7 +26,7 @@ export const PROTOCOL_LABEL = (p: string): string =>
   PROTOCOL_LABELS[p as ProtocolName] ?? p
 
 // —— 计价单位 ——
-export const UNIT_LABELS: Record<PriceUnit, string> = {
+const UNIT_LABELS: Record<PriceUnit, string> = {
   token_in: '输入 token（每 1M）',
   token_out: '输出 token（每 1M）',
   token_cache_write: '缓存写入（每 1M）',

@@ -69,25 +69,31 @@
             </div>
           </div>
         </template>
-        <SkeletonBlock v-if="chartSkeleton" height="320px" radius="10px" />
-        <Suspense v-else-if="hasData">
-          <EChart
-            :option="chartOption"
+        <div ref="chartAnchor">
+          <SkeletonBlock
+            v-if="chartSkeleton || (hasData && !chartVisible)"
             :height="isMobile ? '240px' : '320px'"
-            :aria-label="chartAriaLabel"
+            radius="10px"
           />
-          <template #fallback>
-            <SkeletonBlock :height="isMobile ? '240px' : '320px'" radius="10px" />
-          </template>
-        </Suspense>
-        <ErrorState v-else-if="loadError" title="统计加载失败" :message="loadError" @retry="loadData" />
-        <EmptyState v-else title="当前条件下暂无数据" description="调整时间范围或筛选条件后再试">
-          <template #actions>
-            <el-button @click="applyPreset('7d')">查看近 7 天</el-button>
-            <el-button @click="applyPreset('all')">全部时间</el-button>
-            <el-button v-if="totalActiveCount > 0" @click="clearAllFilters">清空筛选</el-button>
-          </template>
-        </EmptyState>
+          <Suspense v-else-if="hasData">
+            <EChart
+              :option="chartOption"
+              :height="isMobile ? '240px' : '320px'"
+              :aria-label="chartAriaLabel"
+            />
+            <template #fallback>
+              <SkeletonBlock :height="isMobile ? '240px' : '320px'" radius="10px" />
+            </template>
+          </Suspense>
+          <ErrorState v-else-if="loadError" title="统计加载失败" :message="loadError" @retry="loadData" />
+          <EmptyState v-else title="当前条件下暂无数据" description="调整时间范围或筛选条件后再试">
+            <template #actions>
+              <el-button @click="applyPreset('7d')">查看近 7 天</el-button>
+              <el-button @click="applyPreset('all')">全部时间</el-button>
+              <el-button v-if="totalActiveCount > 0" @click="clearAllFilters">清空筛选</el-button>
+            </template>
+          </EmptyState>
+        </div>
         <div class="hint metric-note">
           Token = 输入 + 输出 + 缓存读 + 缓存写；命中率只统计输入侧。
         </div>
@@ -173,7 +179,7 @@
                   <el-checkbox-group
                     v-model="rankColKeys"
                     class="rank-col-picker__list"
-                    @change="onRankColsChange"
+                    @change="markCustom"
                   >
                     <el-checkbox v-for="c in RANK_COLUMNS" :key="c.key" :value="c.key">
                       {{ c.pickerLabel ?? c.label }}
@@ -254,6 +260,10 @@ import { ElMessage } from 'element-plus'
 import { Download, Setting } from '@element-plus/icons-vue'
 // 图表运行时按需加载：不进 UsageView 首屏 chunk，数据先渲染、图表块到达后接管。
 const EChart = defineAsyncComponent(() => import('@/components/EChart.vue'))
+/** 图表进入视口附近后才真正挂载（触发 ECharts async chunk 下载） */
+const chartAnchor = ref<HTMLElement | null>(null)
+const chartVisible = ref(false)
+let chartObserver: IntersectionObserver | null = null
 import StatCards from '@/components/stats/StatCards.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -276,6 +286,7 @@ import { fmtDur, fmtInt, fmtMoney, fmtPct, fmtTime, fmtTokens } from '@/utils/fo
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useTheme } from '@/composables/useTheme'
 import { readChartTheme } from '@/utils/chartTheme'
+import { usePersistedColumns } from '@/composables/usePersistedColumns'
 import { useUsageFilters } from '@/composables/useUsageFilters'
 import { useUsageOptions } from '@/composables/useUsageOptions'
 
@@ -403,20 +414,6 @@ const RANK_COLUMNS: RankColDef[] = [
   { key: 'cost', label: '成本', width: 112, widthMobile: 76, fmt: (r) => fmtMoney(r.cost_display) },
 ]
 
-const RANK_COLS_KEY = 'nextapi.usage.rankCols'
-
-/** 是否已有本地保存的列选择（有 = 用户自定义，不随断点自动变） */
-function hasStoredRankCols(): boolean {
-  try {
-    return !!localStorage.getItem(RANK_COLS_KEY)
-  } catch {
-    return false
-  }
-}
-
-/** true = 列集合仍跟随断点默认（用户未自定义）；断点变化时自动切默认集合 */
-let rankColsAuto = !hasStoredRankCols()
-
 /** 默认列：窄屏只留三列（避免横向滚动），宽屏接近原有的完整信息密度 */
 function defaultRankCols(): RankColKey[] {
   if (isMobile.value) return ['requests', 'cost']
@@ -432,66 +429,22 @@ function defaultRankCols(): RankColKey[] {
   ]
 }
 
-/** 读本地选择：脏数据/隐私模式下回退默认（不抛错） */
-function readRankCols(): RankColKey[] {
-  try {
-    const raw = localStorage.getItem(RANK_COLS_KEY)
-    if (raw) {
-      const arr: unknown = JSON.parse(raw)
-      if (Array.isArray(arr)) {
-        const valid = arr.filter((k): k is RankColKey =>
-          RANK_COLUMNS.some((c) => c.key === k),
-        )
-        if (valid.length) return valid
-      }
-    }
-  } catch {
-    /* 隐私模式或脏数据 → 用默认 */
-  }
-  return defaultRankCols()
-}
+const { columns: rankColKeys, auto: rankColsAuto, markCustom, reset: resetRankColumns } =
+  usePersistedColumns<RankColKey>({
+    storageKey: 'nextapi.usage.rankCols',
+    valid: RANK_COLUMNS.map((c) => c.key),
+    defaultKeys: defaultRankCols,
+    minimumOne: 'requests',
+  })
 
-const rankColKeys = ref<RankColKey[]>(readRankCols())
 const visibleRankColumns = computed(() =>
   RANK_COLUMNS.filter((c) => rankColKeys.value.includes(c.key)),
 )
 
-/** 用户手动勾选后不再跟随断点默认 */
-function onRankColsChange() {
-  rankColsAuto = false
-}
-
-function resetRankColumns() {
-  rankColsAuto = true
-  rankColKeys.value = defaultRankCols()
-  try {
-    localStorage.removeItem(RANK_COLS_KEY)
-  } catch {
-    /* 隐私模式下忽略 */
-  }
-}
-
 // 未自定义时列集合跟随断点（首个 mounted 才拿到真实断点）
 watch([isMobile, isCompact, isTablet], () => {
-  if (rankColsAuto) rankColKeys.value = defaultRankCols()
+  if (rankColsAuto.value) rankColKeys.value = defaultRankCols()
 })
-
-// 至少保留一列（取消勾选最后一列会回填请求数）；自定义列写入本地
-watch(
-  rankColKeys,
-  (v) => {
-    if (!v.length) {
-      rankColKeys.value = ['requests']
-      return
-    }
-    if (rankColsAuto) return
-    try {
-      localStorage.setItem(RANK_COLS_KEY, JSON.stringify(v))
-    } catch {
-      /* 隐私模式下写入失败忽略 */
-    }
-  },
-)
 
 /** 总 Token（含缓存）：明细行与序列行同形状，统一在此计算 */
 function totalTokensOf(r: {
@@ -781,6 +734,21 @@ onMounted(() => {
   // 选项由顶部筛选条统一加载并提示失败，这里只保证名称映射可用
   ensureLoaded().catch(() => {})
   loadData()
+  const anchor = chartAnchor.value
+  if (!anchor || typeof IntersectionObserver === 'undefined') {
+    chartVisible.value = true
+    return
+  }
+  chartObserver = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return
+      chartVisible.value = true
+      chartObserver?.disconnect()
+      chartObserver = null
+    },
+    { rootMargin: '150px' },
+  )
+  chartObserver.observe(anchor)
 })
 
 onBeforeUnmount(() => {
@@ -788,6 +756,8 @@ onBeforeUnmount(() => {
   if (rankTimer) clearTimeout(rankTimer)
   autoTimer = null
   rankTimer = null
+  chartObserver?.disconnect()
+  chartObserver = null
 })
 
 function fmtBucket(bucket: string): string {

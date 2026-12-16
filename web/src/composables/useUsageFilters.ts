@@ -19,7 +19,7 @@ type RollingPreset = Exclude<RangePreset, 'all' | 'custom'>
 export type TriState = '' | 'true' | 'false'
 
 /** 两段共用的筛选键（URL query 名） */
-export const SHARED_FILTER_KEYS = [
+const SHARED_FILTER_KEYS = [
   'from_ts',
   'to_ts',
   'range_preset',

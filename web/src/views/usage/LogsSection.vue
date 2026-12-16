@@ -349,7 +349,7 @@
         <div v-if="cursorMode" class="cursor-foot">
           <span class="hint">
             已加载 {{ cursorRows.length }} 条（不统计总数）
-            <template v-if="cursorCapped">，已达单次连续浏览上限 1000 条，请缩小筛选范围或导出 CSV</template>
+            <template v-if="cursorCapped">，已达单次连续浏览上限 500 条，请缩小筛选范围或导出 CSV</template>
           </span>
           <el-button v-if="cursorNext" type="primary" plain :loading="cursorLoading" @click="loadMoreCursor">
             加载更多
@@ -586,6 +586,7 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
 import { STATUS_GROUP_OPTIONS, useUsageFilters, type TriState } from '@/composables/useUsageFilters'
 import { useUsageOptions } from '@/composables/useUsageOptions'
+import { usePersistedColumns } from '@/composables/usePersistedColumns'
 
 // —— 路由（筛选同步到 URL query）——
 const route = useRoute()
@@ -676,45 +677,15 @@ const LOG_COLUMNS: { key: LogColKey; label: string }[] = [
   { key: 'tokens', label: 'Token' },
   { key: 'cost', label: '成本' },
 ]
-const LOG_COLS_KEY = 'nextapi.usage.logCols'
-
-function readLogCols(): LogColKey[] {
-  try {
-    const raw = localStorage.getItem(LOG_COLS_KEY)
-    if (raw) {
-      const arr: unknown = JSON.parse(raw)
-      if (Array.isArray(arr)) {
-        return arr.filter((k): k is LogColKey => LOG_COLUMNS.some((c) => c.key === k))
-      }
-    }
-  } catch {
-    /* 隐私模式或脏数据 → 用默认 */
-  }
-  return LOG_COLUMNS.map((c) => c.key)
-}
-
-const logCols = ref<LogColKey[]>(readLogCols())
+const { columns: logCols, reset: resetLogCols } = usePersistedColumns<LogColKey>({
+  storageKey: 'nextapi.usage.logCols',
+  valid: LOG_COLUMNS.map((c) => c.key),
+  defaultKeys: () => LOG_COLUMNS.map((c) => c.key),
+  alwaysPersist: true,
+})
 function hasLogCol(key: LogColKey): boolean {
   return logCols.value.includes(key)
 }
-function resetLogCols() {
-  logCols.value = LOG_COLUMNS.map((c) => c.key)
-  try {
-    localStorage.removeItem(LOG_COLS_KEY)
-  } catch {
-    /* 隐私模式忽略 */
-  }
-}
-watch(
-  logCols,
-  (v) => {
-    try {
-      localStorage.setItem(LOG_COLS_KEY, JSON.stringify(v))
-    } catch {
-      /* 隐私模式忽略 */
-    }
-  },
-)
 
 function tsToIso(d: Date): string {
   return dayjs(d).toISOString()
@@ -1083,7 +1054,7 @@ const cursorRows = ref<LogItem[]>([])
 const cursorNext = ref<string | null>(null)
 const cursorLoading = ref(false)
 /** 连续浏览单次上限，防止长时间追加导致 DOM/内存无界膨胀 */
-const CURSOR_MAX_ROWS = 1000
+const CURSOR_MAX_ROWS = 500
 const cursorCapped = ref(false)
 
 const cleanupVisible = ref(false)
