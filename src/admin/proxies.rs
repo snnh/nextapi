@@ -167,7 +167,7 @@ async fn create_proxy(
     // 刷新内存快照（写路径失效刷新，网关/外联 client 从快照取代理行）
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_proxies(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
 
@@ -250,7 +250,7 @@ async fn update_proxy(
     // 刷新内存快照（写路径失效刷新）
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_proxies(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
 
@@ -286,7 +286,7 @@ async fn delete_proxy(
     // 刷新内存快照（写路径失效刷新，避免已删代理仍被路由使用）
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_proxies(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
 

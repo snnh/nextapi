@@ -690,7 +690,7 @@ pub async fn refresh_token(
         .map_err(|e| format!("凭证回写失败: {e}"))?;
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_upstreams(&state.db, &state.crypto)
         .await
         .map_err(|e| format!("快照刷新失败: {e}"))?;
 

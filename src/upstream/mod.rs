@@ -1355,8 +1355,12 @@ mod tests {
             no_proxy: vec![],
             enabled: true,
         };
-        let mut snap = Snapshot::default();
-        snap.proxies.insert(pid, proxy);
+        let mut proxies = HashMap::new();
+        proxies.insert(pid, std::sync::Arc::new(proxy));
+        let snap = Snapshot {
+            proxies: std::sync::Arc::new(proxies),
+            ..Default::default()
+        };
         let mut up = make_upstream();
         up.use_proxy = true;
         up.proxy_id = Some(pid);
@@ -1396,6 +1400,7 @@ mod tests {
             use_proxy: false,
             proxy_id: None,
             extra: json!({}),
+            derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
             models_cache: serde_json::json!([]),
@@ -1403,5 +1408,6 @@ mod tests {
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
+        .with_derived()
     }
 }

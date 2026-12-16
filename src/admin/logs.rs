@@ -569,7 +569,7 @@ struct NameIndex<'a> {
 impl<'a> NameIndex<'a> {
     fn new(snap: &'a Snapshot) -> Self {
         Self {
-            keys: snap.api_keys.values().map(|k| (k.id, k)).collect(),
+            keys: snap.api_keys.values().map(|k| (k.id, k.as_ref())).collect(),
             snap,
         }
     }
@@ -579,7 +579,7 @@ impl<'a> NameIndex<'a> {
     }
 
     fn upstream(&self, id: Uuid) -> Option<&'a crate::entities::UpstreamRow> {
-        self.snap.upstreams.get(&id)
+        self.snap.upstreams.get(&id).map(|u| u.as_ref())
     }
 }
 

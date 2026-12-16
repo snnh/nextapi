@@ -1209,6 +1209,7 @@ mod tests {
             use_proxy: false,
             proxy_id: None,
             extra: serde_json::json!({}),
+            derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
             models_cache: serde_json::json!([]),
@@ -1216,6 +1217,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
+        .with_derived()
     }
 
     #[test]

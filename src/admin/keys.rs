@@ -174,7 +174,7 @@ async fn create_key(
     // 刷新快照 + 审计
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_keys(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -274,7 +274,7 @@ async fn update_key(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_keys(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -318,7 +318,7 @@ async fn delete_key(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_keys(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -361,7 +361,7 @@ async fn rotate_key(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_keys(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(

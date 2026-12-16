@@ -630,7 +630,7 @@ struct ItemAgg {
 
 fn build_export_items(
     rows: &[PriceRuleRow],
-    upstreams: &HashMap<Uuid, crate::entities::UpstreamRow>,
+    upstreams: &HashMap<Uuid, std::sync::Arc<crate::entities::UpstreamRow>>,
 ) -> Vec<PriceExportItem> {
     let mut map: HashMap<(Uuid, String, String), ItemAgg> = HashMap::new();
     for row in rows {

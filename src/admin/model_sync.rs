@@ -319,7 +319,7 @@ pub async fn sync_auto(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_upstreams_and_routes(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -507,7 +507,7 @@ async fn add_manual_routes(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_routes(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -606,7 +606,7 @@ pub async fn run_model_sync_task(state: Arc<AppState>) {
         }
         tokio::time::sleep(Duration::from_secs(cfg.interval_minutes.saturating_mul(60))).await;
 
-        let targets: Vec<UpstreamRow> = {
+        let targets: Vec<std::sync::Arc<UpstreamRow>> = {
             let snap = state.cache.snapshot();
             snap.upstreams
                 .values()

@@ -169,7 +169,7 @@ async fn devin_reauth(
     state.breaker.reset(id);
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_upstreams(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
 
@@ -556,7 +556,7 @@ async fn create_upstream(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_upstreams(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -737,7 +737,7 @@ async fn update_upstream(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_upstreams(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
     // 启停切换后清除内存熔断状态
@@ -805,7 +805,7 @@ async fn delete_upstream(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_upstreams(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
     // 内存侧清理：额度节流表与 codex 刷新锁表（键为 upstream_id，删除后不应残留）
@@ -1536,6 +1536,7 @@ mod tests {
             use_proxy: false,
             proxy_id: None,
             extra: serde_json::json!({}),
+            derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
             models_cache: serde_json::json!([{"name": "cached-model"}]),
@@ -1543,6 +1544,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
+        .with_derived()
     }
 
     #[test]

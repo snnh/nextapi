@@ -205,7 +205,7 @@ async fn replace_routes(
     // 4. 刷新快照 + 审计 + 返回新列表
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_routes(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(

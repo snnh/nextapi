@@ -4,6 +4,8 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use std::collections::HashMap;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// 网关 Key（完整 Key 仅创建时展示一次；DB 只存哈希 + 前缀）。
@@ -84,6 +86,10 @@ pub struct UpstreamRow {
     pub use_proxy: bool,
     pub proxy_id: Option<Uuid>,
     pub extra: serde_json::Value,
+    /// 请求路径复用的预解析派生数据（加载快照时构建；测试可直接 rebuild）
+    #[serde(skip)]
+    #[sqlx(default)]
+    pub derived: Arc<UpstreamDerived>,
     /// 模型同步策略：manual=仅手动 / auto=跟随上游自动更新路由
     pub model_sync: String,
     /// 自动同步排除名单（命中即不生成/移除托管路由）
@@ -112,60 +118,172 @@ pub struct OverrideMap {
     pub set: serde_json::Map<String, serde_json::Value>,
 }
 
-impl UpstreamRow {
-    /// 上游声明支持的协议（解析为 IR Protocol）。
-    /// 按协议取 base_url：extra.protocol_base_urls 覆盖优先（DeepSeek 等多根供应商），
-    /// 否则回落 base_url。
-    pub fn base_url_for(&self, p: crate::protocol::ir::Protocol) -> String {
-        if let Some(v) = self
-            .extra
-            .get("protocol_base_urls")
-            .and_then(|m| m.get(p.as_str()))
-            .and_then(|u| u.as_str())
-        {
-            let v = v.trim();
-            if !v.is_empty() {
-                return v.to_string();
+/// 上游配置中每次请求都会读取的派生字段（加载快照时解析一次）。
+#[derive(Debug, Clone)]
+pub struct UpstreamDerived {
+    pub protocol_list: Vec<crate::protocol::ir::Protocol>,
+    pub protocol_priority: Vec<crate::protocol::ir::Protocol>,
+    pub protocol_base_urls: HashMap<crate::protocol::ir::Protocol, String>,
+    pub overrides: Option<Overrides>,
+    pub capabilities: Capabilities,
+    pub param_style: crate::upstream::params::ParamStyle,
+    pub forward_anthropic_beta: bool,
+    pub forward_openai_beta: bool,
+    pub anthropic_version: Option<String>,
+    pub models_path: String,
+    pub auto_disable_allowed: bool,
+}
+
+impl Default for UpstreamDerived {
+    fn default() -> Self {
+        use crate::protocol::ir::Protocol;
+        Self {
+            protocol_list: Vec::new(),
+            protocol_priority: vec![
+                Protocol::OpenaiChat,
+                Protocol::Anthropic,
+                Protocol::Gemini,
+                Protocol::OpenaiResponses,
+            ],
+            protocol_base_urls: HashMap::new(),
+            overrides: None,
+            capabilities: Capabilities::default(),
+            param_style: crate::upstream::params::ParamStyle::default(),
+            forward_anthropic_beta: true,
+            forward_openai_beta: true,
+            anthropic_version: None,
+            models_path: "/models".to_string(),
+            auto_disable_allowed: true,
+        }
+    }
+}
+
+impl UpstreamDerived {
+    fn build(extra: &serde_json::Value, protocols: &[String]) -> Self {
+        use crate::protocol::ir::Protocol;
+        let protocol_list: Vec<Protocol> =
+            protocols.iter().filter_map(|p| p.parse().ok()).collect();
+        let mut protocol_priority: Vec<Protocol> = extra
+            .get("protocol_priority")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str())
+                    .filter_map(|s| s.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if protocol_priority.is_empty() {
+            protocol_priority = vec![
+                Protocol::OpenaiChat,
+                Protocol::Anthropic,
+                Protocol::Gemini,
+                Protocol::OpenaiResponses,
+            ];
+        }
+        let mut protocol_base_urls = HashMap::new();
+        if let Some(map) = extra.get("protocol_base_urls").and_then(|v| v.as_object()) {
+            for (k, v) in map {
+                if let (Ok(proto), Some(url)) = (k.parse::<Protocol>(), v.as_str()) {
+                    let url = url.trim();
+                    if !url.is_empty() {
+                        protocol_base_urls.insert(proto, url.to_string());
+                    }
+                }
             }
         }
-        self.base_url.clone()
-    }
-
-    /// 是否转发客户端的 `anthropic-beta` 头（默认 true；部分兼容渠道不接受时置 false）。
-    pub fn forward_anthropic_beta(&self) -> bool {
-        self.extra
-            .get("forward_anthropic_beta")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true)
-    }
-
-    /// 是否转发客户端的 `openai-beta` 头（默认 true；兼容渠道不接受时置 false）。
-    pub fn forward_openai_beta(&self) -> bool {
-        self.extra
-            .get("forward_openai_beta")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true)
-    }
-
-    /// Anthropic API 版本头：extra.anthropic_version 覆盖 > 全局默认（gateway.anthropic_version）。
-    /// 官方按日期发版（如 2026-10-21），支持不发版随时调整某个渠道。
-    pub fn anthropic_version<'a>(&'a self, fallback: &'a str) -> &'a str {
-        self.extra
+        let overrides = extra
+            .get("overrides")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        let c = &extra["capabilities"];
+        let capabilities = Capabilities {
+            stream: c["stream"].as_bool(),
+            tools: c["tools"].as_bool(),
+            vision: c["vision"].as_bool(),
+            max_context: c["max_context"].as_u64(),
+        };
+        let param_style = extra
+            .get(PARAM_STYLE_EXTRA_KEY)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let anthropic_version = extra
             .get("anthropic_version")
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(fallback)
-    }
-
-    /// 模型列表路径：extra.models_path 覆盖（如千帆 Token Plan 为 "/v1/models"），默认 "/models"。
-    pub fn models_path(&self) -> &str {
-        self.extra
+            .map(str::to_string);
+        let models_path = extra
             .get("models_path")
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("/models")
+            .to_string();
+        Self {
+            protocol_list,
+            protocol_priority,
+            protocol_base_urls,
+            overrides,
+            capabilities,
+            param_style,
+            forward_anthropic_beta: extra
+                .get("forward_anthropic_beta")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            forward_openai_beta: extra
+                .get("forward_openai_beta")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            anthropic_version,
+            models_path,
+            auto_disable_allowed: auto_disable_allowed_in(extra),
+        }
+    }
+}
+
+impl UpstreamRow {
+    /// 加载/修改 extra 或 protocols 后重建派生缓存。
+    pub fn rebuild_derived(&mut self) {
+        self.derived = Arc::new(UpstreamDerived::build(&self.extra, &self.protocols));
+    }
+
+    /// 构造后一次性构建派生缓存（供测试构造器与快照加载使用）。
+    pub fn with_derived(mut self) -> Self {
+        self.rebuild_derived();
+        self
+    }
+
+    /// 按协议取 base_url：extra.protocol_base_urls 覆盖优先（DeepSeek 等多根供应商），
+    /// 否则回落 base_url。
+    pub fn base_url_for(&self, p: crate::protocol::ir::Protocol) -> &str {
+        self.derived
+            .protocol_base_urls
+            .get(&p)
+            .map(String::as_str)
+            .unwrap_or(&self.base_url)
+    }
+
+    /// 是否转发客户端的 `anthropic-beta` 头（默认 true；部分兼容渠道不接受时置 false）。
+    pub fn forward_anthropic_beta(&self) -> bool {
+        self.derived.forward_anthropic_beta
+    }
+
+    /// 是否转发客户端的 `openai-beta` 头（默认 true；兼容渠道不接受时置 false）。
+    pub fn forward_openai_beta(&self) -> bool {
+        self.derived.forward_openai_beta
+    }
+
+    /// Anthropic API 版本头：extra.anthropic_version 覆盖 > 全局默认（gateway.anthropic_version）。
+    pub fn anthropic_version<'a>(&'a self, fallback: &'a str) -> &'a str {
+        self.derived
+            .anthropic_version
+            .as_deref()
+            .unwrap_or(fallback)
+    }
+
+    /// 模型列表路径：extra.models_path 覆盖（如千帆 Token Plan 为 "/v1/models"），默认 "/models"。
+    pub fn models_path(&self) -> &str {
+        &self.derived.models_path
     }
 
     /// 模型列表 URL：{base_url}{models_path}（缺前导斜杠自动补；连通性探测与模型拉取共用）。
@@ -179,70 +297,33 @@ impl UpstreamRow {
         }
     }
 
-    pub fn protocol_list(&self) -> Vec<crate::protocol::ir::Protocol> {
-        self.protocols
-            .iter()
-            .filter_map(|p| p.parse().ok())
-            .collect()
+    pub fn protocol_list(&self) -> &[crate::protocol::ir::Protocol] {
+        &self.derived.protocol_list
     }
 
     /// 目标协议优先级：extra.protocol_priority 覆盖默认 openai_chat > anthropic > gemini > responses。
-    pub fn protocol_priority(&self) -> Vec<crate::protocol::ir::Protocol> {
-        use crate::protocol::ir::Protocol;
-        let custom: Vec<Protocol> = self
-            .extra
-            .get("protocol_priority")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|x| x.as_str())
-                    .filter_map(|s| s.parse().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if custom.is_empty() {
-            vec![
-                Protocol::OpenaiChat,
-                Protocol::Anthropic,
-                Protocol::Gemini,
-                Protocol::OpenaiResponses,
-            ]
-        } else {
-            custom
-        }
+    pub fn protocol_priority(&self) -> &[crate::protocol::ir::Protocol] {
+        &self.derived.protocol_priority
     }
 
     /// 解析覆盖规则（未配置 = 完全原样转发）。
-    pub fn overrides(&self) -> Option<Overrides> {
-        self.extra
-            .get("overrides")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
+    pub fn overrides(&self) -> Option<&Overrides> {
+        self.derived.overrides.as_ref()
     }
 
     /// 能力矩阵：extra.capabilities 子对象，未配置 = 假设支持（向后兼容）。
     pub fn capabilities(&self) -> Capabilities {
-        let c = &self.extra["capabilities"];
-        Capabilities {
-            stream: c["stream"].as_bool(),
-            tools: c["tools"].as_bool(),
-            vision: c["vision"].as_bool(),
-            max_context: c["max_context"].as_u64(),
-        }
+        self.derived.capabilities
     }
 
-    /// 渠道参数整形声明（`extra.params`）：同一协议的不同渠道对思考/采样参数的
-    /// 接受形状不同，由该声明按官方文档逐个渠道适配；未声明 = 不做整形。
-    pub fn param_style(&self) -> crate::upstream::params::ParamStyle {
-        self.extra
-            .get(PARAM_STYLE_EXTRA_KEY)
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default()
+    /// 渠道参数整形声明（`extra.params`）；未声明 = 不做整形。
+    pub fn param_style(&self) -> &crate::upstream::params::ParamStyle {
+        &self.derived.param_style
     }
 
-    /// 渠道级「自动禁用」开关：`extra.auto_disable` 显式 false = 该渠道永不自动禁用
-    /// （熔断完全不参与该渠道；仍需全局 `gateway.auto_disable_upstreams` 一起生效）。
+    /// 渠道级「自动禁用」开关：`extra.auto_disable` 显式 false = 该渠道永不自动禁用。
     pub fn auto_disable_allowed(&self) -> bool {
-        auto_disable_allowed_in(&self.extra)
+        self.derived.auto_disable_allowed
     }
 }
 
@@ -577,6 +658,7 @@ mod base_url_tests {
             use_proxy: false,
             proxy_id: None,
             extra,
+            derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
             models_cache: serde_json::json!([]),
@@ -584,6 +666,7 @@ mod base_url_tests {
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
+        .with_derived()
     }
 
     #[test]

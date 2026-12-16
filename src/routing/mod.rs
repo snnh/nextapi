@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::entities::{ModelRouteRow, UpstreamRow};
+use std::sync::Arc;
 
 /// 冷却期默认 60s（冷却到期后半开探活恢复）。
 pub const DEFAULT_COOLDOWN_SECS: i64 = 60;
@@ -114,8 +115,8 @@ pub fn pattern_matches(pattern: &str, model: &str) -> bool {
 }
 
 /// 匹配某模型的启用路由，按 (priority 升序, sort_order 升序) 排序返回。
-pub fn match_routes(model: &str, routes: &[ModelRouteRow]) -> Vec<ModelRouteRow> {
-    let mut matched: Vec<ModelRouteRow> = routes
+pub fn match_routes(model: &str, routes: &[Arc<ModelRouteRow>]) -> Vec<Arc<ModelRouteRow>> {
+    let mut matched: Vec<Arc<ModelRouteRow>> = routes
         .iter()
         .filter(|r| r.enabled && pattern_matches(&r.model_pattern, model))
         .cloned()
@@ -133,12 +134,12 @@ pub fn match_routes(model: &str, routes: &[ModelRouteRow]) -> Vec<ModelRouteRow>
 }
 
 /// 同优先级组内按权重加权随机选择（weight <= 0 视为 1）。
-pub fn weighted_pick(routes: &[ModelRouteRow]) -> Option<ModelRouteRow> {
+pub fn weighted_pick(routes: &[Arc<ModelRouteRow>]) -> Option<Arc<ModelRouteRow>> {
     if routes.is_empty() {
         return None;
     }
     use rand::RngExt;
-    let weight_of = |r: &ModelRouteRow| if r.weight <= 0 { 1u64 } else { r.weight as u64 };
+    let weight_of = |r: &Arc<ModelRouteRow>| if r.weight <= 0 { 1u64 } else { r.weight as u64 };
     let total: u64 = routes.iter().map(weight_of).sum();
     let mut rng = rand::rng();
     let mut draw: u64 = rng.random_range(0..total);
@@ -474,9 +475,9 @@ mod tests {
         weight: i32,
         enabled: bool,
         sort_order: i32,
-    ) -> ModelRouteRow {
+    ) -> Arc<ModelRouteRow> {
         let now = Utc::now();
-        ModelRouteRow {
+        Arc::new(ModelRouteRow {
             id: Uuid::new_v4(),
             model_pattern: pattern.into(),
             upstream_id: Uuid::new_v4(),
@@ -491,7 +492,7 @@ mod tests {
             managed_by: None,
             created_at: now,
             updated_at: now,
-        }
+        })
     }
 
     fn upstream(threshold: i32, disabled_by: Option<&str>) -> UpstreamRow {
@@ -515,6 +516,7 @@ mod tests {
             use_proxy: false,
             proxy_id: None,
             extra: serde_json::json!({}),
+            derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
             models_cache: serde_json::json!([]),
@@ -522,6 +524,7 @@ mod tests {
             created_at: now,
             updated_at: now,
         }
+        .with_derived()
     }
 
     /// 用于测试的懒连接池：仅用于 on_success/on_failure 的 DB 写（连不上时仅记 warn，不影响状态机）。
@@ -602,10 +605,9 @@ mod tests {
 
     #[test]
     fn match_routes_dedups_same_upstream() {
-        let mut first = route("first", "gpt-*", 10, 1, true, 0);
+        let first = route("first", "gpt-*", 10, 1, true, 0);
         let mut second = route("second", "*", 20, 1, true, 0);
-        second.upstream_id = first.upstream_id;
-        first.override_model = Some("first".into());
+        Arc::make_mut(&mut second).upstream_id = first.upstream_id;
         let out = match_routes("gpt-4o", &[second, first.clone()]);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].id, first.id);
@@ -948,6 +950,7 @@ mod tests {
             let mut up = upstream(5, None);
             if let Some(v) = channel {
                 up.extra = serde_json::json!({ crate::entities::AUTO_DISABLE_EXTRA_KEY: v });
+                up.rebuild_derived();
             }
             assert_eq!(
                 global && up.auto_disable_allowed(),

@@ -77,7 +77,7 @@ impl AppState {
             self.breaker.reset(*id);
         }
         if !ids.is_empty() {
-            if let Err(e) = self.cache.reload(&self.db, &self.crypto).await {
+            if let Err(e) = self.cache.reload_upstreams(&self.db, &self.crypto).await {
                 tracing::warn!(error = %e, "解除自动禁用后刷新实体快照失败");
             }
         }

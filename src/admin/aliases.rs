@@ -150,7 +150,7 @@ async fn create_alias(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_aliases(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -200,7 +200,7 @@ async fn update_alias(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_aliases(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(
@@ -233,7 +233,7 @@ async fn delete_alias(
 
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_aliases(&state.db)
         .await
         .map_err(ApiError::internal)?;
     auth::audit(

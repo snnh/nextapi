@@ -93,8 +93,8 @@ enum Mode {
 /// 候选 = 路由 × 上游。
 #[derive(Debug, Clone)]
 struct Candidate {
-    route: ModelRouteRow,
-    upstream: UpstreamRow,
+    route: Arc<ModelRouteRow>,
+    upstream: Arc<UpstreamRow>,
 }
 
 /// 已决策的候选：候选 + 本次请求的协议模式。
@@ -675,7 +675,7 @@ fn hash_key(key: &str) -> String {
 pub(crate) fn authenticate_gateway_key(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<ApiKeyRow, Box<Response>> {
+) -> Result<Arc<ApiKeyRow>, Box<Response>> {
     let request_id = Uuid::new_v4().to_string();
     let Some(raw_key) = extract_api_key(headers, Entry::OpenaiChat) else {
         return Err(Box::new(error_resp(
@@ -825,7 +825,7 @@ fn decide_mode(entry: Protocol, up: &UpstreamRow) -> Option<Mode> {
     if supported.contains(&entry) {
         return Some(Mode::Passthrough);
     }
-    for target in up.protocol_priority() {
+    for target in up.protocol_priority().iter().copied() {
         if supported.contains(&target) {
             return Some(Mode::Convert(target));
         }
@@ -850,7 +850,7 @@ fn order_candidates(candidates: Vec<Candidate>) -> Vec<Candidate> {
     }
     let mut ordered: Vec<Candidate> = Vec::new();
     for (_prio, group) in groups {
-        let routes: Vec<ModelRouteRow> = group.iter().map(|c| c.route.clone()).collect();
+        let routes: Vec<Arc<ModelRouteRow>> = group.iter().map(|c| c.route.clone()).collect();
         if let Some(primary) = routing::weighted_pick(&routes) {
             if let Some(p) = group.iter().find(|c| c.route.id == primary.id).cloned() {
                 ordered.push(p.clone());
@@ -895,11 +895,11 @@ async fn build_outbound_any(
         ir.stream = stream;
         crate::media::resolve::resolve_url_images(state, &mut ir, img_cache, &mut ctx).await;
         let mut out = protocol::request_from_ir(Protocol::Gemini, &ir, &mut ctx)?;
-        upstream::rewrite_body(&mut out, None, upstream.overrides().as_ref());
+        upstream::rewrite_body(&mut out, None, upstream.overrides());
         upstream::params::apply_for_model(
             &mut out,
             Protocol::Gemini,
-            &upstream.param_style(),
+            upstream.param_style(),
             upstream_model,
         );
         return Ok(Outbound {
@@ -961,16 +961,16 @@ fn build_outbound(
             if entry == Protocol::Anthropic {
                 upstream::params::fold_anthropic_message_systems(
                     &mut b,
-                    &upstream.param_style(),
+                    upstream.param_style(),
                     upstream_model,
                     &mut ctx,
                 );
             }
-            upstream::rewrite_body(&mut b, Some(upstream_model), upstream.overrides().as_ref());
+            upstream::rewrite_body(&mut b, Some(upstream_model), upstream.overrides());
             upstream::params::apply_for_model(
                 &mut b,
                 entry,
-                &upstream.param_style(),
+                upstream.param_style(),
                 upstream_model,
             );
             // OpenAI 系透传流式注入 stream_options.include_usage 用于 usage 采集兜底
@@ -997,17 +997,17 @@ fn build_outbound(
             if target == Protocol::Anthropic {
                 upstream::params::fold_anthropic_message_systems(
                     &mut out,
-                    &upstream.param_style(),
+                    upstream.param_style(),
                     upstream_model,
                     &mut ctx,
                 );
             }
             // 转换路径同样应用用户配置的 body 覆盖（此前仅透传生效）
-            upstream::rewrite_body(&mut out, None, upstream.overrides().as_ref());
+            upstream::rewrite_body(&mut out, None, upstream.overrides());
             upstream::params::apply_for_model(
                 &mut out,
                 target,
-                &upstream.param_style(),
+                upstream.param_style(),
                 upstream_model,
             );
             Ok(Outbound {
@@ -2004,7 +2004,7 @@ async fn run_gateway(
             upstream.forward_anthropic_beta(),
             upstream.forward_openai_beta(),
         );
-        upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
+        upstream::apply_header_overrides(&mut req_headers, overrides);
         // no_proxy 合并规则：目标 URL 命中全局 proxy.no_proxy 或所选代理
         // 自身 no_proxy 任一列表 → 直连池。
         // via_proxy：本次请求实际经代理 —— WS 传输 v1 不支持代理，用于传输选择。
@@ -2832,7 +2832,7 @@ async fn openai_responses_compact(
 
         // 直接转发：仅模型名改写 + 用户 body 覆盖
         let mut out_body = body_value.clone();
-        upstream::rewrite_body(&mut out_body, Some(&up_model), overrides.as_ref());
+        upstream::rewrite_body(&mut out_body, Some(&up_model), overrides);
         let url = format!(
             "{}/responses/compact",
             upstream.base_url_for(entry_protocol).trim_end_matches('/')
@@ -2869,7 +2869,7 @@ async fn openai_responses_compact(
             upstream.forward_anthropic_beta(),
             upstream.forward_openai_beta(),
         );
-        upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
+        upstream::apply_header_overrides(&mut req_headers, overrides);
 
         // Codex 渠道：OAuth token + 指纹头；body 只补 client_metadata（不整形）。
         // token 刷新失败 → 连接类错误走统一熔断/故障转移。
@@ -3543,14 +3543,14 @@ async fn upstream_passthrough(
         let mut ctx = ConvCtx::new();
         upstream::params::fold_anthropic_message_systems(
             &mut out_body,
-            &upstream.param_style(),
+            upstream.param_style(),
             &model,
             &mut ctx,
         );
         req_degraded = ctx.degraded_header();
     }
-    upstream::rewrite_body(&mut out_body, None, overrides.as_ref());
-    upstream::params::apply_for_model(&mut out_body, protocol, &upstream.param_style(), &model);
+    upstream::rewrite_body(&mut out_body, None, overrides);
+    upstream::params::apply_for_model(&mut out_body, protocol, upstream.param_style(), &model);
     inject_stream_usage_option(&mut out_body, protocol, stream);
 
     let url = format!(
@@ -3590,7 +3590,7 @@ async fn upstream_passthrough(
         upstream.forward_anthropic_beta(),
         upstream.forward_openai_beta(),
     );
-    upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
+    upstream::apply_header_overrides(&mut req_headers, overrides);
 
     let client = {
         let mut lists: Vec<Vec<String>> = vec![state.hot.load().proxy.no_proxy.clone()];
@@ -4056,7 +4056,7 @@ async fn images_generations(
         // 构建上游请求：url_path + body（model 已用 override_model 替换）
         let (path, mut req_body) = media::build_image_request(image_api, &up_model, &ir);
         // 请求体 add/set 覆盖（不重写 model——Gemini 的 model 在 URL 中，OpenAI 已内建于 body）
-        upstream::rewrite_body(&mut req_body, None, overrides.as_ref());
+        upstream::rewrite_body(&mut req_body, None, overrides);
         let url = format!(
             "{}{}",
             crate::presets::media_base_url(upstream).trim_end_matches('/'),
@@ -4092,7 +4092,7 @@ async fn images_generations(
         if media::needs_async_header(image_api) {
             req_headers.insert("x-dashscope-async", "enable".parse().unwrap());
         }
-        upstream::apply_header_overrides(&mut req_headers, overrides.as_ref());
+        upstream::apply_header_overrides(&mut req_headers, overrides);
 
         // 客户端：no_proxy 并集（全局 + 所选代理）+ client_for（同 run_gateway 写法）
         let client = {
@@ -4443,7 +4443,7 @@ async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
     let snap = state.cache.snapshot();
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut data: Vec<serde_json::Value> = Vec::new();
-    for route in &snap.routes {
+    for route in snap.routes.iter() {
         // 只收集非通配 model_pattern + Key 白名单允许 + 对应上游 enabled
         let pattern = route.model_pattern.as_str();
         if pattern.is_empty() || pattern.contains('*') {
@@ -4642,31 +4642,35 @@ mod tests {
     /// compact 候选判定：codex 渠道或声明 openai_responses 协议的上游可服务。
     #[test]
     fn compact_capable_rules() {
-        let mk_up = |kind: &str, protocols: Vec<&str>| UpstreamRow {
-            id: Uuid::new_v4(),
-            name: "u".into(),
-            kind: kind.into(),
-            base_url: "http://localhost".into(),
-            api_key_plain: None,
-            oauth_plain: None,
-            balance_key_plain: None,
-            protocols: protocols.into_iter().map(str::to_string).collect(),
-            enabled: true,
-            timeout_ms: 300_000,
-            breaker_threshold: 5,
-            probe_model: None,
-            consecutive_failures: 0,
-            disabled_by: None,
-            cooldown_until: None,
-            use_proxy: false,
-            proxy_id: None,
-            extra: serde_json::json!({}),
-            model_sync: "manual".into(),
-            model_exclude: vec![],
-            models_cache: serde_json::json!([]),
-            models_fetched_at: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+        let mk_up = |kind: &str, protocols: Vec<&str>| {
+            UpstreamRow {
+                id: Uuid::new_v4(),
+                name: "u".into(),
+                kind: kind.into(),
+                base_url: "http://localhost".into(),
+                api_key_plain: None,
+                oauth_plain: None,
+                balance_key_plain: None,
+                protocols: protocols.into_iter().map(str::to_string).collect(),
+                enabled: true,
+                timeout_ms: 300_000,
+                breaker_threshold: 5,
+                probe_model: None,
+                consecutive_failures: 0,
+                disabled_by: None,
+                cooldown_until: None,
+                use_proxy: false,
+                proxy_id: None,
+                extra: serde_json::json!({}),
+                derived: Default::default(),
+                model_sync: "manual".into(),
+                model_exclude: vec![],
+                models_cache: serde_json::json!([]),
+                models_fetched_at: None,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            }
+            .with_derived()
         };
         assert!(compact_capable(&mk_up("codex", vec![])));
         assert!(compact_capable(&mk_up("openai", vec!["openai_responses"])));
@@ -4692,52 +4696,58 @@ mod tests {
     /// 粘性重排：pinned 在最优组 → 提首；跨组/不存在 → 不动。
     #[test]
     fn sticky_reorder_rules() {
-        let mk_route = |priority: i32| crate::entities::ModelRouteRow {
-            id: Uuid::new_v4(),
-            model_pattern: "m".into(),
-            upstream_id: Uuid::new_v4(),
-            override_model: None,
-            priority,
-            weight: 1,
-            enabled: true,
-            retries: 2,
-            retry_status_codes: vec![429],
-            lock_upstream: false,
-            sort_order: 0,
-            managed_by: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+        let mk_route = |priority: i32| {
+            Arc::new(crate::entities::ModelRouteRow {
+                id: Uuid::new_v4(),
+                model_pattern: "m".into(),
+                upstream_id: Uuid::new_v4(),
+                override_model: None,
+                priority,
+                weight: 1,
+                enabled: true,
+                retries: 2,
+                retry_status_codes: vec![429],
+                lock_upstream: false,
+                sort_order: 0,
+                managed_by: None,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            })
         };
-        let mk_up = |name: &str| UpstreamRow {
-            id: Uuid::new_v4(),
-            name: name.into(),
-            kind: "openai".into(),
-            base_url: "http://localhost".into(),
-            api_key_plain: None,
-            oauth_plain: None,
-            balance_key_plain: None,
-            protocols: vec!["openai_chat".into()],
-            enabled: true,
-            timeout_ms: 300_000,
-            breaker_threshold: 5,
-            probe_model: None,
-            consecutive_failures: 0,
-            disabled_by: None,
-            cooldown_until: None,
-            use_proxy: false,
-            proxy_id: None,
-            extra: serde_json::json!({}),
-            model_sync: "manual".into(),
-            model_exclude: vec![],
-            models_cache: serde_json::json!([]),
-            models_fetched_at: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+        let mk_up = |name: &str| {
+            UpstreamRow {
+                id: Uuid::new_v4(),
+                name: name.into(),
+                kind: "openai".into(),
+                base_url: "http://localhost".into(),
+                api_key_plain: None,
+                oauth_plain: None,
+                balance_key_plain: None,
+                protocols: vec!["openai_chat".into()],
+                enabled: true,
+                timeout_ms: 300_000,
+                breaker_threshold: 5,
+                probe_model: None,
+                consecutive_failures: 0,
+                disabled_by: None,
+                cooldown_until: None,
+                use_proxy: false,
+                proxy_id: None,
+                extra: serde_json::json!({}),
+                derived: Default::default(),
+                model_sync: "manual".into(),
+                model_exclude: vec![],
+                models_cache: serde_json::json!([]),
+                models_fetched_at: None,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            }
+            .with_derived()
         };
         let mk_attempt = |name: &str, priority: i32| Attempt {
             candidate: Candidate {
                 route: mk_route(priority),
-                upstream: mk_up(name),
+                upstream: Arc::new(mk_up(name)),
             },
             mode: Mode::Passthrough,
         };
@@ -4812,11 +4822,15 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
-        let mut snap = crate::cache::Snapshot::default();
+        let mut aliases = std::collections::HashMap::new();
         let on = mk("fast-gpt", "gpt-4o-mini", true);
-        snap.aliases.insert(on.alias.clone(), on);
+        aliases.insert(on.alias.clone(), Arc::new(on));
         let off = mk("off-alias", "gpt-4o", false);
-        snap.aliases.insert(off.alias.clone(), off);
+        aliases.insert(off.alias.clone(), Arc::new(off));
+        let snap = crate::cache::Snapshot {
+            aliases: Arc::new(aliases),
+            ..Default::default()
+        };
 
         // 命中启用别名 → 解析 + 保留入口名
         let (m, req) = resolve_alias(&snap, "fast-gpt");
@@ -4882,6 +4896,7 @@ mod tests {
             use_proxy: false,
             proxy_id: None,
             extra: json!({}),
+            derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
             models_cache: serde_json::json!([]),
@@ -4889,6 +4904,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }
+        .with_derived()
     }
 
     fn mk_route(
@@ -4920,8 +4936,8 @@ mod tests {
 
     fn cand(up: UpstreamRow, route: ModelRouteRow) -> Candidate {
         Candidate {
-            route,
-            upstream: up,
+            route: Arc::new(route),
+            upstream: Arc::new(up),
         }
     }
 
@@ -5320,6 +5336,7 @@ mod tests {
         // 只支持 gemini 时，openai 入口应转换为 gemini
         let mut up1 = make_upstream();
         up1.protocols = vec!["gemini".into()];
+        up1.rebuild_derived();
         assert_eq!(
             decide_mode(Protocol::OpenaiChat, &up1),
             Some(Mode::Convert(Protocol::Gemini))
@@ -5327,6 +5344,7 @@ mod tests {
         // 完全无支持协议 → None
         let mut up2 = make_upstream();
         up2.protocols = vec![];
+        up2.rebuild_derived();
         assert_eq!(decide_mode(Protocol::OpenaiChat, &up2), None);
     }
 
@@ -5335,6 +5353,7 @@ mod tests {
         let mut up = make_upstream();
         up.protocols = vec!["gemini".into(), "anthropic".into()];
         up.extra = json!({ "protocol_priority": ["anthropic", "gemini"] });
+        up.rebuild_derived();
         assert_eq!(
             decide_mode(Protocol::OpenaiChat, &up),
             Some(Mode::Convert(Protocol::Anthropic))
@@ -5386,6 +5405,7 @@ mod tests {
         let mut up = make_upstream();
         up.protocols = vec!["anthropic".into()];
         up.extra = json!({"params": {"mid_conversation_system": false}});
+        up.rebuild_derived();
         let body = json!({
             "model": "claude-opus-5-5",
             "system": "top",
@@ -5417,6 +5437,7 @@ mod tests {
         let mut up = make_upstream();
         up.protocols = vec!["anthropic".into()];
         up.extra = json!({"params": {"mid_conversation_system": false}});
+        up.rebuild_derived();
         let body = json!({
             "model": "gpt-6.2",
             "instructions": "request instruction",

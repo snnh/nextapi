@@ -754,7 +754,7 @@ pub async fn provision(
     // 写后刷新快照 + 审计
     state
         .cache
-        .reload(&state.db, &state.crypto)
+        .reload_upstreams(&state.db, &state.crypto)
         .await
         .map_err(ApiError::internal)?;
     auth_audit(state, admin, &name, preset, domain).await?;
@@ -893,6 +893,7 @@ mod tests {
             use_proxy: false,
             proxy_id: None,
             extra,
+            derived: Default::default(),
             model_sync: "manual".into(),
             model_exclude: vec![],
             models_cache: serde_json::json!([]),
@@ -900,6 +901,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
+        .with_derived()
     }
 
     #[test]
