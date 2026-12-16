@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -433,6 +433,8 @@ pub fn window_start(window: &str, tz: &str, now: DateTime<Utc>) -> DateTime<Utc>
 #[derive(Default)]
 pub struct QuotaCache {
     inner: Mutex<HashMap<Uuid, (bool, Instant)>>, // (是否超限, 判定时间)
+    /// 每 Key 单飞锁（Weak 引用，调用结束自动清理），避免缓存过期瞬间并发打 DB。
+    inflight: Mutex<HashMap<Uuid, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 impl QuotaCache {
@@ -462,6 +464,50 @@ impl QuotaCache {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&key_id);
+    }
+
+    fn key_lock(&self, key_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.inflight.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(lock) = map.get(&key_id).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        map.insert(key_id, Arc::downgrade(&lock));
+        if map.len() > 1024 {
+            map.retain(|_, w| w.strong_count() > 0);
+        }
+        lock
+    }
+}
+
+/// 带缓存的用量上限检查（带 per-key single-flight）：
+/// 返回 `Ok(true)` 表示超限；检查失败原样返回错误（由调用方按 fail-closed 语义处理）。
+pub async fn check_quota_cached(
+    cache: &QuotaCache,
+    pool: &PgPool,
+    key: &ApiKeyRow,
+    ttl_secs: u64,
+    billing_timezone: &str,
+    action: &str,
+) -> Result<bool, ApiError> {
+    if let Some(exceeded) = cache.get(key.id, ttl_secs) {
+        return Ok(exceeded);
+    }
+    let lock = cache.key_lock(key.id);
+    let _guard = lock.lock().await;
+    if let Some(exceeded) = cache.get(key.id, ttl_secs) {
+        return Ok(exceeded);
+    }
+    match check_quota(pool, key, billing_timezone, action).await {
+        Ok(()) => {
+            cache.put(key.id, false);
+            Ok(false)
+        }
+        Err(ApiError::RateLimited) => {
+            cache.put(key.id, true);
+            Ok(true)
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -493,6 +539,7 @@ mod tests {
             expires_at: None,
             created_at: Utc::now(),
             last_used_at: None,
+            prefix_shared: Default::default(),
         }
     }
 

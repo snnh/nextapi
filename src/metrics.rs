@@ -6,17 +6,24 @@ use prometheus_client::{
     metrics::{counter::Counter, family::Family, gauge::Gauge, histogram::Histogram},
     registry::Registry,
 };
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use crate::state::AppState;
 
+/// 空上游标签共享值（无上游阶段不打点分配）。
+pub fn empty_label() -> Arc<str> {
+    static EMPTY: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(|| Arc::from("")).clone()
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct RequestLabels {
-    /// 网关 Key 前 8 位前缀（不暴露完整 Key）
-    pub key_prefix: String,
+    /// 网关 Key 前 8 位前缀（不暴露完整 Key）；快照共享 Arc，构造标签零分配
+    pub key_prefix: Arc<str>,
     /// 上游名（空 = 未路由/鉴权失败等无上游阶段）
-    pub upstream: String,
-    pub protocol: String,
+    pub upstream: Arc<str>,
+    pub protocol: Cow<'static, str>,
 }
 
 pub struct Metrics {
@@ -107,12 +114,14 @@ impl Metrics {
             "gemini",
             "openai_image",
         ];
+        let key_prefix: Arc<str> = Arc::from(prefix);
         for up in std::iter::once("").chain(upstream_names.iter().map(String::as_str)) {
+            let upstream: Arc<str> = Arc::from(up);
             for protocol in PROTOCOLS {
                 self.remove_labels(&RequestLabels {
-                    key_prefix: prefix.to_string(),
-                    upstream: up.to_string(),
-                    protocol: protocol.to_string(),
+                    key_prefix: key_prefix.clone(),
+                    upstream: upstream.clone(),
+                    protocol: Cow::Borrowed(protocol),
                 });
             }
         }
@@ -127,12 +136,14 @@ impl Metrics {
             "gemini",
             "openai_image",
         ];
+        let upstream: Arc<str> = Arc::from(upstream_name);
         for prefix in key_prefixes {
+            let key_prefix: Arc<str> = Arc::from(prefix.as_str());
             for protocol in PROTOCOLS {
                 self.remove_labels(&RequestLabels {
-                    key_prefix: prefix.clone(),
-                    upstream: upstream_name.to_string(),
-                    protocol: protocol.to_string(),
+                    key_prefix: key_prefix.clone(),
+                    upstream: upstream.clone(),
+                    protocol: Cow::Borrowed(protocol),
                 });
             }
         }

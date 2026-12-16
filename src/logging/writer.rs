@@ -31,18 +31,11 @@ async fn flush(
     if batch.is_empty() {
         return;
     }
-    // billing_tz 与 fx_stale_max_minutes 每次从 hot 热读（run_writer 签名不变）。
-    let gw = hot.load().gateway.clone();
-    let billing_tz = gw.billing_timezone.clone();
-    let fx_stale_max_minutes = gw.fx_stale_max_minutes;
-    match insert_batch(
-        pool,
-        batch.as_mut_slice(),
-        &billing_tz,
-        fx_stale_max_minutes,
-    )
-    .await
-    {
+    // billing_tz 与 fx_stale_max_minutes 每次从 hot 热读（共享 Arc，不克隆整份 GatewayCfg）。
+    let hot_cfg = hot.load_full();
+    let billing_tz = hot_cfg.gateway.billing_timezone.as_str();
+    let fx_stale_max_minutes = hot_cfg.gateway.fx_stale_max_minutes;
+    match insert_batch(pool, batch.as_mut_slice(), billing_tz, fx_stale_max_minutes).await {
         Ok(_) => {
             batch.clear();
             *backoff = 1;

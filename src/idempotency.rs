@@ -47,47 +47,24 @@ pub fn validate_key(k: &str) -> Result<&str, &'static str> {
     Ok(k)
 }
 
-/// 请求指纹：body 递归规范化（对象键排序、紧凑序列化）后 sha256 hex。纯函数，供测试。
+/// 请求指纹：利用 serde_json::Value 的 Map 默认按 BTreeMap 排序（未启用 preserve_order），
+/// 直接按规范顺序流式序列化并喂给 SHA256，避免递归构造中间 String 与重复排序键。
 pub fn fingerprint(body: &Value) -> String {
-    let mut s = String::with_capacity(256);
-    canon(body, &mut s);
-    let mut h = Sha256::new();
-    h.update(s.as_bytes());
-    format!("{:x}", h.finalize())
-}
-
-/// 规范化序列化：对象键排序，数组保序（参数顺序语义不同视为不同请求）。
-fn canon(v: &Value, out: &mut String) {
-    match v {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&n.to_string()),
-        Value::String(s) => out.push_str(&serde_json::to_string(s).unwrap_or_default()),
-        Value::Array(a) => {
-            out.push('[');
-            for (i, x) in a.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                canon(x, out);
-            }
-            out.push(']');
+    use std::io::{self, Write};
+    struct ShaWriter(Sha256);
+    impl Write for ShaWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.update(buf);
+            Ok(buf.len())
         }
-        Value::Object(m) => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            out.push('{');
-            for (i, k) in keys.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(k).unwrap_or_default());
-                out.push(':');
-                canon(&m[*k], out);
-            }
-            out.push('}');
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
         }
     }
+    let mut w = ShaWriter(Sha256::new());
+    // Value 序列化到 io::Write 不会失败（除自定义 writer 错误）；失败时按空对象处理。
+    let _ = serde_json::to_writer(&mut w, body);
+    format!("{:x}", w.0.finalize())
 }
 
 /// 幂等登记：查有效记录 → 命中按状态分派；无记录则插入 processing

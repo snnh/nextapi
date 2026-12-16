@@ -30,9 +30,20 @@ pub struct ApiKeyRow {
     pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
+    /// 共享前缀字符串（快照加载时构建；指标标签复用，免每请求分配）
+    #[serde(skip)]
+    #[sqlx(default)]
+    pub prefix_shared: Arc<str>,
 }
 
 impl ApiKeyRow {
+    pub fn prefix_shared(&self) -> Arc<str> {
+        if !self.prefix_shared.is_empty() {
+            return self.prefix_shared.clone();
+        }
+        Arc::from(self.prefix.as_str())
+    }
+
     /// 模型白名单匹配（NULL/空 = 全部；支持 * 通配）。
     pub fn model_allowed(&self, model: &str) -> bool {
         match &self.models {
@@ -121,6 +132,7 @@ pub struct OverrideMap {
 /// 上游配置中每次请求都会读取的派生字段（加载快照时解析一次）。
 #[derive(Debug, Clone)]
 pub struct UpstreamDerived {
+    pub name_shared: Arc<str>,
     pub protocol_list: Vec<crate::protocol::ir::Protocol>,
     pub protocol_priority: Vec<crate::protocol::ir::Protocol>,
     pub protocol_base_urls: HashMap<crate::protocol::ir::Protocol, String>,
@@ -138,6 +150,7 @@ impl Default for UpstreamDerived {
     fn default() -> Self {
         use crate::protocol::ir::Protocol;
         Self {
+            name_shared: Arc::from(""),
             protocol_list: Vec::new(),
             protocol_priority: vec![
                 Protocol::OpenaiChat,
@@ -159,7 +172,7 @@ impl Default for UpstreamDerived {
 }
 
 impl UpstreamDerived {
-    fn build(extra: &serde_json::Value, protocols: &[String]) -> Self {
+    fn build(name: &str, extra: &serde_json::Value, protocols: &[String]) -> Self {
         use crate::protocol::ir::Protocol;
         let protocol_list: Vec<Protocol> =
             protocols.iter().filter_map(|p| p.parse().ok()).collect();
@@ -220,6 +233,7 @@ impl UpstreamDerived {
             .unwrap_or("/models")
             .to_string();
         Self {
+            name_shared: Arc::from(name),
             protocol_list,
             protocol_priority,
             protocol_base_urls,
@@ -244,7 +258,15 @@ impl UpstreamDerived {
 impl UpstreamRow {
     /// 加载/修改 extra 或 protocols 后重建派生缓存。
     pub fn rebuild_derived(&mut self) {
-        self.derived = Arc::new(UpstreamDerived::build(&self.extra, &self.protocols));
+        self.derived = Arc::new(UpstreamDerived::build(
+            &self.name,
+            &self.extra,
+            &self.protocols,
+        ));
+    }
+
+    pub fn name_shared(&self) -> Arc<str> {
+        self.derived.name_shared.clone()
     }
 
     /// 构造后一次性构建派生缓存（供测试构造器与快照加载使用）。

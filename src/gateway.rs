@@ -17,6 +17,7 @@ use bytes::Bytes;
 use futures::Stream;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -29,7 +30,7 @@ use crate::entities::{ApiKeyRow, ModelRouteRow, UpstreamRow};
 use crate::error::ApiError;
 use crate::limit;
 use crate::media::{self, ImageApi, ImageOutcome};
-use crate::metrics::RequestLabels;
+use crate::metrics::{empty_label, RequestLabels};
 use crate::protocol;
 use crate::protocol::ir::Protocol;
 use crate::protocol::server_tools;
@@ -1629,9 +1630,21 @@ fn entry_error(entry: Protocol, fail: &Fail) -> (u16, serde_json::Value) {
 
 fn metrics_labels(key: &ApiKeyRow, entry: Entry, upstream: &str) -> RequestLabels {
     RequestLabels {
-        key_prefix: key.prefix.clone(),
-        upstream: upstream.to_string(),
-        protocol: entry.protocol().as_str().to_string(),
+        key_prefix: key.prefix_shared(),
+        upstream: if upstream.is_empty() {
+            empty_label()
+        } else {
+            std::sync::Arc::from(upstream)
+        },
+        protocol: Cow::Borrowed(entry.protocol().as_str()),
+    }
+}
+
+fn metrics_labels_up(key: &ApiKeyRow, entry: Entry, upstream: &UpstreamRow) -> RequestLabels {
+    RequestLabels {
+        key_prefix: key.prefix_shared(),
+        upstream: upstream.name_shared(),
+        protocol: Cow::Borrowed(entry.protocol().as_str()),
     }
 }
 
@@ -1656,9 +1669,9 @@ fn record_fail_protocol(
     resp: Response,
 ) -> Response {
     let lbl = RequestLabels {
-        key_prefix: key.prefix.clone(),
-        upstream: String::new(),
-        protocol: protocol.as_str().to_string(),
+        key_prefix: key.prefix_shared(),
+        upstream: empty_label(),
+        protocol: Cow::Borrowed(protocol.as_str()),
     };
     record(&state.metrics, &lbl, start, true, resp)
 }
@@ -1867,40 +1880,27 @@ async fn run_gateway(
         .limiter
         .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
     {
-        let exceeded = match state
-            .quota_cache
-            .get(key.id, gateway_cfg.quota_check_cache_secs)
+        let exceeded = match limit::check_quota_cached(
+            &state.quota_cache,
+            &state.db,
+            &key,
+            gateway_cfg.quota_check_cache_secs,
+            &gateway_cfg.billing_timezone,
+            &gateway_cfg.quota_exceed_action,
+        )
+        .await
         {
-            Some(v) => v,
-            None => match limit::check_quota(
-                &state.db,
-                &key,
-                &gateway_cfg.billing_timezone,
-                &gateway_cfg.quota_exceed_action,
-            )
-            .await
-            {
-                Ok(()) => {
-                    state.quota_cache.put(key.id, false);
-                    false
-                }
-                Err(ApiError::RateLimited) => {
-                    state.quota_cache.put(key.id, true);
-                    true
-                }
-                // 查询失败（DB 抖动等）：block 模式要求 fail-closed，
-                // 不缓存否定结果，直接 503。
-                Err(e) => {
-                    log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
-                    return record_fail(
-                        &state,
-                        &key,
-                        entry,
-                        start,
-                        error_resp(entry_protocol, &request_id, 503, "配额检查失败，请稍后重试"),
-                    );
-                }
-            },
+            Ok(v) => v,
+            Err(e) => {
+                log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
+                return record_fail(
+                    &state,
+                    &key,
+                    entry,
+                    start,
+                    error_resp(entry_protocol, &request_id, 503, "配额检查失败，请稍后重试"),
+                );
+            }
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
@@ -2457,7 +2457,7 @@ async fn run_gateway(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels(&key, entry, &upstream.name);
+                    let lbl = metrics_labels_up(&key, entry, &upstream);
                     // 用上游原始 JSON 提取 usage；转换前后 usage 语义等价，取原始值最准。
                     let usage =
                         crate::upstream::usage::extract_json_usage(outbound.protocol, &json);
@@ -2558,7 +2558,7 @@ async fn run_gateway(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels(&key, entry, &upstream.name);
+                    let lbl = metrics_labels_up(&key, entry, &upstream);
                     let sbody = if matches!(outbound.mode, Mode::Convert(_)) {
                         Body::from_stream(upstream::sse_convert_stream(
                             src,
@@ -2912,38 +2912,27 @@ async fn openai_responses_compact(
         .limiter
         .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
     {
-        let exceeded = match state
-            .quota_cache
-            .get(key.id, gateway_cfg.quota_check_cache_secs)
+        let exceeded = match limit::check_quota_cached(
+            &state.quota_cache,
+            &state.db,
+            &key,
+            gateway_cfg.quota_check_cache_secs,
+            &gateway_cfg.billing_timezone,
+            &gateway_cfg.quota_exceed_action,
+        )
+        .await
         {
-            Some(v) => v,
-            None => match limit::check_quota(
-                &state.db,
-                &key,
-                &gateway_cfg.billing_timezone,
-                &gateway_cfg.quota_exceed_action,
-            )
-            .await
-            {
-                Ok(()) => {
-                    state.quota_cache.put(key.id, false);
-                    false
-                }
-                Err(ApiError::RateLimited) => {
-                    state.quota_cache.put(key.id, true);
-                    true
-                }
-                Err(e) => {
-                    log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
-                    return record_fail(
-                        &state,
-                        &key,
-                        entry,
-                        start,
-                        error_resp(entry_protocol, &request_id, 503, "配额检查失败，请稍后重试"),
-                    );
-                }
-            },
+            Ok(v) => v,
+            Err(e) => {
+                log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
+                return record_fail(
+                    &state,
+                    &key,
+                    entry,
+                    start,
+                    error_resp(entry_protocol, &request_id, 503, "配额检查失败，请稍后重试"),
+                );
+            }
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
@@ -3181,7 +3170,7 @@ async fn openai_responses_compact(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels(&key, entry, &upstream.name);
+                    let lbl = metrics_labels_up(&key, entry, &upstream);
                     let usage = crate::upstream::usage::extract_json_usage(entry_protocol, &json);
                     // 回写网关模型名（与主链路透传一致）
                     let mut out = json;
@@ -3236,7 +3225,7 @@ async fn openai_responses_compact(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels(&key, entry, &upstream.name);
+                    let lbl = metrics_labels_up(&key, entry, &upstream);
                     let sbody =
                         Body::from_stream(upstream::sse_passthrough_stream(src, model.clone()));
                     let mut ev = tmpl.clone();
@@ -3366,9 +3355,21 @@ fn image_api_name(api: ImageApi) -> &'static str {
 /// 图片请求的指标标签：protocol 维度用 "openai_image"（无 token 语义，不打 gateway_tokens）。
 fn image_metrics_labels(key: &ApiKeyRow, upstream: &str) -> RequestLabels {
     RequestLabels {
-        key_prefix: key.prefix.clone(),
-        upstream: upstream.to_string(),
-        protocol: "openai_image".to_string(),
+        key_prefix: key.prefix_shared(),
+        upstream: if upstream.is_empty() {
+            empty_label()
+        } else {
+            std::sync::Arc::from(upstream)
+        },
+        protocol: Cow::Borrowed("openai_image"),
+    }
+}
+
+fn image_metrics_labels_up(key: &ApiKeyRow, upstream: &UpstreamRow) -> RequestLabels {
+    RequestLabels {
+        key_prefix: key.prefix_shared(),
+        upstream: upstream.name_shared(),
+        protocol: Cow::Borrowed("openai_image"),
     }
 }
 
@@ -3693,39 +3694,28 @@ async fn upstream_passthrough(
         .limiter
         .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
     {
-        let exceeded = match state
-            .quota_cache
-            .get(key.id, gateway_cfg.quota_check_cache_secs)
+        let exceeded = match limit::check_quota_cached(
+            &state.quota_cache,
+            &state.db,
+            &key,
+            gateway_cfg.quota_check_cache_secs,
+            &gateway_cfg.billing_timezone,
+            &gateway_cfg.quota_exceed_action,
+        )
+        .await
         {
-            Some(v) => v,
-            None => match limit::check_quota(
-                &state.db,
-                &key,
-                &gateway_cfg.billing_timezone,
-                &gateway_cfg.quota_exceed_action,
-            )
-            .await
-            {
-                Ok(()) => {
-                    state.quota_cache.put(key.id, false);
-                    false
-                }
-                Err(ApiError::RateLimited) => {
-                    state.quota_cache.put(key.id, true);
-                    true
-                }
-                Err(e) => {
-                    let msg = format!("配额检查失败: {e}");
-                    log_fail(&state, &tmpl, start, 503, &msg, 0);
-                    return record_fail_protocol(
-                        &state,
-                        &key,
-                        protocol,
-                        start,
-                        error_resp(protocol, &request_id, 503, "配额检查失败，请稍后重试"),
-                    );
-                }
-            },
+            Ok(v) => v,
+            Err(e) => {
+                let msg = format!("配额检查失败: {e}");
+                log_fail(&state, &tmpl, start, 503, &msg, 0);
+                return record_fail_protocol(
+                    &state,
+                    &key,
+                    protocol,
+                    start,
+                    error_resp(protocol, &request_id, 503, "配额检查失败，请稍后重试"),
+                );
+            }
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
@@ -3837,7 +3827,7 @@ async fn upstream_passthrough(
         }
     };
     let entry = entry_for_protocol(protocol);
-    let lbl = metrics_labels(&key, entry, &upstream.name);
+    let lbl = metrics_labels_up(&key, entry, &upstream);
     let exec_res = exec_http(
         &client,
         &url,
@@ -4105,46 +4095,33 @@ async fn images_generations(
         .limiter
         .rpm_status(&key, gateway_cfg.default_rate_limit_rpm);
     {
-        let exceeded = match state
-            .quota_cache
-            .get(key.id, gateway_cfg.quota_check_cache_secs)
+        let exceeded = match limit::check_quota_cached(
+            &state.quota_cache,
+            &state.db,
+            &key,
+            gateway_cfg.quota_check_cache_secs,
+            &gateway_cfg.billing_timezone,
+            &gateway_cfg.quota_exceed_action,
+        )
+        .await
         {
-            Some(v) => v,
-            None => match limit::check_quota(
-                &state.db,
-                &key,
-                &gateway_cfg.billing_timezone,
-                &gateway_cfg.quota_exceed_action,
-            )
-            .await
-            {
-                Ok(()) => {
-                    state.quota_cache.put(key.id, false);
-                    false
-                }
-                Err(ApiError::RateLimited) => {
-                    state.quota_cache.put(key.id, true);
-                    true
-                }
-                // 查询失败（DB 抖动等）：block 模式要求 fail-closed，
-                // 不缓存否定结果，直接 503。
-                Err(e) => {
-                    log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
-                    let lbl = image_metrics_labels(&key, "");
-                    return record(
-                        &state.metrics,
-                        &lbl,
-                        start,
-                        true,
-                        error_resp(
-                            Protocol::OpenaiChat,
-                            &request_id,
-                            503,
-                            "配额检查失败，请稍后重试",
-                        ),
-                    );
-                }
-            },
+            Ok(v) => v,
+            Err(e) => {
+                log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
+                let lbl = image_metrics_labels(&key, "");
+                return record(
+                    &state.metrics,
+                    &lbl,
+                    start,
+                    true,
+                    error_resp(
+                        Protocol::OpenaiChat,
+                        &request_id,
+                        503,
+                        "配额检查失败，请稍后重试",
+                    ),
+                );
+            }
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
@@ -4445,7 +4422,7 @@ async fn images_generations(
                                 }
                             }
                             state.log_sink.log(ev);
-                            let lbl = image_metrics_labels(&key, &upstream.name);
+                            let lbl = image_metrics_labels_up(&key, &upstream);
                             let mut resp = json_rsp(StatusCode::OK, &request_id, None, body_json);
                             add_ratelimit_headers(&mut resp, rl_status);
                             return record(&state.metrics, &lbl, start, false, resp);
@@ -4537,7 +4514,7 @@ async fn images_generations(
                                 }
                             }
                             state.log_sink.log(ev);
-                            let lbl = image_metrics_labels(&key, &upstream.name);
+                            let lbl = image_metrics_labels_up(&key, &upstream);
                             let mut resp =
                                 json_rsp(StatusCode::ACCEPTED, &request_id, None, body_json);
                             add_ratelimit_headers(&mut resp, rl_status);
@@ -5794,6 +5771,7 @@ mod tests {
             expires_at: None,
             created_at: Utc::now(),
             last_used_at: None,
+            prefix_shared: Default::default(),
         }
     }
 

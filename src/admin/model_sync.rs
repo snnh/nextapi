@@ -270,24 +270,29 @@ pub async fn sync_auto(
     let mut kept = 0usize;
 
     let mut tx = state.db.begin().await?;
-    // 1) 删除不再需要的托管路由
+    // 1) 删除不再需要的托管路由（批量 id 删除）
+    let mut delete_ids: Vec<Uuid> = Vec::new();
     for r in own
         .iter()
         .filter(|r| r.managed_by.as_deref() == Some("auto"))
     {
         if !desired_set.contains(r.model_pattern.as_str()) {
-            sqlx::query("DELETE FROM model_routes WHERE id=$1")
-                .bind(r.id)
-                .execute(&mut *tx)
-                .await?;
+            delete_ids.push(r.id);
             removed.push(r.model_pattern.clone());
         } else {
             kept += 1;
         }
     }
-    // 2) 新建缺失的托管路由（冲突跳过）
+    if !delete_ids.is_empty() {
+        sqlx::query("DELETE FROM model_routes WHERE id = ANY($1)")
+            .bind(&delete_ids)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // 2) 新建缺失的托管路由（冲突跳过；UNNEST 单条语句批量写入）
     let own_patterns: std::collections::HashSet<&str> =
         own.iter().map(|r| r.model_pattern.as_str()).collect();
+    let mut insert_models: Vec<String> = Vec::new();
     for m in &desired {
         if own_patterns.contains(m.as_str()) {
             continue; // 本上游已有（含托管保留项）
@@ -296,17 +301,21 @@ pub async fn sync_auto(
             skipped.push((*m).clone());
             continue;
         }
+        insert_models.push((*m).clone());
+        added.push((*m).clone());
+    }
+    if !insert_models.is_empty() {
         sqlx::query(
             "INSERT INTO model_routes \
              (model_pattern, upstream_id, priority, weight, enabled, retries, retry_status_codes, \
               lock_upstream, sort_order, managed_by) \
-             VALUES ($1,$2,10,1,TRUE,2,'{429,500,502,503,504}',FALSE,0,'auto')",
+             SELECT m, $2, 10, 1, TRUE, 2, '{429,500,502,503,504}', FALSE, 0, 'auto' \
+             FROM UNNEST($1::text[]) AS m",
         )
-        .bind(*m)
+        .bind(&insert_models)
         .bind(up_id)
         .execute(&mut *tx)
         .await?;
-        added.push((*m).clone());
     }
     // 3) 回写模型缓存
     let cache_json = serde_json::to_value(&fetched).unwrap_or_default();
@@ -483,25 +492,29 @@ async fn add_manual_routes(
             .await?;
     let existing: std::collections::HashSet<String> = existing.into_iter().collect();
 
-    let mut added: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
-    let mut tx = state.db.begin().await?;
+    let mut to_add: Vec<String> = Vec::new();
     for m in &body.models {
         if existing.contains(m) {
             skipped.push(m.clone());
             continue;
         }
+        to_add.push(m.clone());
+    }
+    let added = to_add.clone();
+    let mut tx = state.db.begin().await?;
+    if !to_add.is_empty() {
         sqlx::query(
             "INSERT INTO model_routes \
              (model_pattern, upstream_id, priority, weight, enabled, retries, retry_status_codes, \
               lock_upstream, sort_order) \
-             VALUES ($1,$2,10,1,TRUE,2,'{429,500,502,503,504}',FALSE,0)",
+             SELECT m, $2, 10, 1, TRUE, 2, '{429,500,502,503,504}', FALSE, 0 \
+             FROM UNNEST($1::text[]) AS m",
         )
-        .bind(m)
+        .bind(&to_add)
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        added.push(m.clone());
     }
     tx.commit().await?;
 

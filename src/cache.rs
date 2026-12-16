@@ -92,17 +92,16 @@ impl EntityCache {
     /// 从 DB 全量加载并原子替换快照（api_key/代理密码在此解密进内存）。
     pub async fn reload(&self, pool: &PgPool, crypto: &Crypto) -> anyhow::Result<()> {
         let (api_keys, (upstreams, upstream_ids), routes, aliases, proxies) = tokio::try_join!(
-            load_api_keys(pool),
-            load_upstreams(pool, crypto),
-            load_routes(pool),
-            load_aliases(pool),
-            load_proxies(pool, crypto),
+            retry_load(|| load_api_keys(pool)),
+            retry_load(|| load_upstreams(pool, crypto)),
+            retry_load(|| load_routes(pool)),
+            retry_load(|| load_aliases(pool)),
+            retry_load(|| load_proxies(pool, crypto)),
         )?;
         self.update_with(move |snap| {
             snap.api_keys = Arc::new(api_keys);
             snap.upstreams = Arc::new(upstreams);
             snap.upstream_ids = Arc::new(upstream_ids);
-            snap.route_index = Arc::new(RouteIndex::build(&routes));
             snap.route_index = Arc::new(RouteIndex::build(&routes));
             snap.routes = Arc::new(routes);
             snap.aliases = Arc::new(aliases);
@@ -113,14 +112,14 @@ impl EntityCache {
 
     /// 仅刷新 API Key 表（Key 增删改/轮换）。
     pub async fn reload_keys(&self, pool: &PgPool) -> anyhow::Result<()> {
-        let api_keys = load_api_keys(pool).await?;
+        let api_keys = retry_load(|| load_api_keys(pool)).await?;
         self.update_with(move |snap| snap.api_keys = Arc::new(api_keys));
         Ok(())
     }
 
     /// 仅刷新上游表（含 name → id 索引）。
     pub async fn reload_upstreams(&self, pool: &PgPool, crypto: &Crypto) -> anyhow::Result<()> {
-        let (upstreams, upstream_ids) = load_upstreams(pool, crypto).await?;
+        let (upstreams, upstream_ids) = retry_load(|| load_upstreams(pool, crypto)).await?;
         self.update_with(move |snap| {
             snap.upstreams = Arc::new(upstreams);
             snap.upstream_ids = Arc::new(upstream_ids);
@@ -130,7 +129,7 @@ impl EntityCache {
 
     /// 仅刷新路由表。
     pub async fn reload_routes(&self, pool: &PgPool) -> anyhow::Result<()> {
-        let routes = load_routes(pool).await?;
+        let routes = retry_load(|| load_routes(pool)).await?;
         let index = RouteIndex::build(&routes);
         self.update_with(move |snap| {
             snap.routes = Arc::new(routes);
@@ -145,8 +144,10 @@ impl EntityCache {
         pool: &PgPool,
         crypto: &Crypto,
     ) -> anyhow::Result<()> {
-        let ((upstreams, upstream_ids), routes) =
-            tokio::try_join!(load_upstreams(pool, crypto), load_routes(pool))?;
+        let ((upstreams, upstream_ids), routes) = tokio::try_join!(
+            retry_load(|| load_upstreams(pool, crypto)),
+            retry_load(|| load_routes(pool))
+        )?;
         let index = RouteIndex::build(&routes);
         self.update_with(move |snap| {
             snap.upstreams = Arc::new(upstreams);
@@ -159,14 +160,14 @@ impl EntityCache {
 
     /// 仅刷新别名表。
     pub async fn reload_aliases(&self, pool: &PgPool) -> anyhow::Result<()> {
-        let aliases = load_aliases(pool).await?;
+        let aliases = retry_load(|| load_aliases(pool)).await?;
         self.update_with(move |snap| snap.aliases = Arc::new(aliases));
         Ok(())
     }
 
     /// 仅刷新代理配置表（密码重新解密）。
     pub async fn reload_proxies(&self, pool: &PgPool, crypto: &Crypto) -> anyhow::Result<()> {
-        let proxies = load_proxies(pool, crypto).await?;
+        let proxies = retry_load(|| load_proxies(pool, crypto)).await?;
         self.update_with(move |snap| snap.proxies = Arc::new(proxies));
         Ok(())
     }
@@ -178,7 +179,27 @@ impl Default for EntityCache {
     }
 }
 
-async fn load_api_keys(pool: &PgPool) -> anyhow::Result<HashMap<String, Arc<ApiKeyRow>>> {
+async fn retry_load<T, F, Fut>(mut f: F) -> Result<T, sqlx::Error>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, sqlx::Error>>,
+{
+    let mut attempt = 0u32;
+    loop {
+        match f().await {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                attempt += 1;
+                if attempt >= 3 {
+                    return Err(e);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100 * attempt as u64)).await;
+            }
+        }
+    }
+}
+
+async fn load_api_keys(pool: &PgPool) -> Result<HashMap<String, Arc<ApiKeyRow>>, sqlx::Error> {
     let api_keys: Vec<ApiKeyRow> = sqlx::query_as::<_, ApiKeyRow>(
         "SELECT id, name, key_hash, prefix, enabled, models, rpm, tpm, quota_limit, \
          quota_unit, quota_window, allow_upstream_passthrough, passthrough_upstreams, \
@@ -188,7 +209,8 @@ async fn load_api_keys(pool: &PgPool) -> anyhow::Result<HashMap<String, Arc<ApiK
     .fetch_all(pool)
     .await?;
     let mut out = HashMap::with_capacity(api_keys.len());
-    for k in api_keys {
+    for mut k in api_keys {
+        k.prefix_shared = Arc::from(k.prefix.as_str());
         out.insert(k.key_hash.clone(), Arc::new(k));
     }
     Ok(out)
@@ -197,7 +219,7 @@ async fn load_api_keys(pool: &PgPool) -> anyhow::Result<HashMap<String, Arc<ApiK
 async fn load_upstreams(
     pool: &PgPool,
     crypto: &Crypto,
-) -> anyhow::Result<(HashMap<Uuid, Arc<UpstreamRow>>, HashMap<String, Uuid>)> {
+) -> Result<(HashMap<Uuid, Arc<UpstreamRow>>, HashMap<String, Uuid>), sqlx::Error> {
     let upstream_rows: Vec<UpstreamDbRow> = sqlx::query_as::<_, UpstreamDbRow>(
         "SELECT id, name, kind, base_url, api_key_enc, protocols, enabled, timeout_ms, \
          breaker_threshold, probe_model, consecutive_failures, disabled_by, cooldown_until, \
@@ -216,7 +238,7 @@ async fn load_upstreams(
     Ok((upstreams, upstream_ids))
 }
 
-async fn load_routes(pool: &PgPool) -> anyhow::Result<Vec<Arc<ModelRouteRow>>> {
+async fn load_routes(pool: &PgPool) -> Result<Vec<Arc<ModelRouteRow>>, sqlx::Error> {
     let routes: Vec<ModelRouteRow> = sqlx::query_as::<_, ModelRouteRow>(
         "SELECT id, model_pattern, upstream_id, override_model, priority, weight, enabled, \
          retries, retry_status_codes, lock_upstream, sort_order, managed_by, \
@@ -227,7 +249,7 @@ async fn load_routes(pool: &PgPool) -> anyhow::Result<Vec<Arc<ModelRouteRow>>> {
     Ok(routes.into_iter().map(Arc::new).collect())
 }
 
-async fn load_aliases(pool: &PgPool) -> anyhow::Result<HashMap<String, Arc<ModelAliasRow>>> {
+async fn load_aliases(pool: &PgPool) -> Result<HashMap<String, Arc<ModelAliasRow>>, sqlx::Error> {
     let aliases: Vec<ModelAliasRow> = sqlx::query_as::<_, ModelAliasRow>(
         "SELECT id, alias, model, enabled, created_at, updated_at FROM model_aliases",
     )
@@ -243,7 +265,7 @@ async fn load_aliases(pool: &PgPool) -> anyhow::Result<HashMap<String, Arc<Model
 async fn load_proxies(
     pool: &PgPool,
     crypto: &Crypto,
-) -> anyhow::Result<HashMap<Uuid, Arc<ProxyRow>>> {
+) -> Result<HashMap<Uuid, Arc<ProxyRow>>, sqlx::Error> {
     let proxy_rows: Vec<ProxyDbRow> = sqlx::query_as::<_, ProxyDbRow>(
         "SELECT id, name, kind, host, port, username, password_enc, no_proxy, enabled \
          FROM proxy_configs",

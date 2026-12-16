@@ -152,34 +152,77 @@ fn finalize_outcome(status: &str) -> TaskOutcome {
 // ---------------------------------------------------------------------------
 
 /// 单轮轮询：SELECT pending/processing 图片任务 → 逐个处理（单项失败 warn 继续下一项）。
+/// 按 (updated_at, id) keyset 分批（每轮最多 5 批），并用本轮数据库截止时间避免同轮
+/// 被 touch/推进 updated_at 的任务在后续批次重复命中。
 async fn poll_once(
     state: &AppState,
     max_age_hours: u64,
     billing_tz: &str,
     fx_stale: u64,
 ) -> ApiResult<()> {
-    let tasks = sqlx::query_as::<_, MediaTaskRow>(
-        "SELECT * FROM media_tasks \
-         WHERE media_type='image' AND status IN ('pending','processing') \
-         ORDER BY updated_at, created_at LIMIT 100",
-    )
-    .fetch_all(&state.db)
-    .await?;
+    let cutoff: DateTime<Utc> = sqlx::query_scalar("SELECT now()")
+        .fetch_one(&state.db)
+        .await?;
     let snap = state.cache.snapshot();
-    // 有界并发，避免单个慢上游把整轮 LIMIT 100 串行拖死。
-    futures::stream::iter(tasks)
-        .for_each_concurrent(Some(8), |task| {
-            let snap = &snap;
-            async move {
-                if let Err(e) =
-                    process_task(state, &task, snap, max_age_hours, billing_tz, fx_stale).await
-                {
-                    tracing::warn!("处理媒体任务失败 {task_id}: {e}", task_id = task.id);
-                    let _ = touch_task(state, task.id).await;
+    let hot = state.hot.load_full();
+    let default_proxy_id = hot.proxy.default_proxy_id.as_str();
+    let global_no_proxy = hot.proxy.no_proxy.as_slice();
+    let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;
+    for _ in 0..5 {
+        let tasks = if let Some((cts, cid)) = cursor {
+            sqlx::query_as::<_, MediaTaskRow>(
+                "SELECT * FROM media_tasks \
+                 WHERE media_type='image' AND status IN ('pending','processing') \
+                   AND updated_at <= $1 AND (updated_at, id) > ($2, $3) \
+                 ORDER BY updated_at, id LIMIT 100",
+            )
+            .bind(cutoff)
+            .bind(cts)
+            .bind(cid)
+            .fetch_all(&state.db)
+            .await?
+        } else {
+            sqlx::query_as::<_, MediaTaskRow>(
+                "SELECT * FROM media_tasks \
+                 WHERE media_type='image' AND status IN ('pending','processing') \
+                   AND updated_at <= $1 \
+                 ORDER BY updated_at, id LIMIT 100",
+            )
+            .bind(cutoff)
+            .fetch_all(&state.db)
+            .await?
+        };
+        let batch_len = tasks.len();
+        if batch_len == 0 {
+            break;
+        }
+        cursor = tasks.last().map(|t| (t.updated_at, t.id));
+        futures::stream::iter(tasks)
+            .for_each_concurrent(Some(8), |task| {
+                let snap = &snap;
+                async move {
+                    if let Err(e) = process_task(
+                        state,
+                        &task,
+                        snap,
+                        max_age_hours,
+                        billing_tz,
+                        fx_stale,
+                        default_proxy_id,
+                        global_no_proxy,
+                    )
+                    .await
+                    {
+                        tracing::warn!("处理媒体任务失败 {task_id}: {e}", task_id = task.id);
+                        let _ = touch_task(state, task.id).await;
+                    }
                 }
-            }
-        })
-        .await;
+            })
+            .await;
+        if batch_len < 100 {
+            break;
+        }
+    }
     Ok(())
 }
 
@@ -193,6 +236,7 @@ async fn touch_task(state: &AppState, task_id: Uuid) -> ApiResult<()> {
 }
 
 /// 处理单个媒体任务。返回 Err 表示该单项失败（调用方 warn 后继续下一项）。
+#[allow(clippy::too_many_arguments)]
 async fn process_task(
     state: &AppState,
     task: &MediaTaskRow,
@@ -200,6 +244,8 @@ async fn process_task(
     max_age_hours: u64,
     billing_tz: &str,
     fx_stale: u64,
+    default_proxy_id: &str,
+    global_no_proxy: &[String],
 ) -> ApiResult<()> {
     let now = Utc::now();
 
@@ -249,29 +295,22 @@ async fn process_task(
 
     // 客户端按代理矩阵选择（参照 run_gateway：use_proxy=true 且 proxy_id 空跟随 default_proxy_id，
     // no_proxy 并集命中直连；未配置直连）。
-    let (default_proxy_id, global_no_proxy) = {
-        let hot = state.hot.load();
-        (
-            hot.proxy.default_proxy_id.clone(),
-            hot.proxy.no_proxy.clone(),
-        )
-    };
-    let mut lists: Vec<Vec<String>> = vec![global_no_proxy];
+    let mut lists: Vec<&[String]> = vec![global_no_proxy];
     let eff_proxy_id = if up.use_proxy {
         up.proxy_id
-            .or_else(|| Uuid::parse_str(&default_proxy_id).ok())
+            .or_else(|| Uuid::parse_str(default_proxy_id).ok())
     } else {
         None
     };
     if let Some(pid) = eff_proxy_id {
         if let Some(p) = snap.proxies.get(&pid) {
-            lists.push(p.no_proxy.clone());
+            lists.push(p.no_proxy.as_slice());
         }
     }
     let client = if up.use_proxy && crate::upstream::no_proxy_match(&lists, &up.base_url) {
         state.client_pools.direct_client()
     } else {
-        state.client_pools.client_for(up, snap, &default_proxy_id)
+        state.client_pools.client_for(up, snap, default_proxy_id)
     };
 
     // 查询上游任务状态（失败 → warn 后留待下轮，不改动任务状态）。
