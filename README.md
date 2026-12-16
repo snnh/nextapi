@@ -63,11 +63,12 @@ NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+
 **上游与账单**
 - **渠道接入**：内置 18 个供应商预设，含百炼、千帆、火山、智谱、Kimi、MiniMax（含 Token Plan）、OpenRouter 等；支持 Codex OAuth（粘贴 `~/.codex/auth.json`，过期自动刷新）；支持拉取上游模型列表自动生成路由。
 - **上游余额查询**：只读查看 DeepSeek、Kimi、OpenRouter、Zenmux、智谱 GLM、MiniMax Token Plan、OpenAI billing 兼容接口，以及阿里云百炼（含 Token Plan）、百度千帆（云账户余额，Token Plan 个人版额度无公开 API）、腾讯云 TokenHub（含 Token Plan）、火山方舟的余额/套餐，也支持自定义 HTTP 端点，详见 [`docs/upstream-balance.md`](./docs/upstream-balance.md)。
-- **日志与计价**：支持分时段、分上下文长度阶梯计价，CNY / USD 双币种（汇率可手动改或从 ECB / Frankfurter 拉取），价格表可导入导出 JSON / XML；日志按 30 天分区存 PostgreSQL，不自动删，空间不够时在后台手动删旧分区。
+- **日志与计价**：支持分时段、分上下文长度阶梯计价，CNY / USD 双币种（汇率可手动改或从 ECB / Frankfurter 拉取），价格表可导入导出 JSON / XML；日志按 30 天分区存 PostgreSQL，不自动删，空间不够时在后台手动删旧分区；日志「连续浏览」单次最多加载 500 条，更大范围请用 CSV 导出。
 
 **安全与运维**
 - **Key 与限流**：网关 Key 按 SHA-256 存库，可单独限制 RPM、TPM、Token 和金额上限（TPM 为 60 秒近似滑窗：按 `max_tokens` 预占、实际 usage 回填）；后台登录支持防爆破限速、HttpOnly Cookie 和 TOTP 二次验证。
 - **可观测**：带管理员 JWT 鉴权的 Prometheus `/metrics`、审计日志、日志 CSV 导出、按 Key 临时开启的脱敏抓包调试。
+- **请求体与传输安全**：网关请求体遵循 `gateway.max_body_mb`（默认 100 MiB），管理接口 `/api/*` 独立限制 8 MiB；Codex WebSocket 仅允许 `wss://` 且握手前校验出站目标，配置代理时自动回落 HTTP。
 
 ## 部署
 
@@ -171,6 +172,7 @@ curl http://localhost:3220/v1beta/models/gemini-1.5-pro:generateContent \
 
 - **运行参数（`hot`）**：支持文件热重载；在后台 UI 里改过的项以后台为准，不会被文件覆盖。
 - **启动参数（`server.*`、`database.url`）**：需重启生效，优先级 `环境变量 > UI > YAML`。
+- **启动类运行参数（`gateway.max_body_mb`、`gateway.log_async`、`gateway.log_queue_capacity`、`gateway.log_wal_dir`、`gateway.log_wal_file_max_mb`、`gateway.log_partition_days`）**：虽位于 `hot` 配置，但只在进程启动阶段固化生效；后台会标注「需重启」，优先级 `UI > YAML`。
 - **种子数据（`seed`）**：`admin` / `proxies` / `fx_rates` 只在空库首次启动时导入，之后全以后台为准；上游、路由与价格在后台维护。
 - **`NEXTAPI_SECRET_KEY`**：只认环境变量。
 

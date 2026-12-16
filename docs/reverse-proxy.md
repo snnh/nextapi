@@ -46,8 +46,9 @@ server {
     ssl_certificate     /etc/nginx/ssl/nextapi.example.com.cer;
     ssl_certificate_key /etc/nginx/ssl/nextapi.example.com.key;
 
-    # 必须与 NextAPI 请求体上限一致（后端 DefaultBodyLimit = 100 MiB）。
-    # 小于后端上限的代理会提前拒绝本来可服务的大请求（如多图 base64）。
+    # 必须不小于 NextAPI 网关请求体上限（gateway.max_body_mb，默认 100 MiB）。
+    # 小于后端上限的代理会提前拒绝本来可服务的大请求（如多图 base64）；
+    # 管理接口 /api/* 后端另有独立 8 MiB 上限。
     client_max_body_size 100m;
 
     location / {
@@ -93,7 +94,7 @@ nginx -s reload
 |---|---|---|
 | SSE 不被缓冲 | `proxy_buffering off` + `X-Accel-Buffering: no` | Nginx 对未缓冲完的响应默认缓冲 4k，会让首 token/增量帧「攒批」发送。代理层关缓冲之外，**M15 起 NextAPI 对每个流式/SSE 响应自动写 `X-Accel-Buffering: no`**：Nginx 读到上游该头会**按单个响应**关闭缓冲，即使某个 location 忘了 `proxy_buffering off` 也有兜底。普通 JSON 响应不写此头，可正常缓冲。注意：这类 `X-Accel-*` 控制头被 Nginx 消费后不会再转发给客户端，如需让更下游的 CDN/代理也关缓冲，用 §2.1 里的 `add_header X-Accel-Buffering no always;`。 |
 | SSE 需要分块 | `proxy_http_version 1.1` | `text/event-stream` 走 chunked 编码，代理与上游必须用 HTTP/1.1（默认 1.0 无 chunked）。 |
-| 大请求体不被提前拒绝 | `client_max_body_size 100m` | 与后端 `DefaultBodyLimit`（100 MiB）对齐。NextAPI 图片端点会收多图 base64，代理上限过小会先于后端返回 413。 |
+| 大请求体不被提前拒绝 | `client_max_body_size 100m` | 与后端网关请求体上限（`gateway.max_body_mb`，默认 100 MiB）对齐；管理接口 `/api/*` 后端独立限制 8 MiB。NextAPI 图片端点会收多图 base64，代理上限过小会先于后端返回 413。 |
 | 大请求体不整包等待 | `proxy_request_buffering off` | 默认 Nginx 收满请求体（可写临时文件）才转发；关掉后边收边转，减少 TTFB 与磁盘 IO。 |
 | 长请求不被断开 | `proxy_read_timeout` / `proxy_send_timeout` | 这是**空闲超时**不是总时长，但默认 60s 会掐断流式首 token 前的等待与长流。后端 `gateway.stream_timeout_secs` 默认 600s（`0`=不限），代理两个超时应设更大（示例 660s）。非流式走 `gateway.default_timeout_secs`（默认 300s）与上游 `timeout_ms`。 |
 | 连接复用 | `proxy_set_header Connection ""` | 避免把客户端的 `Connection: close/keep-alive` 透传给上游，配合 `proxy_http_version 1.1` 让上游连接被 Nginx keep-alive 复用。 |
@@ -223,7 +224,7 @@ server:
 
 ### 6.4 运维护栏
 
-- `client_max_body_size` 不得小于 100 MiB（后端上限）；代理侧更大无意义，后端仍会 413。
+- `client_max_body_size` 不得小于网关上限（默认 100 MiB）；代理侧更大无意义，后端仍会 413。管理接口 `/api/*` 后端统一限制 8 MiB。
 - 代理超时必须大于 `gateway.stream_timeout_secs` / 上游 `timeout_ms`，否则长流被代理先断。
 - 不要把静态缓存、CDN 缓存套在 `/v1/*`、`/api/*` 上（动态 + 计费数据）。
 - 反代必须传递 `X-Forwarded-Proto`（HTTPS 时值为 `https`），否则后端不会下发 HSTS；
