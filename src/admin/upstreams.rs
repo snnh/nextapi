@@ -794,6 +794,14 @@ async fn delete_upstream(
 
     // 清理熔断状态（删除上游后不再保留冷却/半开残留）
     state.breaker.reset(id);
+    // 清理该上游对应的 Prometheus 标签序列（快照在 reload 前仍保留旧名称/Key 列表）
+    {
+        let snap = state.cache.snapshot();
+        if let Some(up) = snap.upstreams.get(&id) {
+            let prefixes: Vec<String> = snap.api_keys.values().map(|k| k.prefix.clone()).collect();
+            state.metrics.remove_upstream(&up.name, &prefixes);
+        }
+    }
 
     state
         .cache

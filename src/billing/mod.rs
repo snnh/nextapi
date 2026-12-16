@@ -259,20 +259,40 @@ fn segment_matches(seg: &Segment, ctx: i64, weekday: &str, minutes: i32) -> bool
     true
 }
 
+/// 规则 id → 预解析分段（同一批事件共享，避免每条事件重复解析 JSONB）。
+type SegmentCache = HashMap<Uuid, Option<Vec<Segment>>>;
+
+fn parse_rule_segments(rule: &PriceRuleRow) -> Option<Vec<Segment>> {
+    let seg_json = rule.segments.as_ref()?;
+    let segs: Vec<Segment> = serde_json::from_value(seg_json.clone()).ok()?;
+    if segs.is_empty() {
+        None
+    } else {
+        Some(segs)
+    }
+}
+
+fn build_segment_cache<'a>(rules: impl IntoIterator<Item = &'a PriceRuleRow>) -> SegmentCache {
+    let mut cache = HashMap::new();
+    for r in rules {
+        if r.segments.is_some() {
+            cache.insert(r.id, parse_rule_segments(r));
+        }
+    }
+    cache
+}
+
 /// 取规则命中的分段价格。返回 (价格, 段名)。segments 解析失败/为空 → None（回落 base_price）。
 fn match_segment(
+    segs: Option<&[Segment]>,
     rule: &PriceRuleRow,
     input: &PricingInput,
     weekday: &str,
     minutes: i32,
 ) -> Option<(Decimal, Option<String>)> {
-    let seg_json = rule.segments.as_ref()?;
-    let segs: Vec<Segment> = serde_json::from_value(seg_json.clone()).ok()?;
-    if segs.is_empty() {
-        return None;
-    }
+    let segs = segs?;
     let ctx = context_value(rule, input);
-    for seg in &segs {
+    for seg in segs {
         if segment_matches(seg, ctx, weekday, minutes) {
             return Some((seg.price, seg.name.clone()));
         }
@@ -286,6 +306,18 @@ pub fn price_with_rules(
     fx_set: &fx::FxSet,
     input: &PricingInput,
     billing_tz: &str,
+) -> PricingResult {
+    let seg_cache = build_segment_cache(rules.iter());
+    price_with_rules_cached(rules, fx_set, input, billing_tz, &seg_cache)
+}
+
+/// 带预解析分段缓存的计价入口（批量事件复用同一批规则的 segments）。
+fn price_with_rules_cached(
+    rules: &[PriceRuleRow],
+    fx_set: &fx::FxSet,
+    input: &PricingInput,
+    billing_tz: &str,
+    seg_cache: &SegmentCache,
 ) -> PricingResult {
     let tz = parse_tz(billing_tz);
     let local = input.at.with_timezone(&tz);
@@ -355,8 +387,9 @@ pub fn price_with_rules(
 
         let div = unit_cost_divisor(unit);
         for (cur, rule) in best_by_cur {
-            let (price, seg_name) =
-                match_segment(rule, input, &weekday, minutes).unwrap_or((rule.base_price, None));
+            let segs = seg_cache.get(&rule.id).and_then(|v| v.as_deref());
+            let (price, seg_name) = match_segment(segs, rule, input, &weekday, minutes)
+                .unwrap_or((rule.base_price, None));
             let cost = price * quantity / div;
             lines.push(PricedLine {
                 unit: unit.to_string(),
@@ -539,6 +572,8 @@ pub async fn price_batch(
     .fetch_all(pool)
     .await?;
 
+    // 同一批事件共享预解析分段，避免每条事件重复解析同一规则的 segments JSONB。
+    let seg_cache = build_segment_cache(rows.iter());
     let mut rules_by: HashMap<(Uuid, String), Vec<PriceRuleRow>> = HashMap::new();
     for r in rows {
         rules_by
@@ -558,11 +593,12 @@ pub async fn price_batch(
         };
         let rules = rules_by.get(&(up_id, effective_price_model(ev).to_string()));
         let input = input_from_event(ev);
-        let result = price_with_rules(
+        let result = price_with_rules_cached(
             rules.map(|v| v.as_slice()).unwrap_or(&[]),
             &fx_set,
             &input,
             billing_tz,
+            &seg_cache,
         );
         if !result.priced {
             unpriced += 1;

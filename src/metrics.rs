@@ -91,6 +91,53 @@ impl Metrics {
         }
     }
 
+    fn remove_labels(&self, labels: &RequestLabels) {
+        self.gateway_requests.remove(labels);
+        self.gateway_errors.remove(labels);
+        self.gateway_latency.remove(labels);
+        self.gateway_tokens.remove(labels);
+    }
+
+    /// Key 删除/轮换时清理该前缀在各上游/协议下的时间序列（防标签基数无限增长）。
+    pub fn remove_key_prefix(&self, prefix: &str, upstream_names: &[String]) {
+        const PROTOCOLS: [&str; 5] = [
+            "openai_chat",
+            "openai_responses",
+            "anthropic",
+            "gemini",
+            "openai_image",
+        ];
+        for up in std::iter::once("").chain(upstream_names.iter().map(String::as_str)) {
+            for protocol in PROTOCOLS {
+                self.remove_labels(&RequestLabels {
+                    key_prefix: prefix.to_string(),
+                    upstream: up.to_string(),
+                    protocol: protocol.to_string(),
+                });
+            }
+        }
+    }
+
+    /// 上游删除时清理该上游在各 Key/协议下的时间序列。
+    pub fn remove_upstream(&self, upstream_name: &str, key_prefixes: &[String]) {
+        const PROTOCOLS: [&str; 5] = [
+            "openai_chat",
+            "openai_responses",
+            "anthropic",
+            "gemini",
+            "openai_image",
+        ];
+        for prefix in key_prefixes {
+            for protocol in PROTOCOLS {
+                self.remove_labels(&RequestLabels {
+                    key_prefix: prefix.clone(),
+                    upstream: upstream_name.to_string(),
+                    protocol: protocol.to_string(),
+                });
+            }
+        }
+    }
+
     pub fn render(&self) -> String {
         let registry = self
             .registry

@@ -298,17 +298,23 @@ async fn delete_key(
     admin: AdminUsername,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let res = sqlx::query("DELETE FROM api_keys WHERE id=$1")
-        .bind(id)
-        .execute(&state.db)
-        .await?;
-    if res.rows_affected() == 0 {
+    let prefix: Option<String> =
+        sqlx::query_scalar("DELETE FROM api_keys WHERE id=$1 RETURNING prefix")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some(prefix) = prefix else {
         return Err(ApiError::NotFound);
-    }
+    };
 
-    // 清理内存中该 Key 的限流窗口与用量判定缓存
+    // 清理内存中该 Key 的限流窗口、用量判定缓存与指标标签
     state.limiter.remove_key(id);
     state.quota_cache.remove(id);
+    {
+        let snap = state.cache.snapshot();
+        let names: Vec<String> = snap.upstreams.values().map(|u| u.name.clone()).collect();
+        state.metrics.remove_key_prefix(&prefix, &names);
+    }
 
     state
         .cache
@@ -335,7 +341,7 @@ async fn rotate_key(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<serde_json::Value>> {
     // 先确认存在（不存在 → NotFound）
-    let _ = fetch_key(&state, id).await?;
+    let old = fetch_key(&state, id).await?;
 
     let key = generate_key();
     let key_hash = sha256_hex(&key);
@@ -347,6 +353,11 @@ async fn rotate_key(
         .bind(id)
         .execute(&state.db)
         .await?;
+    if old.prefix != prefix {
+        let snap = state.cache.snapshot();
+        let names: Vec<String> = snap.upstreams.values().map(|u| u.name.clone()).collect();
+        state.metrics.remove_key_prefix(&old.prefix, &names);
+    }
 
     state
         .cache

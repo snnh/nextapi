@@ -11,6 +11,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -99,6 +100,9 @@ pub struct LogSink {
     /// 游离写入任务（队列满→WAL / log_async=false 直写）句柄，优雅关闭时 join，
     /// 防止 close 后任务随 runtime 丢弃导致溢出事件未落 WAL。
     pending: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    /// 队列满时的 WAL 溢出聚合缓冲（由单个 flush 任务批量 append，避免每事件一次 fsync）。
+    overflow_buf: Arc<Mutex<Vec<LogEvent>>>,
+    overflow_flushing: Arc<AtomicBool>,
     pool: PgPool,
     wal: wal::WalWriter,
     overflows: prometheus_client::metrics::counter::Counter,
@@ -121,6 +125,8 @@ impl LogSink {
         Self {
             queue: Arc::new(Mutex::new(queue)),
             pending: Arc::new(Mutex::new(Vec::new())),
+            overflow_buf: Arc::new(Mutex::new(Vec::new())),
+            overflow_flushing: Arc::new(AtomicBool::new(false)),
             pool,
             wal,
             overflows,
@@ -141,16 +147,48 @@ impl LogSink {
                     self.depth.set((tx.max_capacity() - tx.capacity()) as i64);
                 }
                 Err(mpsc::error::TrySendError::Full(ev)) => {
-                    // 队列满：先写 WAL 兜底，内存条目丢弃（绝不阻塞主链路）。
-                    self.overflows.inc();
-                    let wal = self.wal.clone();
-                    let h = tokio::spawn(async move {
-                        let batch = [ev];
-                        if let Err(e) = wal.append(&batch).await {
-                            tracing::warn!("日志溢出写 WAL 失败，数据丢弃: {e}");
+                    // 队列满：进入有界 WAL 溢出缓冲，由单个后台任务批量 append + fsync，
+                    // 避免每个溢出事件单独 spawn/打开/fsync（DB 故障时会雪崩）。
+                    const OVERFLOW_BUF_MAX: usize = 50_000;
+                    let over_cap = {
+                        let mut buf = self.overflow_buf.lock().unwrap_or_else(|p| p.into_inner());
+                        if buf.len() >= OVERFLOW_BUF_MAX {
+                            true
+                        } else {
+                            buf.push(ev);
+                            self.overflows.inc();
+                            false
                         }
-                    });
-                    self.reap_pending(h);
+                    };
+                    if over_cap {
+                        tracing::error!("日志溢出缓冲已满（{OVERFLOW_BUF_MAX}），丢弃事件");
+                        return;
+                    }
+                    if !self.overflow_flushing.swap(true, Ordering::AcqRel) {
+                        let buf = self.overflow_buf.clone();
+                        let flushing = self.overflow_flushing.clone();
+                        let wal = self.wal.clone();
+                        let h = tokio::spawn(async move {
+                            loop {
+                                let batch: Vec<LogEvent> = {
+                                    let mut b = buf.lock().unwrap_or_else(|p| p.into_inner());
+                                    if b.is_empty() {
+                                        flushing.store(false, Ordering::Release);
+                                        break;
+                                    }
+                                    let take = b.len().min(BATCH_MAX);
+                                    b.drain(..take).collect()
+                                };
+                                if let Err(e) = wal.append(&batch).await {
+                                    tracing::warn!(
+                                        count = batch.len(),
+                                        "日志溢出写 WAL 失败，数据丢弃: {e}"
+                                    );
+                                }
+                            }
+                        });
+                        self.reap_pending(h);
+                    }
                 }
                 Err(mpsc::error::TrySendError::Closed(ev)) => {
                     let _ = ev;

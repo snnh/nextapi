@@ -142,8 +142,12 @@ impl ClientPools {
                 match reqwest::Proxy::all(&url) {
                     Ok(p) => {
                         use sha2::{Digest, Sha256};
+                        use std::fmt::Write as _;
                         let digest = Sha256::digest(url.as_bytes());
-                        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+                        let mut hex = String::with_capacity(64);
+                        for b in digest {
+                            let _ = write!(hex, "{b:02x}");
+                        }
                         (Some(p), format!("proxy:{}:{hex}", proxy.id))
                     }
                     Err(e) => {
@@ -882,6 +886,7 @@ pub fn sse_convert_stream(
         gateway_model,
         from_state: AnyStreamState::new(from),
         to_state: AnyStreamState::new(to),
+        ctx: ConvCtx::new(),
     };
     stream::unfold(state, |mut st| async move {
         while st.queue.is_empty() && !st.done {
@@ -898,8 +903,7 @@ pub fn sse_convert_stream(
                     }
                     // 先补协议内失败终止帧再断流（此前客户端只见截断，
                     // 与 Anthropic/Responses 带内错误帧语义不一致）。
-                    let mut ctx = ConvCtx::new();
-                    match crate::protocol::stream_fail_end(st.to, &mut st.to_state, &mut ctx) {
+                    match crate::protocol::stream_fail_end(st.to, &mut st.to_state, &mut st.ctx) {
                         Ok(events) => {
                             for ev in events {
                                 st.queue.push_back(Ok(Bytes::from(
@@ -909,7 +913,7 @@ pub fn sse_convert_stream(
                         }
                         Err(fe) => tracing::warn!("失败终止帧生成失败: {fe}"),
                     }
-                    log_degraded(&ctx);
+                    log_degraded(&st.ctx);
                     st.queue
                         .push_back(Err(std::io::Error::other(e.to_string())));
                 }
@@ -919,8 +923,7 @@ pub fn sse_convert_stream(
                         process_convert_frame(&mut st, &ev);
                     }
                     // 终止事件（OpenAI [DONE] / Anthropic message_stop / Responses completed / Gemini 无）
-                    let mut ctx = ConvCtx::new();
-                    match stream_end(st.to, &mut st.to_state, &mut ctx) {
+                    match stream_end(st.to, &mut st.to_state, &mut st.ctx) {
                         Ok(events) => {
                             for ev in events {
                                 st.queue.push_back(Ok(Bytes::from(
@@ -930,7 +933,7 @@ pub fn sse_convert_stream(
                         }
                         Err(e) => tracing::warn!("转换终止事件失败: {e}"),
                     }
-                    log_degraded(&ctx);
+                    log_degraded(&st.ctx);
                 }
             }
         }
@@ -948,15 +951,16 @@ struct ConvertState {
     gateway_model: String,
     from_state: AnyStreamState,
     to_state: AnyStreamState,
+    /// 跨帧累积降级项，流结束统一记一次日志（避免每帧刷 warn）。
+    ctx: ConvCtx,
 }
 
 fn process_convert_frame(st: &mut ConvertState, data: &str) {
-    let mut ctx = ConvCtx::new();
-    match chunk_to_ir(st.from, data, &mut st.from_state, &mut ctx) {
+    match chunk_to_ir(st.from, data, &mut st.from_state, &mut st.ctx) {
         Ok(Some(mut chunk)) => {
             // 回写网关模型名（上游模型名泄漏 / Gemini 源空 model）
             chunk.model = st.gateway_model.clone();
-            match chunk_from_ir(st.to, &chunk, &mut st.to_state, &mut ctx) {
+            match chunk_from_ir(st.to, &chunk, &mut st.to_state, &mut st.ctx) {
                 Ok(events) => {
                     for ev in events {
                         st.queue
@@ -969,7 +973,6 @@ fn process_convert_frame(st: &mut ConvertState, data: &str) {
         Ok(None) => {}
         Err(e) => tracing::warn!("转换帧解析失败: {e}"),
     }
-    log_degraded(&ctx);
 }
 
 fn log_degraded(ctx: &ConvCtx) {

@@ -174,6 +174,8 @@ const units = reactive<UnitState[]>(blankUnits())
 
 // 模型 ID 失焦加载已有规则时的局部 loading
 const existingLoading = ref(false)
+/** loadExisting 请求序号：先发后至的慢响应不得覆盖当前表单 */
+let existingSeq = 0
 
 // —— 脏表单守卫（#13）：X/遮罩/Esc（before-close）与取消按钮都需要二次确认 ——
 const dirtyGuard = useDirtyGuard(dialogSnapshot)
@@ -197,10 +199,12 @@ function dialogSnapshot() {
 
 async function loadExisting(notify = false): Promise<number> {
   if (!upstreamId.value || !modelId.value.trim()) return 0
+  const seq = ++existingSeq
   existingLoading.value = true
   let loaded = 0
   try {
     const found = await pricingApi.list(upstreamId.value, modelId.value.trim())
+    if (seq !== existingSeq) return 0
     for (const u of units) {
       const hit = found.find((r) => r.unit === u.unit)
       if (hit) {
@@ -219,9 +223,9 @@ async function loadExisting(notify = false): Promise<number> {
       ElMessage.info(`已载入该模型已有的 ${loaded} 条价格规则（未保存的编辑已按已存规则覆盖）`)
     }
   } catch (e) {
-    ElMessage.error(errMsg(e))
+    if (seq === existingSeq) ElMessage.error(errMsg(e))
   } finally {
-    existingLoading.value = false
+    if (seq === existingSeq) existingLoading.value = false
   }
   return loaded
 }
@@ -341,38 +345,48 @@ async function submit() {
   let created = 0
   let updated = 0
   let removed = 0
+  const failed: string[] = []
   try {
+    // 逐单位独立提交：单个单位失败不回滚其余已成功项，并逐项反馈失败原因。
     for (const u of units) {
-      if (u.enabled) {
-        const body: PriceRuleIn = {
-          upstream_id: upstreamId.value,
-          model_id: modelId.value.trim(),
-          unit: u.unit,
-          currency: currency.value,
-          base_price: numToDecimal(u.base_price ?? 0),
-          context_basis: contextBasis.value,
-          segments: u.segments.length ? u.segments.map(segToPrice) : null,
-          enabled: true,
+      try {
+        if (u.enabled) {
+          const body: PriceRuleIn = {
+            upstream_id: upstreamId.value,
+            model_id: modelId.value.trim(),
+            unit: u.unit,
+            currency: currency.value,
+            base_price: numToDecimal(u.base_price ?? 0),
+            context_basis: contextBasis.value,
+            segments: u.segments.length ? u.segments.map(segToPrice) : null,
+            enabled: true,
+          }
+          if (u.existingId) {
+            await pricingApi.update(u.existingId, body)
+            updated++
+          } else {
+            const createdRule = await pricingApi.create(body)
+            u.existingId = createdRule.id
+            created++
+          }
+        } else if (u.existingId) {
+          await pricingApi.remove(u.existingId)
+          u.existingId = null
+          removed++
         }
-        if (u.existingId) {
-          await pricingApi.update(u.existingId, body)
-          updated++
-        } else {
-          const createdRule = await pricingApi.create(body)
-          u.existingId = createdRule.id
-          created++
-        }
-      } else if (u.existingId) {
-        await pricingApi.remove(u.existingId)
-        removed++
+      } catch (e) {
+        failed.push(`${u.unit}: ${errMsg(e)}`)
       }
+    }
+    if (failed.length) {
+      ElMessage.error(`部分保存失败（已保存：新建 ${created} / 更新 ${updated} / 删除 ${removed}）：${failed.join('；')}`)
+      if (created + updated + removed > 0) emit('saved')
+      return
     }
     ElMessage.success(`已保存：新建 ${created} / 更新 ${updated} / 删除 ${removed}`)
     dirtyGuard.disarm()
     visible.value = false
     emit('saved')
-  } catch (e) {
-    ElMessage.error(errMsg(e))
   } finally {
     saving.value = false
   }
