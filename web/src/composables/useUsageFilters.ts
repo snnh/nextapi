@@ -177,7 +177,6 @@ watch(
     if (programmaticRange) return
     rangePreset.value = matchRollingPreset(range.value) ?? 'custom'
   },
-  { deep: true },
 )
 
 /** 共享筛选 → URL query 片段（空值省略） */
@@ -323,7 +322,6 @@ export function useUsageFilters() {
             sharedTick.value += 1
           }, 400)
         },
-        { deep: true },
       )
     })
   }

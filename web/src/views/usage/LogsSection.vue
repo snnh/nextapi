@@ -347,7 +347,10 @@
         </article>
       </div>
         <div v-if="cursorMode" class="cursor-foot">
-          <span class="hint">已加载 {{ cursorRows.length }} 条（不统计总数）</span>
+          <span class="hint">
+            已加载 {{ cursorRows.length }} 条（不统计总数）
+            <template v-if="cursorCapped">，已达单次连续浏览上限 1000 条，请缩小筛选范围或导出 CSV</template>
+          </span>
           <el-button v-if="cursorNext" type="primary" plain :loading="cursorLoading" @click="loadMoreCursor">
             加载更多
           </el-button>
@@ -711,7 +714,6 @@ watch(
       /* 隐私模式忽略 */
     }
   },
-  { deep: true },
 )
 
 function tsToIso(d: Date): string {
@@ -788,8 +790,10 @@ async function loadCursorFirstPage() {
   try {
     const resp = await logApi.list({ ...buildFilterQuery(), page_size: pageSize.value })
     if (seq !== loadSeq) return
-    cursorRows.value = resp.items
-    cursorNext.value = resp.next_cursor ?? null
+    cursorRows.value = resp.items.slice(0, CURSOR_MAX_ROWS)
+    cursorNext.value =
+      resp.items.length > CURSOR_MAX_ROWS ? null : (resp.next_cursor ?? null)
+    cursorCapped.value = resp.items.length > CURSOR_MAX_ROWS
     listError.value = ''
     lastLoadedAt.value = new Date().toISOString()
   } catch (e) {
@@ -813,8 +817,15 @@ async function loadMoreCursor() {
       cursor: cur,
     })
     if (seq !== loadSeq) return
-    cursorRows.value = [...cursorRows.value, ...resp.items]
-    cursorNext.value = resp.next_cursor ?? null
+    const merged = [...cursorRows.value, ...resp.items]
+    if (merged.length > CURSOR_MAX_ROWS) {
+      cursorRows.value = merged.slice(0, CURSOR_MAX_ROWS)
+      cursorNext.value = null
+      cursorCapped.value = true
+    } else {
+      cursorRows.value = merged
+      cursorNext.value = resp.next_cursor ?? null
+    }
   } catch (e) {
     if (seq !== loadSeq) return
     ElMessage.error(errMsg(e))
@@ -832,6 +843,7 @@ function onLogMoreCommand(command: string) {
 
 function toggleCursorMode() {
   cursorMode.value = !cursorMode.value
+  cursorCapped.value = false
   if (cursorMode.value) {
     syncQueryToUrl()
     loadCursorFirstPage()
@@ -1070,6 +1082,9 @@ const cursorMode = ref(false)
 const cursorRows = ref<LogItem[]>([])
 const cursorNext = ref<string | null>(null)
 const cursorLoading = ref(false)
+/** 连续浏览单次上限，防止长时间追加导致 DOM/内存无界膨胀 */
+const CURSOR_MAX_ROWS = 1000
+const cursorCapped = ref(false)
 
 const cleanupVisible = ref(false)
 const cleanupBefore = ref<Date | null>(null)
