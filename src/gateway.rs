@@ -2457,7 +2457,7 @@ async fn run_gateway(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels_up(&key, entry, &upstream);
+                    let lbl = metrics_labels_up(&key, entry, upstream);
                     // 用上游原始 JSON 提取 usage；转换前后 usage 语义等价，取原始值最准。
                     let usage =
                         crate::upstream::usage::extract_json_usage(outbound.protocol, &json);
@@ -2558,7 +2558,7 @@ async fn run_gateway(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels_up(&key, entry, &upstream);
+                    let lbl = metrics_labels_up(&key, entry, upstream);
                     let sbody = if matches!(outbound.mode, Mode::Convert(_)) {
                         Body::from_stream(upstream::sse_convert_stream(
                             src,
@@ -3170,7 +3170,7 @@ async fn openai_responses_compact(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels_up(&key, entry, &upstream);
+                    let lbl = metrics_labels_up(&key, entry, upstream);
                     let usage = crate::upstream::usage::extract_json_usage(entry_protocol, &json);
                     // 回写网关模型名（与主链路透传一致）
                     let mut out = json;
@@ -3225,7 +3225,7 @@ async fn openai_responses_compact(
                     if gateway_cfg.sticky_routing {
                         state.sticky.pin(key.id, &model, upstream.id);
                     }
-                    let lbl = metrics_labels_up(&key, entry, &upstream);
+                    let lbl = metrics_labels_up(&key, entry, upstream);
                     let sbody =
                         Body::from_stream(upstream::sse_passthrough_stream(src, model.clone()));
                     let mut ev = tmpl.clone();
@@ -3827,7 +3827,7 @@ async fn upstream_passthrough(
         }
     };
     let entry = entry_for_protocol(protocol);
-    let lbl = metrics_labels_up(&key, entry, &upstream);
+    let lbl = metrics_labels_up(&key, entry, upstream);
     let exec_res = exec_http(
         &client,
         &url,
@@ -4422,7 +4422,7 @@ async fn images_generations(
                                 }
                             }
                             state.log_sink.log(ev);
-                            let lbl = image_metrics_labels_up(&key, &upstream);
+                            let lbl = image_metrics_labels_up(&key, upstream);
                             let mut resp = json_rsp(StatusCode::OK, &request_id, None, body_json);
                             add_ratelimit_headers(&mut resp, rl_status);
                             return record(&state.metrics, &lbl, start, false, resp);
@@ -4514,7 +4514,7 @@ async fn images_generations(
                                 }
                             }
                             state.log_sink.log(ev);
-                            let lbl = image_metrics_labels_up(&key, &upstream);
+                            let lbl = image_metrics_labels_up(&key, upstream);
                             let mut resp =
                                 json_rsp(StatusCode::ACCEPTED, &request_id, None, body_json);
                             add_ratelimit_headers(&mut resp, rl_status);
