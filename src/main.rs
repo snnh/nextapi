@@ -264,6 +264,10 @@ async fn main() -> anyhow::Result<()> {
         codex_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
         quota_last: std::sync::Mutex::new(std::collections::HashMap::new()),
         file_config: std::sync::RwLock::new(cfg.clone()),
+        trusted_nets: ArcSwap::from_pointee(auth::TrustedProxyNets::parse(
+            &cfg.server.trusted_proxies,
+        )),
+        session_versions: state::SessionVersionCache::new(),
         config_path: config_path.clone().into(),
         cookie_same_site,
         crypto,
@@ -433,7 +437,7 @@ async fn main() -> anyhow::Result<()> {
                             if let Err(e) = engine2.on_file_reload(&new_cfg).await {
                                 error!("配置热加载失败: {e}");
                             } else {
-                                *state2.file_config.write().unwrap() = new_cfg;
+                                state2.set_file_config(new_cfg);
                                 info!("配置热加载完成（hot 参数已生效）");
                             }
                         }

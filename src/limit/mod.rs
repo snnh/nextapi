@@ -318,62 +318,66 @@ pub async fn check_quota(
 
     let period_start = window_start(window, billing_timezone, Utc::now());
 
-    // 成本类配额 fail-closed（数据 #5 根治）：窗口内存在「已计价但该币种
-    // 成本缺失」（汇率不可换算）的事件时，quota_usage 计数被低估——block 模式按
-    // 超限阻断；warn 模式仅告警。USD↔CNY 已有内置兜底 6.73，此分支仅在其它币种对
-    // 缺汇率时触发。
-    if matches!(unit.as_str(), "cost_cny" | "cost_usd") {
+    // 成本类配额：把「成本缺失 fail-closed 核查」与 quota_usage 查询合并为一次 DB 往返。
+    // 窗口内存在已计价但该币种成本缺失（汇率不可换算）的事件时计数被低估——block 模式
+    // 按超限阻断，warn 模式仅告警。缺汇率仅在其它币种对触发。
+    let usage: Option<Decimal> = if matches!(unit.as_str(), "cost_cny" | "cost_usd") {
         let cost_col = unit.as_str(); // 列名与 unit 值同名（白名单枚举，无注入面）
-        let na_sql = format!(
-            "SELECT count(*) FROM usage_logs \
-             WHERE key_id = $1 AND ts >= $2 AND pricing_source IS NOT NULL AND {cost_col} IS NULL"
+        let sql = format!(
+            "SELECT \
+             (SELECT value FROM quota_usage WHERE key_id = $1 AND unit = $2 AND window_kind = $3 AND period_start = $4), \
+             (SELECT count(*) FROM usage_logs WHERE key_id = $1 AND ts >= $4 AND pricing_source IS NOT NULL AND {cost_col} IS NULL)"
         );
-        match sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(na_sql))
+        match sqlx::query_as::<_, (Option<Decimal>, i64)>(sqlx::AssertSqlSafe(sql))
             .bind(key.id)
+            .bind(unit.as_str())
+            .bind(window.as_str())
             .bind(period_start)
             .fetch_one(pool)
             .await
         {
-            Ok(na) if na > 0 => {
-                tracing::warn!(
-                    "成本配额 fail-closed: key={} unit={} 窗口内有 {na} 条已计价但成本缺失事件",
-                    key.id,
-                    unit
-                );
-                if action != "warn" {
-                    return Err(ApiError::RateLimited);
+            Ok((val, na)) => {
+                if na > 0 {
+                    tracing::warn!(
+                        "成本配额 fail-closed: key={} unit={} 窗口内有 {na} 条已计价但成本缺失事件",
+                        key.id,
+                        unit
+                    );
+                    if action != "warn" {
+                        return Err(ApiError::RateLimited);
+                    }
                 }
+                val
             }
-            Ok(_) => {}
             Err(e) => {
-                tracing::warn!("成本缺失核查失败: key={} err={e}", key.id);
-                if action != "warn" {
-                    return Err(ApiError::Internal("无法确认用量上限状态".to_string()));
+                tracing::warn!("查询用量上限失败: key={} err={e}", key.id);
+                if action == "warn" {
+                    return Ok(());
                 }
+                return Err(ApiError::Internal("无法确认用量上限状态".to_string()));
             }
         }
-    }
-
-    // 查询该窗口的累计用量；无行 = 0
-    let usage: Option<Decimal> = match sqlx::query_scalar::<_, Decimal>(
-        "SELECT value FROM quota_usage WHERE key_id = $1 AND unit = $2 AND window_kind = $3 AND period_start = $4",
-    )
-    .bind(key.id)
-    .bind(unit.as_str())
-    .bind(window.as_str())
-    .bind(period_start)
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(row) => row,
-        Err(e) => {
-            // 阻断模式下查询失败必须 fail-closed，避免数据库故障绕过用量上限；
-            // warn 模式仍允许请求继续，但明确记录告警。
-            tracing::warn!("查询用量上限失败: key={} err={e}", key.id);
-            if action == "warn" {
-                return Ok(());
+    } else {
+        match sqlx::query_scalar::<_, Decimal>(
+            "SELECT value FROM quota_usage WHERE key_id = $1 AND unit = $2 AND window_kind = $3 AND period_start = $4",
+        )
+        .bind(key.id)
+        .bind(unit.as_str())
+        .bind(window.as_str())
+        .bind(period_start)
+        .fetch_optional(pool)
+        .await
+        {
+            Ok(row) => row,
+            Err(e) => {
+                // 阻断模式下查询失败必须 fail-closed，避免数据库故障绕过用量上限；
+                // warn 模式仍允许请求继续，但明确记录告警。
+                tracing::warn!("查询用量上限失败: key={} err={e}", key.id);
+                if action == "warn" {
+                    return Ok(());
+                }
+                return Err(ApiError::Internal("无法确认用量上限状态".to_string()));
             }
-            return Err(ApiError::Internal("无法确认用量上限状态".to_string()));
         }
     };
 

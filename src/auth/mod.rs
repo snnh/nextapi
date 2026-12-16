@@ -187,13 +187,7 @@ async fn login(
     // 时才解析转发头，否则一律使用对端 IP（转发头视为可伪造，直接忽略）。
     let peer_ip = peer.as_ref().map(|Extension(c)| c.0.ip());
     let ip = client_ip(&state, &headers, peer_ip);
-    let trusted_proxies = state
-        .file_config
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .server
-        .trusted_proxies
-        .clone();
+    let trusted_nets = state.trusted_nets.load_full();
     let limit = state.hot.load().gateway.admin_login_rate_limit_per_min;
     // 限速分两层：
     // - IP 桶在密码校验前检查，挡住同一来源的 Argon2 CPU 消耗。只在「能区分来源」时
@@ -206,7 +200,7 @@ async fn login(
         ip.map(|v| v.to_string())
             .unwrap_or_else(|| "unknown".to_string())
     );
-    if should_precheck_login_ip(peer_ip, &trusted_proxies)
+    if should_precheck_login_ip_nets(peer_ip, &trusted_nets)
         && !login_rate_limiter().check(&ip_key, limit)
     {
         return Err(ApiError::RateLimited);
@@ -314,6 +308,7 @@ async fn login(
         .admin_login_expire_minutes
         .clamp(1, MAX_LOGIN_EXPIRE_MINUTES)
         * 60;
+    state.session_versions.put(&body.username, session_version);
     let token = state
         .jwt
         .issue(&body.username, session_version, ttl_secs)
@@ -334,7 +329,7 @@ async fn login(
     let cookie = session_cookie(
         &token,
         ttl_secs,
-        request_is_https(&headers, peer_ip, &trusted_proxies),
+        request_is_https_nets(&headers, peer_ip, &trusted_nets),
         &state.cookie_same_site,
     );
     Ok(json_with_cookie(
@@ -360,6 +355,7 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> ApiRe
         .bind(&username)
         .execute(&state.db)
         .await?;
+    state.session_versions.remove(&username);
     let _ = audit(
         &state,
         &username,
@@ -423,6 +419,7 @@ async fn change_password(
         .bind(&username)
         .execute(&state.db)
         .await?;
+    state.session_versions.remove(&username);
 
     audit(
         &state,
@@ -570,6 +567,7 @@ async fn totp_enable(
     .bind(step)
     .execute(&state.db)
     .await?;
+    state.session_versions.remove(&username);
     audit(
         &state,
         &username,
@@ -640,6 +638,7 @@ async fn totp_disable(
     .bind(&username)
     .execute(&state.db)
     .await?;
+    state.session_versions.remove(&username);
     audit(
         &state,
         &username,
@@ -738,29 +737,27 @@ pub(crate) async fn sensitive_verify(
 /// 172.16/12），所有来访者共享同一个 IP 桶；若仍用它做预检，任何匿名请求都能把
 /// 管理员锁在 429 之外。内网直连客户端因此也跳过 IP 预检，仍受 username 失败桶
 /// 与 Argon2 校验约束。
-fn should_precheck_login_ip(peer: Option<IpAddr>, trusted_proxies: &[String]) -> bool {
+fn should_precheck_login_ip_nets(peer: Option<IpAddr>, nets: &TrustedProxyNets) -> bool {
     let Some(peer) = peer else {
         return false;
     };
-    let nets = parse_trusted_nets(trusted_proxies);
-    if !nets.is_empty() && ip_in_trusted(&peer, &nets) {
+    if !nets.is_empty() && nets.contains(&peer) {
         return true;
     }
     !crate::netguard::is_internal_ip(peer)
+}
+
+#[cfg(test)]
+fn should_precheck_login_ip(peer: Option<IpAddr>, trusted_proxies: &[String]) -> bool {
+    should_precheck_login_ip_nets(peer, &TrustedProxyNets::parse(trusted_proxies))
 }
 
 /// 审计用客户端 IP：读取 trusted_proxies 配置并结合 TCP 对端解析。
 /// `peer` 来自 `ConnectInfo<SocketAddr>`（由 main.rs 的
 /// `into_make_service_with_connect_info` 注入每个请求的扩展）。
 fn client_ip(state: &AppState, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
-    let trusted = state
-        .file_config
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .server
-        .trusted_proxies
-        .clone();
-    resolve_client_ip(headers, peer, &trusted)
+    let nets = state.trusted_nets.load_full();
+    resolve_client_ip_nets(headers, peer, &nets)
 }
 
 /// JWT 保护中间件：校验 Authorization: Bearer，失败返回 401。
@@ -794,6 +791,28 @@ pub async fn require_admin(
 enum TrustedNet {
     V4(Ipv4Addr, u8),
     V6(Ipv6Addr, u8),
+}
+
+/// 预解析的可信代理网段集合（AppState 缓存；配置变更时重建）。
+#[derive(Clone, Debug, Default)]
+pub struct TrustedProxyNets {
+    nets: Vec<TrustedNet>,
+}
+
+impl TrustedProxyNets {
+    pub fn parse(entries: &[String]) -> Self {
+        Self {
+            nets: parse_trusted_nets(entries),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nets.is_empty()
+    }
+
+    pub fn contains(&self, ip: &IpAddr) -> bool {
+        ip_in_trusted(ip, &self.nets)
+    }
 }
 
 /// 解析 trusted_proxies 配置：支持 CIDR（如 "10.0.0.0/8"）与裸 IP；非法项忽略并告警
@@ -844,15 +863,8 @@ fn ip_in_trusted(ip: &IpAddr, nets: &[TrustedNet]) -> bool {
 /// 当前 TCP 对端是否属于可信代理（用于决定是否采信 X-Forwarded-* 头）。
 pub(crate) fn is_trusted_proxy(state: &crate::state::AppState, peer: Option<IpAddr>) -> bool {
     let Some(peer) = peer else { return false };
-    let trusted = state
-        .file_config
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .server
-        .trusted_proxies
-        .clone();
-    let nets = parse_trusted_nets(&trusted);
-    !nets.is_empty() && ip_in_trusted(&peer, &nets)
+    let nets = state.trusted_nets.load();
+    !nets.is_empty() && nets.contains(&peer)
 }
 
 ///   诊断：返回解析后的客户端 IP 与「TCP 对端是否命中 trusted_proxies」。
@@ -884,9 +896,16 @@ fn resolve_client_ip(
     peer: Option<IpAddr>,
     trusted_proxies: &[String],
 ) -> Option<IpAddr> {
+    resolve_client_ip_nets(headers, peer, &TrustedProxyNets::parse(trusted_proxies))
+}
+
+fn resolve_client_ip_nets(
+    headers: &HeaderMap,
+    peer: Option<IpAddr>,
+    nets: &TrustedProxyNets,
+) -> Option<IpAddr> {
     let peer = peer?;
-    let nets = parse_trusted_nets(trusted_proxies);
-    if nets.is_empty() || !ip_in_trusted(&peer, &nets) {
+    if nets.is_empty() || !nets.contains(&peer) {
         // 直连客户端或不可信代理：转发头可伪造，只用真实 TCP 对端。
         return Some(peer);
     }
@@ -901,7 +920,7 @@ fn resolve_client_ip(
             saw_entry = true;
             match part.parse::<IpAddr>() {
                 // 可信代理追加/透传的地址，继续向左追溯
-                Ok(ip) if ip_in_trusted(&ip, &nets) => continue,
+                Ok(ip) if nets.contains(&ip) => continue,
                 // 第一个不可信者 = 真实客户端（其右侧全为可信代理）
                 Ok(ip) => return Some(ip),
                 // 非法条目：链已不可信，不得继续消费其左侧内容
@@ -938,12 +957,19 @@ fn resolve_client_ip(
 /// 从请求头解析管理会话 token：Authorization: Bearer 优先，其次 HttpOnly Cookie。
 /// `require_admin` 与被保护的 handler 复用同一逻辑。
 pub async fn current_username(state: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
+    const SESSION_VERSION_TTL: std::time::Duration = std::time::Duration::from_secs(5);
     let token = session_token(headers).ok_or(ApiError::Unauthorized)?;
     let claims = state
         .jwt
         .verify_claims(token)
         .map_err(|_| ApiError::Unauthorized)?;
-    // session_version 在改密时递增，使旧 JWT 立即失效。
+    // session_version 在改密/登出/TOTP 变更时递增，使旧 JWT 立即失效。
+    // 命中短缓存且版本一致时直接放行；版本不一致时回查 DB 复核并刷新缓存。
+    if let Some(cached) = state.session_versions.get(&claims.sub, SESSION_VERSION_TTL) {
+        if cached == claims.session_version {
+            return Ok(claims.sub);
+        }
+    }
     let row = sqlx::query("SELECT session_version FROM admin_users WHERE username = $1")
         .bind(&claims.sub)
         .fetch_optional(&state.db)
@@ -951,6 +977,7 @@ pub async fn current_username(state: &AppState, headers: &HeaderMap) -> Result<S
         .map_err(|_| ApiError::Unauthorized)?
         .ok_or(ApiError::Unauthorized)?;
     let current: i32 = row.try_get("session_version").unwrap_or(0);
+    state.session_versions.put(&claims.sub, current);
     if current != claims.session_version {
         return Err(ApiError::Unauthorized);
     }
@@ -1030,11 +1057,19 @@ fn cookie_csrf_required(headers: &HeaderMap, method: &Method) -> bool {
 /// 判断当前请求是否经 HTTPS（反向代理常用 X-Forwarded-Proto / Forwarded）。
 /// 仅用于决定是否给 Cookie 加 Secure：误判为 https 只会导致 HTTP 下会话不可用，
 /// 不会把会话发到明文链路；反向代理应正确设置该头。
+#[cfg(test)]
 fn request_is_https(headers: &HeaderMap, peer: Option<IpAddr>, trusted_proxies: &[String]) -> bool {
+    request_is_https_nets(headers, peer, &TrustedProxyNets::parse(trusted_proxies))
+}
+
+fn request_is_https_nets(
+    headers: &HeaderMap,
+    peer: Option<IpAddr>,
+    nets: &TrustedProxyNets,
+) -> bool {
     // 只有 TCP 对端命中 trusted_proxies 时才采信转发协议头；直连客户端可以
     // 伪造 X-Forwarded-Proto，不能据此决定 Secure（与客户端 IP 同语义）。
-    let nets = parse_trusted_nets(trusted_proxies);
-    if !peer.is_some_and(|ip| ip_in_trusted(&ip, &nets)) {
+    if !peer.is_some_and(|ip| nets.contains(&ip)) {
         return false;
     }
     if headers

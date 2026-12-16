@@ -128,7 +128,7 @@ async fn put_config(
 
     // 热载 hot 参数 + 更新内存中的 file_config + 审计
     state.settings.on_file_reload(&new_cfg).await?;
-    *state.file_config.write().unwrap() = new_cfg;
+    state.set_file_config(new_cfg);
     auth::audit(
         &state,
         &admin.0,
@@ -155,7 +155,7 @@ async fn reload_config(
     let cfg = config::load_file(&state.config_path.to_string_lossy())
         .map_err(|e| ApiError::bad_request(format!("配置加载失败: {e}")))?;
     state.settings.on_file_reload(&cfg).await?;
-    *state.file_config.write().unwrap() = cfg;
+    state.set_file_config(cfg);
     auth::audit(
         &state,
         &admin.0,

@@ -3,9 +3,11 @@
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::auth::JwtService;
+use crate::auth::TrustedProxyNets;
 use crate::cache::EntityCache;
 use crate::config::{ConfigFile, HotConfig};
 use crate::crypto::Crypto;
@@ -14,6 +16,47 @@ use crate::metrics::Metrics;
 use crate::routing::Breaker;
 use crate::settings::SettingsEngine;
 use crate::upstream::ClientPools;
+
+/// 管理会话 session_version 短缓存：减少每个管理请求一次 DB 查询；
+/// 本地改密/登出/TOTP 变更时主动失效，外部变更最长 5 秒生效。
+pub struct SessionVersionCache {
+    inner: Mutex<std::collections::HashMap<String, (i32, Instant)>>,
+}
+
+impl SessionVersionCache {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    pub fn get(&self, username: &str, ttl: Duration) -> Option<i32> {
+        let map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(username)
+            .filter(|(_, at)| at.elapsed() < ttl)
+            .map(|(v, _)| *v)
+    }
+
+    pub fn put(&self, username: &str, version: i32) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(username.to_string(), (version, Instant::now()));
+    }
+
+    pub fn remove(&self, username: &str) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(username);
+    }
+}
+
+impl Default for SessionVersionCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 pub struct AppState {
     pub db: PgPool,
@@ -41,6 +84,10 @@ pub struct AppState {
     pub quota_last: crate::upstream::quota::QuotaThrottle,
     /// 最近一次加载的 YAML 配置（供 /api/config 导出）
     pub file_config: std::sync::RwLock<ConfigFile>,
+    /// 预解析后的可信代理网段（配置更新时同步刷新，避免每请求解析 CIDR）
+    pub trusted_nets: ArcSwap<TrustedProxyNets>,
+    /// 管理会话版本短缓存
+    pub session_versions: SessionVersionCache,
     pub config_path: PathBuf,
     /// 管理会话 Cookie 的 SameSite 策略（启动时从配置固化）
     pub cookie_same_site: String,
@@ -54,6 +101,14 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// 原子更新内存中的文件配置并同步刷新派生的可信代理网段缓存。
+    pub fn set_file_config(&self, cfg: ConfigFile) {
+        self.trusted_nets.store(Arc::new(TrustedProxyNets::parse(
+            &cfg.server.trusted_proxies,
+        )));
+        *self.file_config.write().unwrap_or_else(|p| p.into_inner()) = cfg;
+    }
+
     /// 「自动禁用」（熔断）当前是否对某上游生效：全局总开关
     /// `gateway.auto_disable_upstreams` 开启 **且** 渠道未显式关闭
     /// （`extra.auto_disable=false`）。为 false 时该渠道失败不计连续失败、不冷却、
