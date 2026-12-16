@@ -1,487 +1,661 @@
 <template>
   <div class="section-body" v-loading="pageLoading">
-    <div class="page-head">
+    <div class="page-head routes-head">
       <p class="page-desc">{{ MODEL_TAB_COPY.routes.pageDesc }}</p>
-      <div class="page-head-summary">
-        <span><b>{{ uniqueModelCount }}</b> 个对外模型</span>
-        <span><b>{{ drafts.length }}</b> 条路由</span>
-        <span><b>{{ enabledCount }}</b> 条已启用</span>
+      <div class="page-head-actions routes-head-actions">
+        <div class="page-head-summary routes-summary">
+          <span><b>{{ uniqueModelCount }}</b> 个对外模型</span>
+          <span><b>{{ drafts.length }}</b> 条路由</span>
+          <span><b>{{ enabledCount }}</b> 条已启用</span>
+        </div>
+        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreateFromContext">新增路由</el-button>
       </div>
     </div>
 
-    <div class="toolbar routes-toolbar">
-      <el-radio-group v-model="viewMode">
-        <el-radio-button value="models">模型总览</el-radio-button>
-        <el-radio-button value="routes">路由配置</el-radio-button>
-      </el-radio-group>
-      <ListViewToggle v-model="listView" />
+    <!-- 联动上下文：从别名 / 上游 / 价格面板带入的模型或上游条件 -->
+    <ContextBar :items="contextItems" @clear="clearContext">
+      <el-button v-if="contextItems.length" link type="primary" @click="clearAllContext">
+        清除全部筛选
+      </el-button>
+    </ContextBar>
 
-      <template v-if="viewMode === 'models'">
-        <el-input
-          class="w-260"
-          v-model="modelKeyword"
-          placeholder="搜索模型名 / 上游 / 别名"
-          aria-label="搜索模型名、上游或别名"
-          clearable
-          :prefix-icon="Search"
-        />
-        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
-        <div class="spacer" />
-        <el-button :icon="Plus" @click="openCreate">新增路由</el-button>
-        <div class="hint" v-if="unpricedModelCount > 0">
-          {{ unpricedModelCount }} 个模型未定价：仍可调用，但不会计入成本统计
-        </div>
-        <div v-if="diffTotal > 0" class="hint diff-summary">
-          待保存：新增 {{ draftDiff.added }} · 修改 {{ draftDiff.modified }} · 删除 {{ draftDiff.deleted }}
-        </div>
-        <template v-if="diffTotal > 0">
-          <div class="hint">{{ diffTotal }} 条改动未保存</div>
-          <el-button @click="discardLocal">放弃改动</el-button>
-          <el-button type="primary" :loading="saving" @click="saveAll">保存全部</el-button>
-        </template>
-      </template>
-
-      <template v-else>
-        <el-input
-          v-model="routeKeyword"
-          class="w-200"
-          placeholder="搜索模型 / 上游"
-          aria-label="搜索路由的模型或上游"
-          clearable
-          :prefix-icon="Search"
-        />
-        <el-select v-model="routeStatusFilter" class="filter-select" aria-label="路由状态">
-          <el-option label="全部状态" value="all" />
-          <el-option label="已启用" value="enabled" />
-          <el-option label="已停用" value="disabled" />
-          <el-option label="未保存改动" value="dirty" />
-        </el-select>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
-        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
-        <el-button @click="discardLocal">放弃改动</el-button>
-        <div class="spacer" />
-        <div class="hint" v-if="diffTotal > 0">{{ diffTotal }} 条改动未保存</div>
-        <div v-if="diffTotal > 0" class="hint diff-summary">
-          新增 {{ draftDiff.added }} · 修改 {{ draftDiff.modified }} · 删除 {{ draftDiff.deleted }}
-        </div>
-        <el-button
-          type="primary"
-          :loading="saving"
-          :disabled="diffTotal === 0"
-          :title="diffTotal === 0 ? '没有待保存的改动' : `用当前列表覆盖线上 ${drafts.length} 条路由`"
-          @click="saveAll"
-        >
-          保存全部改动（{{ drafts.length }} 条）
-        </el-button>
-      </template>
-    </div>
-
-    <el-alert
-      v-if="viewMode === 'routes'"
-      type="info"
-      :closable="false"
-      show-icon
-      style="margin-bottom: 16px"
-    >
-      <template #title>请求如何分配到上游</template>
-      <div class="hint">
-        <div>· 模型名支持 <span class="mono">*</span> 通配；一个模型可以绑定多个上游。</div>
-        <div>· 优先级数字越小越先使用，同一优先级内按权重分配流量。</div>
-        <div>· 修改先暂存在本地，点「保存全部」后才会覆盖线上路由。</div>
-        <div>· 重试、熔断和「锁定上游」在编辑路由时设置；锁定后失败不再重试，也不会切换上游。</div>
-      </div>
-    </el-alert>
-
-    <!-- 加载失败：不展示空表格，给出重试入口 -->
-    <el-card v-if="listError" class="section-card">
-      <ErrorState title="模型路由加载失败" :message="listError" @retry="loadData" />
-    </el-card>
-
-    <!-- ===== 模型视图：按对外模型名聚合 ===== -->
-    <el-card v-if="!listError && viewMode === 'models'" shadow="never" class="section-card">
-      <!-- 手机：模型卡片，聚合上游、价格与健康度 -->
-      <div v-if="showCards" v-loading="pageLoading" class="route-cards">
-        <EmptyState v-if="!filteredOverviewRows.length" :title="modelsEmptyTitle" :description="modelsEmptyText">
-          <template #actions>
-            <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
-          </template>
-        </EmptyState>
-        <article v-for="row in pagedOverviewRows" :key="row.model" class="route-card">
-          <div class="route-card-head">
-            <CopyText :text="row.model" :truncate="26" />
-            <el-tag v-if="row.wildcard" size="small" type="warning" effect="plain">通配</el-tag>
-            <el-tag v-if="row.autoManaged" size="small" type="primary" effect="plain">自动</el-tag>
-          </div>
-          <div v-if="row.upstreamNames.length" class="route-card-meta">
-            {{ row.upstreamNames.join('、') }}
-          </div>
-          <div class="route-card-tags">
-            <el-tag :type="priceTagType(row.priceState)" size="small" effect="plain" :title="priceTooltip(row)">
-              {{ priceLabel(row.priceState) }}
-            </el-tag>
-            <el-tag :type="healthTagType(row.health)" size="small" effect="plain" :title="row.healthText">
-              {{ healthLabel(row.health) }}
-            </el-tag>
-            <span class="route-card-count" :class="{ 'text-warn': row.enabledCount === 0 }">
-              路由 {{ row.enabledCount }}/{{ row.totalCount }}
+    <el-card shadow="never" class="section-card routes-card">
+      <template #header>
+        <div class="routes-card-head">
+          <div class="routes-card-title">
+            <el-radio-group v-model="viewMode" size="small" aria-label="路由视图">
+              <el-radio-button value="models">模型总览</el-radio-button>
+              <el-radio-button value="routes">路由配置</el-radio-button>
+            </el-radio-group>
+            <el-popover placement="bottom-start" :width="380" trigger="click">
+              <template #reference>
+                <button type="button" class="routes-help-btn" aria-label="路由规则说明">
+                  <el-icon><QuestionFilled /></el-icon>
+                </button>
+              </template>
+              <div class="routes-help-pop">
+                <div class="routes-help-title">请求如何分配到上游</div>
+                <p>· 模型名支持 <span class="mono">*</span> 通配；一个模型可以绑定多个上游。</p>
+                <p>· 优先级数字越小越先使用，同一优先级内按权重分配流量。</p>
+                <p>· 修改先暂存在本地，点「保存全部」后才会覆盖线上路由。</p>
+                <p>· 重试、熔断和「锁定上游」在编辑路由时设置；锁定后失败不再重试，也不会切换上游。</p>
+              </div>
+            </el-popover>
+            <span class="hint">
+              {{
+                viewMode === 'models'
+                  ? `${filteredOverviewRows.length} 个模型`
+                  : `${filteredRoutes.length} 条路由`
+              }}
             </span>
-            <span v-if="row.aliases.length" class="route-card-count">别名 {{ row.aliases.length }}</span>
           </div>
-          <div class="route-card-foot">
-            <span class="spacer" />
-            <el-button size="small" @click="openDetail(row)">查看详情</el-button>
+          <div class="routes-card-tools">
+            <template v-if="viewMode === 'models'">
+              <el-input
+                v-model="modelKeyword"
+                class="search-input"
+                placeholder="搜索模型名 / 上游 / 别名"
+                aria-label="搜索模型名、上游或别名"
+                clearable
+                :prefix-icon="Search"
+              />
+            </template>
+            <template v-else>
+              <el-input
+                v-model="routeKeyword"
+                class="search-input"
+                placeholder="搜索模型 / 上游"
+                aria-label="搜索路由的模型或上游"
+                clearable
+                :prefix-icon="Search"
+              />
+              <el-select v-model="routeStatusFilter" class="status-filter" aria-label="路由状态">
+                <el-option label="全部状态" value="all" />
+                <el-option label="已启用" value="enabled" />
+                <el-option label="已停用" value="disabled" />
+                <el-option label="未保存改动" value="dirty" />
+              </el-select>
+            </template>
+            <ListViewToggle v-model="listView" />
           </div>
-        </article>
-      </div>
+        </div>
+      </template>
 
-      <el-table v-else :data="pagedOverviewRows" v-loading="pageLoading" size="small">
-        <template #empty>
-          <EmptyState :title="modelsEmptyTitle" :description="modelsEmptyText">
+      <!-- 加载失败：不展示空表格，给出重试入口 -->
+      <ErrorState
+        v-if="listError"
+        title="模型路由加载失败"
+        :message="listError"
+        @retry="loadData"
+      />
+
+      <!-- ===== 模型视图：按对外模型名聚合 ===== -->
+      <template v-else-if="viewMode === 'models'">
+        <div v-if="unpricedModelCount > 0" class="routes-notice" role="region" aria-label="未定价提示">
+          <el-icon aria-hidden="true"><WarningFilled /></el-icon>
+          <span>{{ unpricedModelCount }} 个模型未定价：仍可调用，但不会计入成本统计</span>
+          <el-button link type="primary" @click="gotoUnpriced">去定价</el-button>
+        </div>
+
+        <!-- 手机：模型卡片，聚合上游、价格与健康度 -->
+        <div v-if="showCards" class="route-cards">
+          <EmptyState v-if="!filteredOverviewRows.length" :title="modelsEmptyTitle" :description="modelsEmptyText">
             <template #actions>
-              <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
+              <el-button v-if="hasOverviewFilter" @click="clearOverviewFilters">清空筛选</el-button>
+              <el-button type="primary" :icon="Plus" @click="openCreateFromContext">新增路由</el-button>
             </template>
           </EmptyState>
-        </template>
-
-        <el-table-column label="对外模型名" :min-width="isNarrow ? 110 : isCompact ? 180 : isTablet ? 200 : isDense ? 215 : 230" :show-overflow-tooltip="!isNarrow">
-          <template #default="{ row }">
-            <div class="cell-inline">
-              <CopyText :text="row.model" :truncate="28" />
+          <article v-for="row in pagedOverviewRows" :key="row.model" class="route-card">
+            <div class="route-card-head">
+              <CopyText :text="row.model" :truncate="26" />
               <el-tag v-if="row.wildcard" size="small" type="warning" effect="plain">通配</el-tag>
               <el-tag v-if="row.autoManaged" size="small" type="primary" effect="plain">自动</el-tag>
             </div>
-            <div v-if="isNarrow || isTablet" class="sub-line muted">
-              <span v-if="row.upstreamNames.length">{{ row.upstreamNames.join('、') }}</span>
-              <span v-if="isNarrow" class="route-count">路由 {{ row.enabledCount }}/{{ row.totalCount }}</span>
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isNarrow && !isTablet" label="上游" :min-width="isDense ? 195 : 210">
-          <template #default="{ row }">
-            <div class="tag-group">
-              <el-tag
-                v-for="n in row.upstreamNames.slice(0, 2)"
+            <div v-if="row.upstreamNames.length" class="route-card-upstreams">
+              <button
+                v-for="n in row.upstreamNames.slice(0, 3)"
                 :key="n"
-                size="small"
-                effect="plain"
+                type="button"
+                class="card-upstream-link"
+                :disabled="!upstreamIdByName(row, n)"
+                :title="`查看上游配置：${n}`"
+                :aria-label="`查看上游 ${n} 配置`"
+                @click="gotoUpstream(upstreamIdByName(row, n))"
               >
                 {{ n }}
-              </el-tag>
-              <el-tooltip
-                v-if="row.upstreamNames.length > 2"
-                :content="row.upstreamNames.join('、')"
-                placement="top"
-              >
-                <el-tag size="small" type="info" effect="plain">
-                  +{{ row.upstreamNames.length - 2 }}
-                </el-tag>
-              </el-tooltip>
+              </button>
+              <span v-if="row.upstreamNames.length > 3" class="route-card-count">
+                +{{ row.upstreamNames.length - 3 }}
+              </span>
             </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="优先级" width="90" align="center">
-          <template #default="{ row }">
-            <span v-if="row.minPriority != null">{{ row.minPriority }}</span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isNarrow" label="路由" width="96" align="center">
-          <template #default="{ row }">
-            <span :class="{ 'text-warn': row.enabledCount === 0 }">
-              {{ row.enabledCount }}/{{ row.totalCount }}
-            </span>
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isCompact" label="价格" width="118" align="right">
-          <template #default="{ row }">
-            <el-tooltip :content="priceTooltip(row)" placement="top">
-              <el-tag :type="priceTagType(row.priceState)" size="small" effect="plain">
-                {{ priceLabel(row.priceState) }}
-              </el-tag>
-            </el-tooltip>
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="别名" width="80" align="center">
-          <template #default="{ row }">
-            <span v-if="row.aliases.length">{{ row.aliases.length }}</span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="状态" :width="isNarrow ? 76 : isTablet ? 110 : 120" align="center">
-          <template #default="{ row }">
-            <el-tooltip :content="row.healthText" placement="top">
-              <el-tag :type="healthTagType(row.health)" size="small" effect="plain">
+            <div class="route-card-tags">
+              <button
+                type="button"
+                class="tag-link"
+                :title="priceActionTitle(row)"
+                :aria-label="`配置模型 ${row.model} 的价格`"
+                @click="openPriceForRow(row)"
+              >
+                <el-tag :type="priceTagType(row.priceState)" size="small" effect="plain">
+                  {{ priceLabel(row.priceState) }}
+                </el-tag>
+              </button>
+              <el-tag :type="healthTagType(row.health)" size="small" effect="plain" :title="row.healthText">
                 {{ healthLabel(row.health) }}
               </el-tag>
-            </el-tooltip>
-          </template>
-        </el-table-column>
+              <span class="route-card-count" :class="{ 'text-warn': row.enabledCount === 0 }">
+                路由 {{ row.enabledCount }}/{{ row.totalCount }}
+              </span>
+              <button
+                v-if="row.aliases.length"
+                type="button"
+                class="route-card-count route-card-link"
+                :title="`查看模型 ${row.model} 的别名`"
+                :aria-label="`查看模型 ${row.model} 的别名`"
+                @click="gotoAliases(row.model)"
+              >
+                别名 {{ row.aliases.length }}
+              </button>
+            </div>
+            <div class="route-card-foot">
+              <el-button
+                v-if="row.priceState === 'unpriced' || row.priceState === 'partial'"
+                size="small"
+                link
+                type="primary"
+                @click="openPriceForRow(row)"
+              >
+                去定价
+              </el-button>
+              <span class="spacer" />
+              <el-button size="small" @click="openDetail(row)">查看详情</el-button>
+            </div>
+          </article>
+        </div>
 
-        <el-table-column
-          label="操作"
-          :width="isNarrow ? 56 : 90"
-          :fixed="isNarrow ? false : 'right'"
-          align="center"
-        >
-          <template #default="{ row }">
-            <el-button
-              link
-              type="primary"
-              :aria-label="`查看模型 ${row.model} 详情`"
-              @click="openDetail(row)"
-            >
-              详情
-            </el-button>
+        <el-table v-else :data="pagedOverviewRows" size="small">
+          <template #empty>
+            <EmptyState :title="modelsEmptyTitle" :description="modelsEmptyText">
+              <template #actions>
+                <el-button v-if="hasOverviewFilter" @click="clearOverviewFilters">清空筛选</el-button>
+                <el-button type="primary" :icon="Plus" @click="openCreateFromContext">新增路由</el-button>
+              </template>
+            </EmptyState>
           </template>
-        </el-table-column>
-      </el-table>
-      <TablePager
-        v-if="filteredOverviewRows.length"
-        v-model:page="modelsPage"
-        v-model:size="modelsPageSize"
-        :total="filteredOverviewRows.length"
-        :page-sizes="[10, 20, 50]"
-      />
-    </el-card>
 
-    <!-- ===== 路由视图：现有编辑表格 ===== -->
-    <el-card v-else-if="!listError" shadow="never" class="section-card">
-      <!-- 手机：路由草稿卡片，保留启用、编辑与删除 -->
-      <div v-if="showCards" v-loading="pageLoading" class="route-cards">
-        <EmptyState v-if="!filteredRoutes.length" :title="routesEmptyTitle" :description="routesEmptyDesc">
-          <template #actions>
-            <el-button v-if="hasRouteFilter" @click="clearRouteFilters">清空筛选</el-button>
-            <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
-          </template>
-        </EmptyState>
-        <article v-for="row in pagedRoutes" :key="rowKey(row)" class="route-card">
-          <div class="route-card-head">
-            <CopyText :text="row.model_pattern" :truncate="24" />
-            <el-tag v-if="row.managed_by === 'auto'" size="small" type="primary" effect="plain">自动</el-tag>
-            <el-tag v-if="isRowDirty(row)" size="small" type="warning" effect="plain">未保存</el-tag>
-            <span class="spacer" />
-            <el-switch
-              v-model="row.enabled"
-              size="small"
-              :aria-label="`${row.enabled ? '禁用' : '启用'}路由 ${row.model_pattern}`"
-            />
-          </div>
-          <div class="route-card-meta">{{ row.upstreamName }}</div>
-          <div class="route-card-meta">
-            优先级 {{ row.priority }} · 权重 {{ row.weight }} · 重试 {{ row.retries }}
-            <template v-if="row.override_model"> · 覆盖 {{ row.override_model }}</template>
-          </div>
-          <div class="route-card-foot">
-            <span class="spacer" />
-            <el-button size="small" @click="openEditRoute(row)">编辑</el-button>
-            <el-button size="small" type="danger" @click="removeRouteRow(row)">删除</el-button>
-          </div>
-        </article>
-      </div>
+          <el-table-column
+            label="对外模型名"
+            :min-width="isNarrow ? 110 : isCompact ? 180 : isTablet ? 200 : isDense ? 215 : 230"
+            :show-overflow-tooltip="!isNarrow"
+          >
+            <template #default="{ row }">
+              <div class="cell-inline">
+                <CopyText :text="row.model" :truncate="28" />
+                <el-tag v-if="row.wildcard" size="small" type="warning" effect="plain">通配</el-tag>
+                <el-tag v-if="row.autoManaged" size="small" type="primary" effect="plain">自动</el-tag>
+              </div>
+              <div v-if="isNarrow || isTablet" class="sub-line muted">
+                <span v-if="row.upstreamNames.length">{{ row.upstreamNames.join('、') }}</span>
+                <span v-if="isNarrow" class="route-count">路由 {{ row.enabledCount }}/{{ row.totalCount }}</span>
+              </div>
+            </template>
+          </el-table-column>
 
-      <el-table v-else :data="pagedRoutes" size="small">
-        <template #empty>
-          <EmptyState :title="routesEmptyTitle" :description="routesEmptyDesc">
+          <el-table-column v-if="!isNarrow && !isTablet" label="上游" :min-width="isDense ? 195 : 210">
+            <template #default="{ row }">
+              <div class="tag-group">
+                <button
+                  v-for="n in row.upstreamNames.slice(0, 2)"
+                  :key="n"
+                  type="button"
+                  class="tag-link"
+                  :disabled="!upstreamIdByName(row, n)"
+                  :title="`查看上游配置：${n}`"
+                  :aria-label="`查看上游 ${n} 配置`"
+                  @click="gotoUpstream(upstreamIdByName(row, n))"
+                >
+                  <el-tag size="small" effect="plain">{{ n }}</el-tag>
+                </button>
+                <el-tooltip
+                  v-if="row.upstreamNames.length > 2"
+                  :content="row.upstreamNames.join('、')"
+                  placement="top"
+                >
+                  <el-tag size="small" type="info" effect="plain">
+                    +{{ row.upstreamNames.length - 2 }}
+                  </el-tag>
+                </el-tooltip>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="优先级" width="90" align="center">
+            <template #default="{ row }">
+              <span v-if="row.minPriority != null">{{ row.minPriority }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column v-if="!isNarrow" label="路由" width="96" align="center">
+            <template #default="{ row }">
+              <span :class="{ 'text-warn': row.enabledCount === 0 }">
+                {{ row.enabledCount }}/{{ row.totalCount }}
+              </span>
+            </template>
+          </el-table-column>
+
+          <el-table-column v-if="!isCompact" label="价格" width="118" align="right">
+            <template #default="{ row }">
+              <el-tooltip :content="priceActionTitle(row)" placement="top">
+                <button
+                  type="button"
+                  class="tag-link"
+                  :aria-label="`配置模型 ${row.model} 的价格`"
+                  @click="openPriceForRow(row)"
+                >
+                  <el-tag :type="priceTagType(row.priceState)" size="small" effect="plain">
+                    {{ priceLabel(row.priceState) }}
+                  </el-tag>
+                </button>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+
+          <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="别名" width="80" align="center">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.aliases.length"
+                link
+                type="primary"
+                :aria-label="`查看模型 ${row.model} 的 ${row.aliases.length} 个别名`"
+                @click="gotoAliases(row.model)"
+              >
+                {{ row.aliases.length }}
+              </el-button>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="状态" :width="isNarrow ? 76 : isTablet ? 110 : 120" align="center">
+            <template #default="{ row }">
+              <el-tooltip :content="row.healthText" placement="top">
+                <el-tag :type="healthTagType(row.health)" size="small" effect="plain">
+                  {{ healthLabel(row.health) }}
+                </el-tag>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+
+          <el-table-column
+            label="操作"
+            :width="isNarrow ? 56 : 90"
+            :fixed="isNarrow ? false : 'right'"
+            align="center"
+          >
+            <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                :aria-label="`查看模型 ${row.model} 详情`"
+                @click="openDetail(row)"
+              >
+                详情
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <TablePager
+          v-if="filteredOverviewRows.length"
+          v-model:page="modelsPage"
+          v-model:size="modelsPageSize"
+          :total="filteredOverviewRows.length"
+          :page-sizes="[10, 20, 50]"
+        />
+      </template>
+
+      <!-- ===== 路由视图：编辑草稿 ===== -->
+      <template v-else>
+        <div v-if="diffTotal > 0" class="routes-dirty-bar" role="region" aria-label="待保存的路由改动">
+          <span class="routes-dirty-dot" aria-hidden="true" />
+          <span class="routes-dirty-text">
+            待保存：新增 <b>{{ draftDiff.added }}</b> · 修改 <b>{{ draftDiff.modified }}</b> · 删除
+            <b>{{ draftDiff.deleted }}</b>
+          </span>
+          <span class="spacer" />
+          <span class="hint">{{ diffTotal }} 条改动未保存</span>
+          <el-button size="small" @click="discardLocal">放弃改动</el-button>
+          <el-button size="small" type="primary" :loading="saving" @click="saveAll">
+            保存全部改动（{{ drafts.length }} 条）
+          </el-button>
+        </div>
+
+        <!-- 手机：路由草稿卡片，保留启用、编辑与删除 -->
+        <div v-if="showCards" class="route-cards">
+          <EmptyState v-if="!filteredRoutes.length" :title="routesEmptyTitle" :description="routesEmptyDesc">
             <template #actions>
               <el-button v-if="hasRouteFilter" @click="clearRouteFilters">清空筛选</el-button>
-              <el-button type="primary" :icon="Plus" @click="openCreate">新增路由</el-button>
+              <el-button type="primary" :icon="Plus" @click="openCreateFromContext">新增路由</el-button>
             </template>
           </EmptyState>
-        </template>
-
-        <el-table-column
-          label="模型模式"
-          :min-width="isNarrow ? 130 : isTablet ? 220 : 230"
-          :show-overflow-tooltip="!isNarrow"
-        >
-          <template #default="{ row }">
-            <div class="cell-inline">
+          <article v-for="row in pagedRoutes" :key="rowKey(row)" class="route-card">
+            <div class="route-card-head">
               <CopyText :text="row.model_pattern" :truncate="24" />
-              <el-tooltip
-                v-if="row.managed_by === 'auto'"
-                content="由上游模型同步托管：自动跟随上游模型列表增删。要手动编辑，先关闭该上游的自动跟随"
-                placement="top"
-              >
-                <el-tag size="small" type="primary" effect="plain">自动</el-tag>
-              </el-tooltip>
+              <el-tag v-if="row.managed_by === 'auto'" size="small" type="primary" effect="plain">自动</el-tag>
               <el-tag v-if="isRowDirty(row)" size="small" type="warning" effect="plain">未保存</el-tag>
+              <span class="spacer" />
+              <el-switch
+                v-model="row.enabled"
+                size="small"
+                :aria-label="`${row.enabled ? '禁用' : '启用'}路由 ${row.model_pattern}`"
+              />
             </div>
-            <div v-if="isNarrow || isTablet" class="sub-line muted">
-              {{ row.upstreamName }}
+            <div class="route-card-meta">
+              <button
+                v-if="row.upstream_id"
+                type="button"
+                class="card-upstream-link"
+                :title="`查看上游配置：${row.upstreamName}`"
+                :aria-label="`查看上游 ${row.upstreamName} 配置`"
+                @click="gotoUpstream(row.upstream_id)"
+              >
+                {{ row.upstreamName }}
+              </button>
             </div>
-            <div v-if="isNarrow" class="sub-line muted">
+            <div class="route-card-meta">
               优先级 {{ row.priority }} · 权重 {{ row.weight }} · 重试 {{ row.retries }}
+              <template v-if="row.override_model"> · 覆盖 {{ row.override_model }}</template>
             </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isNarrow && !isTablet" label="上游" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">
-            <CopyText :text="row.upstreamName" :truncate="24" />
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isNarrow && !isTablet" label="上游模型名" min-width="140" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.override_model">{{ row.override_model }}</span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column v-if="!isNarrow && !isCompact" prop="priority" label="优先级" width="90" align="center" />
-        <el-table-column v-if="!isNarrow && !isCompact" prop="weight" label="权重" width="80" align="center" />
-
-        <el-table-column v-if="!isTablet" label="更新时间" width="180">
-          <template #default="{ row }">{{ fmtTime(row.updatedAt) }}</template>
-        </el-table-column>
-
-        <el-table-column label="启用" :width="isNarrow ? 64 : 80" align="center">
-          <template #default="{ row }">
-            <el-switch
-              v-model="row.enabled"
-              size="small"
-              :aria-label="`${row.enabled ? '禁用' : '启用'}路由 ${row.model_pattern}`"
-            />
-          </template>
-        </el-table-column>
-
-        <!-- 操作列：窄屏不再 fixed 并把两个按钮收进下拉菜单 -->
-        <el-table-column
-          label="操作"
-          :width="isNarrow ? 80 : 120"
-          :fixed="isNarrow ? false : 'right'"
-        >
-          <template #default="{ row }">
-            <el-dropdown
-              v-if="isNarrow"
-              trigger="click"
-              @command="(c: string) => onRowAction(c, row)"
-            >
-              <el-button size="small" :aria-label="`路由操作 ${row.model_pattern}`">
-                操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+            <div class="route-card-foot">
+              <el-button
+                v-if="priceableModel(row)"
+                size="small"
+                link
+                type="primary"
+                @click="openRoutePricing(row)"
+              >
+                定价
               </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
-                </el-dropdown-menu>
+              <span class="spacer" />
+              <el-button size="small" @click="openEditRoute(row)">编辑</el-button>
+              <el-button size="small" type="danger" @click="removeRouteRow(row)">删除</el-button>
+            </div>
+          </article>
+        </div>
+
+        <el-table v-else :data="pagedRoutes" size="small">
+          <template #empty>
+            <EmptyState :title="routesEmptyTitle" :description="routesEmptyDesc">
+              <template #actions>
+                <el-button v-if="hasRouteFilter" @click="clearRouteFilters">清空筛选</el-button>
+                <el-button type="primary" :icon="Plus" @click="openCreateFromContext">新增路由</el-button>
               </template>
-            </el-dropdown>
-            <template v-else>
-              <el-button size="small" link type="primary" @click="openEditRoute(row)">编辑</el-button>
-              <el-button size="small" link type="danger" @click="removeRouteRow(row)">删除</el-button>
-            </template>
+            </EmptyState>
           </template>
-        </el-table-column>
-      </el-table>
-      <TablePager
-        v-if="filteredRoutes.length"
-        v-model:page="routesPage"
-        v-model:size="routesPageSize"
-        :total="filteredRoutes.length"
-        :page-sizes="[10, 20, 50]"
-      />
-      <div class="hint table-note">
-        重试、熔断、锁定上游与排序在「编辑」弹窗中设置；列表只显示常用参数。
-      </div>
+
+          <el-table-column
+            label="模型模式"
+            :min-width="isNarrow ? 130 : isTablet ? 220 : 230"
+            :show-overflow-tooltip="!isNarrow"
+          >
+            <template #default="{ row }">
+              <div class="cell-inline">
+                <CopyText :text="row.model_pattern" :truncate="24" />
+                <el-tooltip
+                  v-if="row.managed_by === 'auto'"
+                  content="由上游模型同步托管：自动跟随上游模型列表增删。要手动编辑，先关闭该上游的自动跟随"
+                  placement="top"
+                >
+                  <el-tag size="small" type="primary" effect="plain">自动</el-tag>
+                </el-tooltip>
+                <el-tag v-if="isRowDirty(row)" size="small" type="warning" effect="plain">未保存</el-tag>
+              </div>
+              <div v-if="isNarrow || isTablet" class="sub-line muted">
+                {{ row.upstreamName }}
+              </div>
+              <div v-if="isNarrow" class="sub-line muted">
+                优先级 {{ row.priority }} · 权重 {{ row.weight }} · 重试 {{ row.retries }}
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column
+            v-if="!isNarrow && !isTablet"
+            label="上游"
+            min-width="180"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                class="cell-link-btn"
+                :title="`查看上游配置：${row.upstreamName}`"
+                @click="gotoUpstream(row.upstream_id)"
+              >
+                {{ row.upstreamName }}
+              </el-button>
+            </template>
+          </el-table-column>
+
+          <el-table-column v-if="!isNarrow && !isTablet" label="上游模型名" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.override_model">{{ row.override_model }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column v-if="!isNarrow && !isCompact" prop="priority" label="优先级" width="90" align="center" />
+          <el-table-column v-if="!isNarrow && !isCompact" prop="weight" label="权重" width="80" align="center" />
+
+          <el-table-column v-if="!isTablet" label="更新时间" width="180">
+            <template #default="{ row }">{{ fmtTime(row.updatedAt) }}</template>
+          </el-table-column>
+
+          <el-table-column label="启用" :width="isNarrow ? 64 : 80" align="center">
+            <template #default="{ row }">
+              <el-switch
+                v-model="row.enabled"
+                size="small"
+                :aria-label="`${row.enabled ? '禁用' : '启用'}路由 ${row.model_pattern}`"
+              />
+            </template>
+          </el-table-column>
+
+          <!-- 操作列：窄屏收进下拉菜单 -->
+          <el-table-column
+            label="操作"
+            :width="isNarrow ? 80 : 150"
+            :fixed="isNarrow ? false : 'right'"
+          >
+            <template #default="{ row }">
+              <el-dropdown
+                v-if="isNarrow"
+                trigger="click"
+                @command="(c: string) => onRowAction(c, row)"
+              >
+                <el-button size="small" :aria-label="`路由操作 ${row.model_pattern}`">
+                  操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                    <el-dropdown-item command="price" :disabled="!priceableModel(row)">
+                      配置价格
+                    </el-dropdown-item>
+                    <el-dropdown-item command="upstream">查看上游配置</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <template v-else>
+                <el-button size="small" link type="primary" @click="openEditRoute(row)">编辑</el-button>
+                <el-button
+                  v-if="priceableModel(row)"
+                  size="small"
+                  link
+                  type="primary"
+                  @click="openRoutePricing(row)"
+                >
+                  定价
+                </el-button>
+                <el-button size="small" link type="danger" @click="removeRouteRow(row)">删除</el-button>
+              </template>
+            </template>
+          </el-table-column>
+        </el-table>
+        <TablePager
+          v-if="filteredRoutes.length"
+          v-model:page="routesPage"
+          v-model:size="routesPageSize"
+          :total="filteredRoutes.length"
+          :page-sizes="[10, 20, 50]"
+        />
+        <div class="hint table-note">
+          重试、熔断、锁定上游与排序在「编辑」弹窗中设置；列表只显示常用参数。
+        </div>
+      </template>
     </el-card>
 
-    <!-- 新增 / 编辑弹窗 -->
-    <el-dialog
+    <!-- 新增 / 编辑路由：右侧抽屉 + 分区，和上游 / 价格表单保持同一套节奏 -->
+    <el-drawer
       v-model="dialogVisible"
       :title="dialogTitle"
-      class="dlg"
+      :size="isNarrow ? '100%' : 'min(600px, 92vw)'"
+      class="drawer-form"
       :close-on-click-modal="false"
       destroy-on-close
       :before-close="(done: () => void) => dirtyGuard.confirmClose(done)"
     >
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" @submit.prevent>
-        <el-divider content-position="left">基础</el-divider>
+      <el-form
+        ref="formRef"
+        :model="form"
+        :rules="rules"
+        label-position="top"
+        class="route-form"
+        scroll-to-error
+        @submit.prevent
+      >
+        <nav class="form-nav" aria-label="表单分区">
+          <el-button link size="small" @click="scrollToSection('route-basic')">基础</el-button>
+          <el-button link size="small" @click="scrollToSection('route-params')">路由参数</el-button>
+          <el-button link size="small" @click="scrollToSection('route-retry')">重试 / 熔断</el-button>
+        </nav>
 
-        <el-form-item label="模型名 / 通配" prop="model_pattern">
-          <el-input
-            v-model="form.model_pattern"
-            placeholder="支持 * 通配，例如 gpt-4*"
-            clearable
-          />
-          <div class="hint w-full">可填写完整模型名，也可用 * 匹配一组模型。</div>
-        </el-form-item>
+        <section id="route-basic" class="form-section">
+          <div class="form-section-head">
+            <div>
+              <h3>基础</h3>
+              <p>对外模型名与要转发到的上游</p>
+            </div>
+          </div>
 
-        <el-form-item label="上游" prop="upstream_id">
-          <el-select
-            class="w-full"
-            v-model="form.upstream_id"
-            filterable
-            placeholder="请选择上游"
-          >
-            <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
-          </el-select>
-        </el-form-item>
+          <el-form-item label="模型名 / 通配" prop="model_pattern">
+            <el-input
+              v-model="form.model_pattern"
+              placeholder="支持 * 通配，例如 gpt-4*"
+              clearable
+            />
+            <div class="form-hint">可填写完整模型名，也可用 * 匹配一组模型。</div>
+          </el-form-item>
 
-        <el-form-item label="上游模型名" prop="override_model">
-          <el-input
-            v-model="form.override_model"
-            placeholder="留空则使用请求中的模型名"
-            clearable
-          />
-          <div class="hint w-full">需要把对外模型名映射为上游真实模型名时填写。</div>
-        </el-form-item>
+          <el-form-item label="上游" prop="upstream_id">
+            <el-select
+              class="w-full"
+              v-model="form.upstream_id"
+              filterable
+              placeholder="请选择上游"
+            >
+              <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
+            </el-select>
+            <div v-if="!upstreams.length" class="form-hint">
+              还没有可用上游，
+              <el-button link type="primary" size="small" @click="goAddUpstreamFromDialog">
+                先去添加上游
+              </el-button>
+            </div>
+          </el-form-item>
 
-        <el-divider content-position="left">路由参数</el-divider>
+          <el-form-item label="上游模型名（可选）" prop="override_model">
+            <el-input
+              v-model="form.override_model"
+              placeholder="留空则使用请求中的模型名"
+              clearable
+            />
+            <div class="form-hint">需要把对外模型名映射为上游真实模型名时填写。</div>
+          </el-form-item>
+        </section>
 
-        <el-form-item label="优先级" prop="priority">
-          <el-input-number class="w-200" v-model="form.priority" :min="0" :step="1" :precision="0" />
-          <div class="hint w-full">数字越小越先使用；同一优先级内按权重分配流量。</div>
-        </el-form-item>
+        <section id="route-params" class="form-section">
+          <div class="form-section-head">
+            <div>
+              <h3>路由参数</h3>
+              <p>多个上游时按优先级与权重分配请求</p>
+            </div>
+          </div>
+          <div class="form-grid">
+            <el-form-item label="优先级" prop="priority">
+              <el-input-number class="w-full" v-model="form.priority" :min="0" :step="1" :precision="0" />
+              <div class="form-hint">数字越小越先使用</div>
+            </el-form-item>
 
-        <el-form-item label="权重" prop="weight">
-          <el-input-number class="w-200" v-model="form.weight" :min="1" :step="1" :precision="0" />
-          <div class="hint w-full">仅在同一优先级内生效；数值越大，分到的请求越多。</div>
-        </el-form-item>
+            <el-form-item label="权重" prop="weight">
+              <el-input-number class="w-full" v-model="form.weight" :min="1" :step="1" :precision="0" />
+              <div class="form-hint">同优先级内按权重分流</div>
+            </el-form-item>
 
-        <el-form-item label="启用" prop="enabled">
-          <el-switch v-model="form.enabled" />
-        </el-form-item>
+            <el-form-item label="启用" prop="enabled">
+              <div class="switch-line">
+                <el-switch v-model="form.enabled" />
+                <span class="form-hint">关闭后请求不会再分配到该路由</span>
+              </div>
+            </el-form-item>
 
-        <el-form-item label="排序" prop="sort_order">
-          <el-input-number class="w-200" v-model="form.sort_order" :min="0" :step="1" :precision="0" />
-          <div class="hint w-full">用于同一优先级内的排序和故障转移顺序；不改变优先级。</div>
-        </el-form-item>
+            <el-form-item label="排序" prop="sort_order">
+              <el-input-number class="w-full" v-model="form.sort_order" :min="0" :step="1" :precision="0" />
+              <div class="form-hint">用于同优先级内的故障转移顺序</div>
+            </el-form-item>
+          </div>
+        </section>
 
-        <el-divider content-position="left">重试 / 熔断</el-divider>
+        <section id="route-retry" class="form-section">
+          <div class="form-section-head">
+            <div>
+              <h3>重试 / 熔断</h3>
+              <p>失败后的重试与锁定上游行为</p>
+            </div>
+          </div>
+          <div class="form-grid">
+            <el-form-item label="重试次数" prop="retries">
+              <el-input-number class="w-full" v-model="form.retries" :min="0" :step="1" :precision="0" />
+              <div class="form-hint">请求失败后最多重试几次</div>
+            </el-form-item>
 
-        <el-form-item label="重试次数" prop="retries">
-          <el-input-number class="w-200" v-model="form.retries" :min="0" :step="1" :precision="0" />
-          <div class="hint w-full">请求失败后最多重试几次。</div>
-        </el-form-item>
+            <el-form-item label="锁定上游" prop="lock_upstream">
+              <div class="switch-line">
+                <el-switch v-model="form.lock_upstream" />
+                <span class="form-hint">失败时不再重试，也不切换上游</span>
+              </div>
+            </el-form-item>
 
-        <el-form-item label="重试状态码" prop="retry_status_codes">
-          <el-input
-            v-model="form.retry_status_codes"
-            placeholder="逗号分隔，留空使用默认值"
-            clearable
-            @blur="warnIgnoredStatusCodes"
-          />
-          <div class="hint w-full">触发重试的 HTTP 状态码；留空时使用默认值 429、500、502、503、504。</div>
-        </el-form-item>
-
-        <el-form-item label="锁定上游" prop="lock_upstream">
-          <el-switch v-model="form.lock_upstream" />
-          <div class="hint w-full">开启后，失败时不再重试，也不会切换到其他上游。</div>
-        </el-form-item>
+            <el-form-item class="form-grid-full" label="重试状态码" prop="retry_status_codes">
+              <el-input
+                v-model="form.retry_status_codes"
+                placeholder="逗号分隔，留空使用默认值"
+                clearable
+                @blur="warnIgnoredStatusCodes"
+              />
+              <div class="form-hint">留空使用默认值 429、500、502、503、504。</div>
+            </el-form-item>
+          </div>
+        </section>
       </el-form>
 
       <template #footer>
         <el-button @click="onCancelDialog">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submitDialog">保存</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
 
     <!-- 模型详情抽屉（模型视图） -->
     <ModelDetailDrawer
@@ -492,19 +666,23 @@
       @add-route="onAddRoute"
       @goto-pricing="gotoPricing"
       @goto-aliases="gotoAliases"
+      @edit-pricing="editPricingForRoute"
+      @goto-upstream="gotoUpstream"
+      @add-alias="addAliasForModel"
     />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Plus, ArrowDown, Refresh, Search } from '@element-plus/icons-vue'
+import { Plus, ArrowDown, QuestionFilled, Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
 import { aliasApi, pricingApi, routeApi, upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
 import CopyText from '@/components/common/CopyText.vue'
 import ModelDetailDrawer from '@/components/models/ModelDetailDrawer.vue'
+import ContextBar, { type ContextBarItem } from '@/components/common/ContextBar.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
@@ -515,9 +693,11 @@ import { useListView } from '@/composables/useListView'
 import { useModelBadges } from '@/composables/useModelBadges'
 import { MODEL_TAB_COPY } from './modelCopy'
 import { confirmDanger } from '@/utils/confirm'
+import { scrollToSection } from '@/utils/scroll'
 import { fmtTime } from '@/utils/format'
 import {
   buildModelOverview,
+  effectiveModelId,
   type ModelHealth,
   type ModelOverviewRow,
   type ModelPriceState,
@@ -575,18 +755,102 @@ function removeRouteRow(row: RouteRow) {
 
 /** 窄屏操作列下拉菜单分发（桌面端仍是行内按钮） */
 function onRowAction(command: string, row: RouteRow) {
+  if (command === 'upstream') {
+    gotoUpstream(row.upstream_id)
+    return
+  }
   const index = routeIndexOf(row)
   if (index < 0) return
   if (command === 'edit') openEdit(index)
+  else if (command === 'price') openRoutePricing(row)
   else if (command === 'delete') removeRow(index)
 }
 
 // —— 模型视图状态 ——
 const router = useRouter()
+const route = useRoute()
 const viewMode = ref<'models' | 'routes'>('models')
 const modelKeyword = ref('')
 const detailVisible = ref(false)
 const detailRow = ref<ModelOverviewRow | null>(null)
+
+// —— 跨子页联动上下文：模型 / 上游由别名、上游或价格面板带入 ——
+const contextModel = computed(() => {
+  const raw = route.query.model
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+const contextUpstreamRaw = computed(() => {
+  const raw = route.query.upstream
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+/** 兼容手填/外部传入上游名称：优先按 id 匹配，名称在列表加载后归一为 id */
+const contextUpstreamId = computed(() => {
+  const raw = contextUpstreamRaw.value
+  if (!raw) return ''
+  const byId = upstreams.value.find((u) => u.id === raw)
+  if (byId) return byId.id
+  const byName = upstreams.value.find((u) => u.name === raw)
+  return byName ? byName.id : raw
+})
+const contextUpstreamName = computed(() => {
+  const raw = contextUpstreamRaw.value
+  if (!raw) return ''
+  const row = upstreams.value.find((u) => u.id === raw) || upstreams.value.find((u) => u.name === raw)
+  return row?.name || raw
+})
+const contextItems = computed<ContextBarItem[]>(() => {
+  const items: ContextBarItem[] = []
+  if (contextModel.value) items.push({ key: 'model', label: '模型', value: contextModel.value })
+  if (contextUpstreamId.value) {
+    items.push({ key: 'upstream', label: '上游', value: contextUpstreamName.value })
+  }
+  return items
+})
+
+function applyModeFromQuery() {
+  const raw = route.query.mode
+  if (raw === 'routes' || raw === 'models') viewMode.value = raw
+}
+watch(() => route.query.mode, applyModeFromQuery, { immediate: true })
+
+// 手动切换模型总览 / 路由配置时同步 URL，刷新/分享与当前视图一致
+watch(viewMode, (mode) => {
+  const desired = mode === 'routes' ? 'routes' : ''
+  const current = typeof route.query.mode === 'string' ? route.query.mode : ''
+  if (current === desired) return
+  const q: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    const val = Array.isArray(v) ? v[0] : v
+    if (k === 'mode') continue
+    if (typeof val === 'string' && val !== '') q[k] = val
+  }
+  if (desired) q.mode = desired
+  router.replace({ query: q })
+})
+
+function removeQueryKeys(keys: string[]) {
+  let changed = false
+  const q: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    const val = Array.isArray(v) ? v[0] : v
+    if (keys.includes(k)) {
+      changed = true
+      continue
+    }
+    if (typeof val === 'string' && val !== '') q[k] = val
+  }
+  if (changed) router.replace({ query: q })
+}
+
+function clearContext(key: string) {
+  removeQueryKeys([key])
+}
+
+function clearAllContext() {
+  modelKeyword.value = ''
+  routeKeyword.value = ''
+  removeQueryKeys(['model', 'upstream'])
+}
 
 const enabledCount = computed(() => drafts.value.filter((r) => r.enabled).length)
 const uniqueModelCount = computed(() => new Set(drafts.value.map((r) => r.model_pattern)).size)
@@ -617,10 +881,24 @@ const overviewRows = computed(() =>
   buildModelOverview(overviewRoutes(), upstreams.value, prices.value, aliases.value),
 )
 
+const hasOverviewFilter = computed(
+  () => modelKeyword.value.trim() !== '' || !!contextModel.value || !!contextUpstreamId.value,
+)
+
 const filteredOverviewRows = computed(() => {
+  let rows = overviewRows.value
+  if (contextModel.value) {
+    const target = contextModel.value
+    rows = rows.filter(
+      (r) => r.model === target || r.routes.some((rt) => effectiveModelId(rt) === target),
+    )
+  }
+  if (contextUpstreamId.value) {
+    rows = rows.filter((r) => r.routes.some((rt) => rt.upstream_id === contextUpstreamId.value))
+  }
   const kw = modelKeyword.value.trim().toLowerCase()
-  if (!kw) return overviewRows.value
-  return overviewRows.value.filter(
+  if (!kw) return rows
+  return rows.filter(
     (r) =>
       r.model.toLowerCase().includes(kw) ||
       r.upstreamNames.some((n) => n.toLowerCase().includes(kw)) ||
@@ -637,7 +915,7 @@ const pagedOverviewRows = computed(() => {
   const start = (current - 1) * modelsPageSize.value
   return filteredOverviewRows.value.slice(start, start + modelsPageSize.value)
 })
-watch([modelKeyword, modelsPageSize], () => {
+watch([modelKeyword, modelsPageSize, contextModel, contextUpstreamId], () => {
   modelsPage.value = 1
 })
 watch(
@@ -653,11 +931,20 @@ type RouteStatusFilter = 'all' | 'enabled' | 'disabled' | 'dirty'
 const routeKeyword = ref('')
 const routeStatusFilter = ref<RouteStatusFilter>('all')
 const hasRouteFilter = computed(
-  () => routeKeyword.value.trim() !== '' || routeStatusFilter.value !== 'all',
+  () =>
+    routeKeyword.value.trim() !== '' ||
+    routeStatusFilter.value !== 'all' ||
+    !!contextModel.value ||
+    !!contextUpstreamId.value,
 )
 const filteredRoutes = computed(() => {
   const kw = routeKeyword.value.trim().toLowerCase()
   return drafts.value.filter((row) => {
+    if (contextModel.value) {
+      const effective = row.override_model?.trim() || row.model_pattern
+      if (row.model_pattern !== contextModel.value && effective !== contextModel.value) return false
+    }
+    if (contextUpstreamId.value && row.upstream_id !== contextUpstreamId.value) return false
     if (kw) {
       const hay = [row.model_pattern, row.upstreamName, row.override_model ?? '']
         .join(' ')
@@ -678,7 +965,7 @@ const pagedRoutes = computed(() => {
   const start = (current - 1) * routesPageSize.value
   return filteredRoutes.value.slice(start, start + routesPageSize.value)
 })
-watch([routeKeyword, routeStatusFilter, routesPageSize], () => {
+watch([routeKeyword, routeStatusFilter, routesPageSize, contextModel, contextUpstreamId], () => {
   routesPage.value = 1
 })
 watch(
@@ -693,27 +980,31 @@ const routesEmptyTitle = computed(() => {
   return '还没有路由'
 })
 const routesEmptyDesc = computed(() =>
-  hasRouteFilter.value ? '调整关键词或状态筛选后再试。' : '点击「新增路由」创建第一条路由。',
+  hasRouteFilter.value ? '调整关键词、状态或清除联动筛选后再试。' : '点击「新增路由」创建第一条路由。',
 )
 function clearRouteFilters() {
   routeKeyword.value = ''
   routeStatusFilter.value = 'all'
+  removeQueryKeys(['model', 'upstream'])
 }
 
-const modelsEmptyTitle = computed(() =>
-  modelKeyword.value.trim() ? '没有匹配的模型' : '还没有模型',
-)
+const modelsEmptyTitle = computed(() => (hasOverviewFilter.value ? '没有匹配的模型' : '还没有模型'))
 const modelsEmptyText = computed(() =>
-  modelKeyword.value.trim()
-    ? '换个关键词，或清空搜索后再试。'
+  hasOverviewFilter.value
+    ? '换个关键词，或清空筛选后再试。'
     : '新增一条路由，把对外模型名绑定到上游。',
 )
+function clearOverviewFilters() {
+  modelKeyword.value = ''
+  removeQueryKeys(['model', 'upstream'])
+}
 
 /** 未配 / 部分配价格的模型数（用于工具栏提示） */
 const unpricedModelCount = computed(
   () =>
-    overviewRows.value.filter((r) => r.priceState === 'unpriced' || r.priceState === 'partial')
-      .length,
+    filteredOverviewRows.value.filter(
+      (r) => r.priceState === 'unpriced' || r.priceState === 'partial',
+    ).length,
 )
 
 function priceLabel(s: ModelPriceState): string {
@@ -741,6 +1032,85 @@ function priceTooltip(row: ModelOverviewRow): string {
   }
   if (row.priceState === 'priced') return '该模型下所有路由均已配置价格'
   return `已为 ${row.pricedRouteCount}/${row.determinateRouteCount} 条路由配置价格；未配置的路由仍可调用，但不计入成本。`
+}
+
+function priceActionTitle(row: ModelOverviewRow): string {
+  const base = priceTooltip(row)
+  if (row.priceState === 'unpriced' || row.priceState === 'partial') return `${base}；点击前往定价`
+  return `${base}；点击查看价格规则`
+}
+
+/** 模型总览行里的上游名 → 上游 id（同名上游取第一条路由的 id） */
+function upstreamIdByName(row: ModelOverviewRow, name: string): string {
+  return row.routes.find((r) => r.upstream_name === name)?.upstream_id ?? ''
+}
+
+function gotoUpstream(upstreamId: string) {
+  if (!upstreamId) return
+  detailVisible.value = false
+  router.push({ name: 'models', query: { tab: 'upstreams', upstream: upstreamId } })
+}
+
+function gotoUnpriced() {
+  const query: Record<string, string> = { tab: 'pricing', sub: 'unpriced' }
+  if (contextUpstreamId.value) query.upstream = contextUpstreamId.value
+  if (contextModel.value) {
+    // 未定价列表按实际模型 ID（override_model 优先）筛选；多实际模型时不强行收窄
+    const effective = new Set(
+      filteredOverviewRows.value
+        .flatMap((r) => r.routes.map((rt) => effectiveModelId(rt)))
+        .filter((m) => !!m && !m.includes('*')),
+    )
+    if (effective.size === 1) query.model = [...effective][0]
+    else if (effective.size === 0 && !contextModel.value.includes('*')) query.model = contextModel.value
+  }
+  router.push({ name: 'models', query })
+}
+
+/** 模型总览点击价格标签：未定价直接带上下文去定价；已定价查看规则 */
+function openPriceForRow(row: ModelOverviewRow) {
+  if (!row.routes.length) return
+  const shouldEdit = row.priceState === 'unpriced' || row.priceState === 'partial'
+  const target =
+    (shouldEdit ? row.routes.find((r) => row.priceByRoute[r.id] === false) : undefined) ??
+    row.routes[0]
+  const model = effectiveModelId(target)
+  const query: Record<string, string> = { tab: 'pricing', model }
+  if (shouldEdit && !model.includes('*')) {
+    query.upstream = target.upstream_id
+    query.edit = '1'
+  }
+  router.push({ name: 'models', query })
+}
+
+function priceableModel(row: RouteRow): boolean {
+  const model = row.override_model?.trim() || row.model_pattern
+  return !!model && !model.includes('*')
+}
+
+/** 路由配置行内“定价”：直接带着上游与模型打开按模型定价弹窗 */
+function openRoutePricing(row: RouteRow) {
+  if (!priceableModel(row)) return
+  const model = row.override_model?.trim() || row.model_pattern
+  router.push({
+    name: 'models',
+    query: { tab: 'pricing', model, upstream: row.upstream_id, edit: '1' },
+  })
+}
+
+/** 模型详情抽屉里按路由配置价格 */
+function editPricingForRoute(modelId: string, upstreamId: string) {
+  detailVisible.value = false
+  router.push({
+    name: 'models',
+    query: { tab: 'pricing', model: modelId, upstream: upstreamId, edit: '1' },
+  })
+}
+
+/** 模型详情抽屉里直接新增指向该模型的别名 */
+function addAliasForModel(model: string) {
+  detailVisible.value = false
+  router.push({ name: 'models', query: { tab: 'aliases', model, new: '1' } })
 }
 
 function healthLabel(h: ModelHealth): string {
@@ -775,11 +1145,24 @@ function onAddRoute(model: string) {
 }
 
 function gotoPricing(model: string) {
-  router.push({ name: 'models', query: { tab: 'pricing', model } })
+  const row = overviewRows.value.find((r) => r.model === model)
+  const effective = new Set(row?.routes.map((r) => effectiveModelId(r)) ?? [])
+  const target = effective.size === 1 ? [...effective][0] : model
+  detailVisible.value = false
+  router.push({ name: 'models', query: { tab: 'pricing', model: target } })
 }
 
 function gotoAliases(model: string) {
+  detailVisible.value = false
   router.push({ name: 'models', query: { tab: 'aliases', model } })
+}
+
+/** 路由表单里没有上游时：确认丢弃草稿后跳到上游页添加 */
+function goAddUpstreamFromDialog() {
+  dirtyGuard.confirmThen(() => {
+    dialogVisible.value = false
+    router.push({ name: 'models', query: { tab: 'upstreams' } })
+  })
 }
 
 // —— 弹窗状态 ——
@@ -926,6 +1309,16 @@ onMounted(loadData)
 
 // —— 弹窗打开 / 回填 ——
 /** 打开新增弹窗；prefill 用于预填（如从模型详情带入模型名），预填后再记脏检查基线 */
+/** 从当前联动上下文预填新增路由：带上模型名与上游，少填两个字段 */
+function openCreateFromContext() {
+  const prefill: Partial<FormState> = {}
+  if (contextModel.value) prefill.model_pattern = contextModel.value
+  if (contextUpstreamId.value && upstreams.value.some((u) => u.id === contextUpstreamId.value)) {
+    prefill.upstream_id = contextUpstreamId.value
+  }
+  openCreate(prefill)
+}
+
 function openCreate(prefill?: Partial<FormState>) {
   isEdit.value = false
   dialogIndex.value = -1
@@ -1278,21 +1671,219 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   border-top: 1px solid var(--nx-border-subtle);
 }
 
+.routes-head-actions {
+  gap: var(--nx-space-3);
+}
+.routes-summary {
+  gap: var(--nx-space-3);
+}
+.routes-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nx-space-3);
+  flex-wrap: wrap;
+}
+.routes-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.routes-card-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  flex-wrap: wrap;
+}
+.status-filter {
+  width: 140px;
+}
+.routes-help-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--nx-text-3);
+  font-size: 14px;
+  cursor: pointer;
+}
+.routes-help-btn:hover {
+  background: var(--nx-hover);
+  color: var(--nx-accent);
+}
+.routes-help-btn:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 1px;
+}
+.routes-help-pop {
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+  line-height: 1.7;
+}
+.routes-help-title {
+  margin-bottom: 6px;
+  color: var(--nx-text);
+  font-weight: 600;
+}
+.routes-help-pop p {
+  margin: 0 0 4px;
+}
+.routes-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--nx-space-3);
+  padding: 8px 12px;
+  border: 1px solid var(--nx-warning-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-warning-soft);
+  color: var(--nx-warning-strong);
+  font-size: var(--nx-font-small);
+  line-height: 1.5;
+}
+.routes-notice .el-icon {
+  flex: none;
+  color: var(--nx-warning);
+}
+.routes-dirty-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--nx-space-3);
+  padding: 8px 12px;
+  border: 1px solid var(--nx-warning-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-warning-soft);
+  color: var(--nx-warning-strong);
+  font-size: var(--nx-font-small);
+  line-height: 1.5;
+}
+.routes-dirty-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nx-warning);
+}
+.routes-dirty-text b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.routes-dirty-bar .hint {
+  color: var(--nx-warning-strong);
+  opacity: 0.85;
+}
+.tag-link {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nx-radius-sm);
+  background: none;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition: opacity var(--nx-dur-fast) var(--nx-ease);
+}
+.tag-link:hover:not(:disabled) {
+  opacity: 0.78;
+}
+.tag-link:disabled {
+  cursor: default;
+}
+.tag-link:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 1px;
+}
+.cell-link-btn {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  font-weight: 400;
+  justify-content: flex-start;
+}
+.cell-link-btn :deep(span) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-upstream-link,
+.route-card-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.card-upstream-link {
+  color: var(--nx-text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--nx-border-strong);
+  text-underline-offset: 2px;
+}
+.card-upstream-link:hover:not(:disabled),
+.route-card-link:hover {
+  color: var(--nx-accent);
+  text-decoration-color: currentColor;
+}
+.card-upstream-link:disabled {
+  cursor: default;
+  text-decoration: none;
+}
+.route-card-link {
+  text-decoration: underline;
+  text-decoration-color: var(--nx-border-strong);
+  text-underline-offset: 2px;
+}
+.card-upstream-link:focus-visible,
+.route-card-link:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 2px;
+}
+.route-card-upstreams {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+
 @media (max-width: 839px) {
-  /* 手机：模型/路由视图与卡片/列表切换同排，搜索独占一行，操作按钮均分 */
-  .routes-toolbar > .el-radio-group {
-    flex: 0 1 auto;
+  /* 手机：卡片头里视图切换与计数同排，搜索独占一行，筛选与展示方式同排 */
+  .routes-card-head {
+    align-items: stretch;
   }
-  .routes-toolbar > .el-input {
-    flex: 1 0 100%;
+  .routes-card-tools {
+    width: 100%;
   }
-  .routes-toolbar > .el-button {
+  .routes-card-tools .search-input {
+    flex: 1 1 140px;
+    width: auto;
+    min-width: 0;
+  }
+  .routes-card-tools .status-filter {
+    flex: 1 1 110px;
+    width: auto;
+    min-width: 0;
+  }
+  .routes-dirty-bar .el-button {
     flex: 1 1 0;
     margin-left: 0;
   }
-  .routes-toolbar > .hint,
-  .routes-toolbar > .diff-summary {
-    flex: 1 0 100%;
+  .routes-head-actions .routes-summary {
+    width: 100%;
   }
 }
 
@@ -1301,6 +1892,116 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(410px, 1fr));
     align-items: start;
+  }
+}
+
+.route-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.form-nav {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  margin: -4px 0 0;
+  overflow-x: auto;
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-subtle);
+  scrollbar-width: none;
+}
+.form-nav::-webkit-scrollbar {
+  display: none;
+}
+.form-nav :deep(.el-button) {
+  flex: none;
+  margin-left: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nx-text-2);
+}
+.form-nav :deep(.el-button:hover) {
+  border-color: var(--nx-border-subtle);
+  background: var(--nx-surface);
+  color: var(--nx-text);
+}
+.form-section {
+  padding: 16px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: 18px;
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+  scroll-margin-top: 56px;
+}
+.form-section-head {
+  margin-bottom: 12px;
+}
+.form-section-head h3 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: var(--nx-font-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.form-section-head p {
+  margin: 2px 0 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.route-form :deep(.el-form-item) {
+  margin-bottom: 14px;
+}
+.route-form :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-caption);
+  line-height: 1.4;
+}
+.route-form :deep(.el-form-item__content) {
+  flex-wrap: wrap;
+}
+.form-hint {
+  width: 100%;
+  margin-top: 4px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.form-grid-full {
+  grid-column: 1 / -1;
+}
+.switch-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: var(--el-component-size);
+}
+.switch-line .form-hint {
+  width: auto;
+  margin-top: 0;
+}
+@media (max-width: 599px) {
+  .form-section {
+    padding: 14px;
+    border-radius: 16px;
+  }
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .form-grid-full {
+    grid-column: auto;
   }
 }
 </style>

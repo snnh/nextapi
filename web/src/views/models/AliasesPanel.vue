@@ -4,25 +4,51 @@
     <div class="page-head">
       <p class="page-desc">{{ MODEL_TAB_COPY.aliases.pageDesc }}</p>
       <div class="page-head-actions">
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
-        <el-button :icon="Refresh" @click="load">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate()">新建别名</el-button>
       </div>
     </div>
 
-    <div class="toolbar">
-      <el-input
-        v-model="keyword"
-        class="search-input"
-        placeholder="搜索别名 / 实际模型"
-        aria-label="搜索别名或实际模型"
-        clearable
-        :prefix-icon="Search"
-      />
-      <div class="spacer" />
-      <ListViewToggle v-model="listView" />
-    </div>
+    <ContextBar :items="contextItems" @clear="clearContext">
+      <el-button
+        v-if="contextModel"
+        link
+        type="primary"
+        :icon="Operation"
+        @click="gotoRoutesForContext"
+      >
+        查看模型路由
+      </el-button>
+    </ContextBar>
 
     <el-card shadow="never" class="section-card">
+      <template #header>
+        <div class="alias-list-head">
+          <div class="alias-list-title">
+            <span>模型别名</span>
+            <span class="hint">{{ filteredItems.length }} / {{ items.length }} 个</span>
+          </div>
+          <div class="alias-list-tools">
+            <el-input
+              v-model="keyword"
+              class="search-input"
+              placeholder="搜索别名 / 实际模型"
+              aria-label="搜索别名或实际模型"
+              clearable
+              :prefix-icon="Search"
+            />
+            <ListViewToggle v-model="listView" />
+            <el-button
+              :icon="Refresh"
+              :circle="isNarrow"
+              :title="isNarrow ? '刷新' : undefined"
+              :aria-label="isNarrow ? '刷新' : undefined"
+              @click="load"
+            >
+              <span v-if="!isNarrow">刷新</span>
+            </el-button>
+          </div>
+        </div>
+      </template>
       <!-- 首屏骨架：与列表行同构，避免整块 loading 蒙层造成跳动 -->
       <div v-if="firstLoad" class="alias-skeleton" aria-busy="true" aria-label="别名列表加载中">
         <div v-for="i in 5" :key="i" class="alias-skeleton-row">
@@ -45,7 +71,7 @@
       <div v-if="showCards" class="alias-cards">
         <EmptyState v-if="!pagedItems.length" :title="emptyTitle" :description="emptyText">
           <template #actions>
-            <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
+            <el-button type="primary" :icon="Plus" @click="openCreate()">新建别名</el-button>
           </template>
         </EmptyState>
         <article v-for="row in pagedItems" :key="row.id" class="alias-card">
@@ -65,6 +91,15 @@
           </div>
           <div class="alias-card-meta">创建于 {{ fmtTime(row.created_at) }}</div>
           <div class="alias-card-foot">
+            <el-button
+              size="small"
+              link
+              type="primary"
+              :aria-label="`查看模型 ${row.model} 的路由配置`"
+              @click="gotoRoutes(row.model)"
+            >
+              查看路由
+            </el-button>
             <span class="spacer" />
             <el-button size="small" @click="openEdit(row)">编辑</el-button>
             <el-button
@@ -84,7 +119,7 @@
         <template #empty>
           <EmptyState :title="emptyTitle" :description="emptyText">
             <template #actions>
-              <el-button type="primary" :icon="Plus" @click="openCreate">新建别名</el-button>
+              <el-button type="primary" :icon="Plus" @click="openCreate()">新建别名</el-button>
             </template>
           </EmptyState>
         </template>
@@ -115,7 +150,7 @@
         </el-table-column>
         <el-table-column
           label="操作"
-          :width="isNarrow ? 76 : isTablet ? 88 : 150"
+          :width="isNarrow ? 76 : isTablet ? 88 : 178"
           :fixed="isNarrow || isTablet ? false : 'right'"
         >
           <template #default="{ row }">
@@ -130,12 +165,22 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                  <el-dropdown-item command="routes">查看模型路由</el-dropdown-item>
                   <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
             <template v-else>
               <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button
+                link
+                type="primary"
+                :title="`查看模型 ${row.model} 的路由配置`"
+                :aria-label="`查看模型 ${row.model} 的路由配置`"
+                @click="gotoRoutes(row.model)"
+              >
+                路由
+              </el-button>
               <el-button
                 link
                 type="danger"
@@ -210,12 +255,13 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Plus, ArrowDown, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Operation, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { aliasApi, routeApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { confirmDanger } from '@/utils/confirm'
+import ContextBar, { type ContextBarItem } from '@/components/common/ContextBar.vue'
 import CopyText from '@/components/common/CopyText.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -236,6 +282,7 @@ const firstLoad = computed(() => pageLoading.value && items.value.length === 0)
 /** 列表加载失败信息（非空时展示失败态 + 重试，而不是空表格） */
 const listError = ref('')
 const route = useRoute()
+const router = useRouter()
 const saving = ref(false)
 const togglingSet = reactive(new Set<string>())
 const deletingSet = reactive(new Set<string>())
@@ -247,6 +294,7 @@ const { viewMode: listView, isCard: showCards } = useListView('aliases')
 /** 窄屏操作列下拉菜单分发（桌面端仍是行内链接按钮） */
 function onRowAction(command: string, row: ModelAliasRow) {
   if (command === 'edit') openEdit(row)
+  else if (command === 'routes') gotoRoutes(row.model)
   else if (command === 'delete') remove(row)
 }
 
@@ -363,10 +411,11 @@ async function load() {
   }
 }
 
-function openCreate() {
+function openCreate(prefillModel?: string) {
   dlg.isEdit = false
   dlg.id = ''
-  dlg.form = { alias: '', model: '', enabled: true }
+  // 从模型路由 / 详情抽屉带入的模型名直接预填，少填一次也能避免拼错
+  dlg.form = { alias: '', model: prefillModel ?? contextModel.value, enabled: true }
   dlg.visible = true
   void loadModelOptions()
   dirtyGuard.snapshot()
@@ -462,27 +511,116 @@ async function remove(row: ModelAliasRow) {
   }
 }
 
-onMounted(() => {
-  // 支持从模型详情跳转带入模型名（/models?tab=aliases&model=xxx），自动过滤该模型的别名
-  const qModel = typeof route.query.model === 'string' ? route.query.model.trim() : ''
-  if (qModel) keyword.value = qModel
-  load()
+// —— 跨子页联动上下文：从模型路由带入的模型筛选 / 一键新增别名 ——
+const contextModel = computed(() => {
+  const raw = route.query.model
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+const contextItems = computed<ContextBarItem[]>(() =>
+  contextModel.value ? [{ key: 'model', label: '模型', value: contextModel.value }] : [],
+)
+/** 上下文自动带入的搜索词；用户手动改写关键词时同步移除 URL 上下文 */
+let appliedContextKeyword = ''
+
+function applyAliasContext() {
+  const model = contextModel.value
+  if (!model) {
+    if (appliedContextKeyword && keyword.value === appliedContextKeyword) keyword.value = ''
+    appliedContextKeyword = ''
+    return
+  }
+  if (keyword.value !== model) keyword.value = model
+  appliedContextKeyword = model
+  currentPage.value = 1
+}
+
+watch(contextModel, applyAliasContext, { immediate: true })
+
+watch(keyword, (v) => {
+  if (appliedContextKeyword && v !== appliedContextKeyword) {
+    appliedContextKeyword = ''
+    removeQueryKey('model')
+  }
 })
 
-// 面板已挂载时（v-show 常驻）再次从详情跳转：同步搜索词
+function removeQueryKey(key: string) {
+  if (!(key in route.query)) return
+  const q: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    const val = Array.isArray(v) ? v[0] : v
+    if (k !== key && typeof val === 'string' && val !== '') q[k] = val
+  }
+  router.replace({ query: q })
+}
+
+function clearContext(key: string) {
+  if (key !== 'model') return
+  appliedContextKeyword = ''
+  keyword.value = ''
+  removeQueryKey('model')
+}
+
+function gotoRoutes(model: string) {
+  if (!model) return
+  router.push({ name: 'models', query: { tab: 'routes', model } })
+}
+
+function gotoRoutesForContext() {
+  if (contextModel.value) gotoRoutes(contextModel.value)
+}
+
+// 从模型详情点击「新增别名」：?tab=aliases&model=xxx&new=1 自动打开已预填模型的新建弹窗
 watch(
-  () => route.query.model,
+  () => route.query.new,
   (raw) => {
-    const model = typeof raw === 'string' ? raw.trim() : ''
-    if (!model) return
-    keyword.value = model
-    currentPage.value = 1
+    if (raw !== '1') return
+    const model = contextModel.value
+    removeQueryKey('new')
+    openCreate(model)
   },
+  { immediate: true },
 )
+
+onMounted(load)
 
 </script>
 
 <style scoped>
+.alias-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nx-space-3);
+  flex-wrap: wrap;
+}
+.alias-list-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--nx-space-2);
+  color: var(--nx-text);
+  font-weight: 600;
+}
+.alias-list-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-2);
+  flex-wrap: wrap;
+}
+@media (max-width: 839px) {
+  .alias-list-head {
+    align-items: stretch;
+  }
+  .alias-list-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    width: 100%;
+  }
+  .alias-list-tools .search-input {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
+
 /* 首屏骨架：与列表行同构 */
 .alias-skeleton {
   display: flex;

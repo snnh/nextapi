@@ -21,6 +21,18 @@
       </div>
     </div>
 
+    <ContextBar :items="contextItems" @clear="clearContext">
+      <el-button
+        v-if="contextUpstream"
+        link
+        type="primary"
+        :icon="Operation"
+        @click="goRoutesForContext"
+      >
+        查看关联路由
+      </el-button>
+    </ContextBar>
+
     <!-- 上游表格 -->
     <el-card shadow="never" class="section-card">
       <template #header>
@@ -147,6 +159,15 @@
           </div>
 
           <div class="up-card-foot">
+            <el-button
+              size="small"
+              link
+              type="primary"
+              :aria-label="`配置上游 ${rowLabel(row)} 的模型路由`"
+              @click="gotoRoutesForUpstream(row)"
+            >
+              配置路由
+            </el-button>
             <span class="spacer" />
             <el-button size="small" @click="openEdit(row)">编辑</el-button>
             <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
@@ -161,6 +182,7 @@
                   </el-dropdown-item>
                   <el-dropdown-item v-if="quotaSupported(row)" command="quota">余额/额度</el-dropdown-item>
                   <el-dropdown-item v-if="isDevin(row)" command="reauth">重新授权</el-dropdown-item>
+                  <el-dropdown-item command="routes">配置模型路由</el-dropdown-item>
                   <el-dropdown-item
                     command="delete"
                     divided
@@ -211,12 +233,6 @@
               <span class="meta-item" :title="row.base_url">{{ hostOf(row.base_url) }}</span>
               <span v-if="testingId === row.id" class="meta-item">测试中…</span>
               <span v-if="capsTags(row).length" class="meta-item">{{ capsTags(row).join(' · ') }}</span>
-              <span
-                v-if="isDense"
-                class="meta-item up-credential"
-                :class="{ 'is-missing': !row.has_oauth && !row.has_api_key, 'is-oauth': row.has_oauth }"
-              >{{ credentialLabel(row) }}</span>
-              <span v-if="isDense" class="meta-item">{{ row.use_proxy ? proxyName(row.proxy_id) : '直连' }}</span>
             </div>
             <div v-else class="up-meta-compact">
               <div class="sub-line">
@@ -228,6 +244,7 @@
                   class="up-credential"
                   :class="{ 'is-missing': !row.has_oauth && !row.has_api_key, 'is-oauth': row.has_oauth }"
                 >{{ credentialLabel(row) }}</span>
+                <span> · {{ row.use_proxy ? proxyName(row.proxy_id) : '直连' }}</span>
                 <span v-if="testingId === row.id"> · 测试中…</span>
               </div>
             </div>
@@ -245,7 +262,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="凭证" width="100" align="center">
+        <el-table-column v-if="!isNarrow && !isTablet" label="凭证" width="90" align="center">
           <template #default="{ row }">
             <span
               class="credential"
@@ -256,7 +273,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow" label="余额" width="160" align="right">
+        <el-table-column v-if="!isNarrow" label="余额" width="150" align="right">
           <template #default="{ row }">
             <span
               v-if="quotaSummary(row)"
@@ -270,7 +287,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow" label="状态" :min-width="isTablet ? 140 : 210">
+        <el-table-column v-if="!isNarrow" label="状态" :min-width="isTablet ? 140 : 180">
           <template #default="{ row }">
             <div class="status-cell">
               <StatusTag :label="statusMeta(row).text" :tone="statusMeta(row).type" />
@@ -287,7 +304,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="代理" width="110">
+        <el-table-column v-if="!isNarrow && !isTablet" label="代理" width="100">
           <template #default="{ row }">{{ row.use_proxy ? proxyName(row.proxy_id) : '直连' }}</template>
         </el-table-column>
 
@@ -305,7 +322,7 @@
         <!-- 操作列：桌面编辑 + 更多；窄屏全部收进下拉 -->
         <el-table-column
           label="操作"
-          :width="isNarrow || isTablet ? 88 : 150"
+          :width="isNarrow || isTablet ? 88 : 200"
           :fixed="isNarrow ? false : 'right'"
         >
           <template #default="{ row }">
@@ -326,6 +343,7 @@
                   </el-dropdown-item>
                   <el-dropdown-item v-if="quotaSupported(row)" command="quota">余额/额度</el-dropdown-item>
                   <el-dropdown-item v-if="isDevin(row)" command="reauth">重新授权</el-dropdown-item>
+                  <el-dropdown-item command="routes">配置模型路由</el-dropdown-item>
                   <el-dropdown-item
                     command="delete"
                     divided
@@ -339,6 +357,16 @@
             </el-dropdown>
             <RowActions v-else :label="`上游操作：${rowLabel(row)}`">
               <el-button size="small" :aria-label="`编辑上游 ${rowLabel(row)}`" @click="openEdit(row)">编辑</el-button>
+              <el-button
+                size="small"
+                link
+                type="primary"
+                :aria-label="`配置上游 ${rowLabel(row)} 的模型路由`"
+                title="查看并配置该上游的模型路由"
+                @click="gotoRoutesForUpstream(row)"
+              >
+                路由
+              </el-button>
               <el-dropdown trigger="click" @command="(c: string) => onRowAction(c, row)">
                 <el-button size="small" :aria-label="`更多操作：${rowLabel(row)}`">
                   更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
@@ -484,8 +512,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Connection, CopyDocument, MagicStick, Plus, QuestionFilled, Refresh, Search } from '@element-plus/icons-vue'
-import { useRouter } from 'vue-router'
+import { ArrowDown, Connection, CopyDocument, MagicStick, Operation, Plus, QuestionFilled, Refresh, Search } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
 import { authApi, presetApi, proxyApi, upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { copyText } from '@/utils/clipboard'
@@ -497,6 +525,7 @@ import UpstreamFormDialog from '@/components/upstreams/UpstreamFormDialog.vue'
 import ProvisionWizard from '@/components/upstreams/ProvisionWizard.vue'
 import QuotaDialog from '@/components/upstreams/QuotaDialog.vue'
 import DevinReauthDialog from '@/components/upstreams/DevinReauthDialog.vue'
+import ContextBar from '@/components/common/ContextBar.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
@@ -523,6 +552,7 @@ const pageLoading = ref(false)
 /** 列表加载失败信息（非空时展示失败态 + 重试，而不是空表格） */
 const listError = ref('')
 const router = useRouter()
+const route = useRoute()
 /** 接入向导可见性 + 预选供应商（null = 从「选择供应商」开始） */
 const wizardVisible = ref(false)
 const wizardPreset = ref<Preset | null>(null)
@@ -544,6 +574,83 @@ let loadSeq = 0
 
 /** 首屏加载（还没有任何数据）：用骨架占位替代整块 loading 蒙层 */
 const firstLoad = computed(() => pageLoading.value && upstreams.value.length === 0)
+
+// —— 跨子页联动上下文：从路由/计价面板带入的「上游」筛选 ——
+const contextUpstreamId = computed(() => {
+  const raw = route.query.upstream
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+const contextUpstream = computed<{ id: string; name: string; found: boolean } | null>(() => {
+  const id = contextUpstreamId.value
+  if (!id) return null
+  const row = upstreams.value.find((u) => u.id === id) || upstreams.value.find((u) => u.name === id)
+  return { id: row?.id ?? id, name: row?.name || id, found: !!row }
+})
+const contextItems = computed(() => {
+  const ctx = contextUpstream.value
+  return ctx ? [{ key: 'upstream', label: '上游', value: ctx.name }] : []
+})
+/** 由上下文带入的搜索词；用户手动改写搜索时同步移除 URL 上下文 */
+let appliedContextSearch = ''
+/** 已应用过的上下文上游 id：只在上下文变化时重置状态筛选，刷新列表不覆盖用户选择 */
+let appliedContextUpstreamId = ''
+
+function applyUpstreamContext() {
+  const ctx = contextUpstream.value
+  if (!ctx) {
+    if (appliedContextSearch && search.value === appliedContextSearch) search.value = ''
+    appliedContextSearch = ''
+    appliedContextUpstreamId = ''
+    return
+  }
+  if (appliedContextUpstreamId !== ctx.id) {
+    if (search.value !== ctx.name) search.value = ctx.name
+    statusFilter.value = 'all'
+    appliedContextUpstreamId = ctx.id
+  } else if (appliedContextSearch && search.value === appliedContextSearch && search.value !== ctx.name) {
+    // 上游列表加载后由 id 解析出真实名称：更新搜索词但不动状态筛选
+    search.value = ctx.name
+  }
+  appliedContextSearch = ctx.name
+}
+
+watch([contextUpstreamId, upstreams], applyUpstreamContext, { immediate: true })
+
+watch(search, (v) => {
+  if (appliedContextSearch && v !== appliedContextSearch) {
+    appliedContextSearch = ''
+    removeQueryKey('upstream')
+  }
+})
+
+function removeQueryKey(key: string) {
+  if (!(key in route.query)) return
+  const q: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    const val = Array.isArray(v) ? v[0] : v
+    if (k !== key && typeof val === 'string' && val !== '') q[k] = val
+  }
+  router.replace({ query: q })
+}
+
+function clearContext(key: string) {
+  if (key !== 'upstream') return
+  appliedContextSearch = ''
+  appliedContextUpstreamId = ''
+  search.value = ''
+  statusFilter.value = 'all'
+  removeQueryKey('upstream')
+}
+
+function gotoRoutesForUpstream(row: UpstreamOut) {
+  router.push({ name: 'models', query: { tab: 'routes', mode: 'routes', upstream: row.id } })
+}
+
+function goRoutesForContext() {
+  const ctx = contextUpstream.value
+  if (!ctx) return
+  router.push({ name: 'models', query: { tab: 'routes', mode: 'routes', upstream: ctx.id } })
+}
 
 async function loadUpstreams() {
   const seq = ++loadSeq
@@ -596,6 +703,7 @@ function onRowAction(command: string, row: UpstreamOut) {
   else if (command === 'test') testUpstream(row)
   else if (command === 'quota') openQuota(row)
   else if (command === 'reauth') openReauth(row)
+  else if (command === 'routes') gotoRoutesForUpstream(row)
   else if (command === 'delete') removeUpstream(row)
 }
 

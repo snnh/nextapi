@@ -48,7 +48,7 @@ withDefaults(
   margin: 10px 0 0;
   color: var(--nx-text);
   font-size: var(--nx-font-body);
-  font-weight: 500;
+  font-weight: 600;
 }
 .empty-desc {
   margin: 4px 0 0;

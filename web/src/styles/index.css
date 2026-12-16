@@ -94,9 +94,10 @@ html {
 .page-desc {
   margin: 0;
   max-width: 960px;
-  color: var(--nx-text-3);
+  color: var(--nx-text-2);
   font-size: var(--nx-font-small);
-  line-height: 1.6;
+  line-height: 1.65;
+  text-wrap: pretty;
 }
 
 .page-head-summary {
@@ -356,6 +357,22 @@ html {
   content: '·';
   margin: 0 6px;
   color: var(--nx-text-placeholder);
+}
+
+/* 通用行内链接按钮：表格里的上游名 / 关联入口，保持单行省略 */
+.cell-link-btn {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  justify-content: flex-start;
+  font-weight: 400;
+}
+.cell-link-btn > span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 通用弹窗宽度 */

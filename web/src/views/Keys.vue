@@ -1423,7 +1423,7 @@ function gotoModels() {
   gap: 12px;
   margin: 0 2px 10px;
   color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
+  font-size: var(--nx-font-small);
   line-height: 1.5;
 }
 .keys-section-title {

@@ -55,7 +55,15 @@
         <el-table-column label="上游" min-width="150" show-overflow-tooltip>
           <template #default="{ row: r }">
             <span class="cell-inline">
-              <CopyText :text="r.upstream_name" :truncate="18" />
+              <el-button
+                link
+                type="primary"
+                class="name-link"
+                :title="`查看上游配置：${r.upstream_name}`"
+                @click="emit('goto-upstream', r.upstream_id)"
+              >
+                {{ r.upstream_name }}
+              </el-button>
               <el-tag
                 v-if="healthOf(r) !== 'ok'"
                 size="small"
@@ -97,9 +105,17 @@
           link
           type="primary"
           :icon="Plus"
+          @click="emit('add-alias', row.model)"
+        >
+          新增别名
+        </el-button>
+        <el-button
+          class="group-action"
+          link
+          type="primary"
           @click="emit('goto-aliases', row.model)"
         >
-          管理别名
+          查看全部
         </el-button>
       </div>
       <el-table v-if="row.aliases.length" :data="row.aliases" size="small">
@@ -146,7 +162,7 @@
             <CopyText :text="p.modelId" :truncate="22" />
           </template>
         </el-table-column>
-        <el-table-column label="计价" width="110" align="center">
+        <el-table-column label="计价" width="100" align="center">
           <template #default="{ row: p }">
             <el-tag v-if="p.state === 'unknown'" size="small" type="info" effect="plain">
               通配待定
@@ -154,6 +170,20 @@
             <el-tag v-else :type="p.state ? 'success' : 'warning'" size="small" effect="plain">
               {{ p.state ? '已定价' : '未定价' }}
             </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="76" align="center">
+          <template #default="{ row: p }">
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :disabled="p.modelId.includes('*')"
+              :title="p.modelId.includes('*') ? '通配路由请先在路由中填写上游模型名' : '打开按模型定价'"
+              @click="emit('edit-pricing', p.modelId, p.upstreamId)"
+            >
+              {{ p.state === true ? '调整' : '定价' }}
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -193,6 +223,9 @@ const emit = defineEmits<{
   'add-route': [string]
   'goto-pricing': [string]
   'goto-aliases': [string]
+  'edit-pricing': [string, string]
+  'goto-upstream': [string]
+  'add-alias': [string]
 }>()
 
 const { isMobile } = useBreakpoint()
@@ -242,6 +275,7 @@ const priceTagType = computed(() => {
 const priceRows = computed(() => {
   if (!props.row) return []
   return props.row.routes.map((r) => ({
+    upstreamId: r.upstream_id,
     upstreamName: r.upstream_name,
     modelId: effectiveModelId(r),
     state: props.row!.priceByRoute[r.id] ?? 'unknown',
@@ -284,6 +318,18 @@ function copyCurl() {
 }
 .group-action {
   font-weight: 400;
+}
+.name-link {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  font-weight: 500;
+  justify-content: flex-start;
+}
+.name-link :deep(span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hint {
   margin-top: 6px;

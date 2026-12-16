@@ -4,6 +4,18 @@
       <p class="page-desc pricing-desc">{{ pricingDesc }}</p>
     </div>
 
+    <ContextBar :items="contextItems" @clear="clearContext">
+      <el-button
+        v-if="contextModel || contextUpstreamId"
+        link
+        type="primary"
+        :icon="Operation"
+        @click="gotoRoutesForContext"
+      >
+        查看模型路由
+      </el-button>
+    </ContextBar>
+
     <!-- 手机：3 个主 Tab + 更多，避免 5 个页签横向溢出 -->
     <!-- 自定义 Tab 为一组切换按钮：下拉触发器不是 tab，避免 role="tab" + menu 语义混用 -->
     <div v-if="isNarrow" class="mobile-tabs" role="group" aria-label="价格管理页签">
@@ -40,7 +52,12 @@
     </div>
 
     <!-- 页签本身不做卡片容器：内容区各卡自带边框，避免卡片套卡片 -->
-    <el-tabs v-model="activeTab" class="page-tabs" @tab-change="onTabChange">
+    <el-tabs
+      v-model="activeTab"
+      class="page-tabs"
+      @tab-change="onTabChange"
+      @tab-click="onUserTabClick"
+    >
       <!-- ===== Tab1 价格规则 ===== -->
       <el-tab-pane label="价格规则" name="rules">
         <div class="toolbar pricing-toolbar">
@@ -104,7 +121,15 @@
             <article v-for="row in pageGroups" :key="row.key" class="price-card">
               <div class="price-card-head">
                 <CopyText :text="row.model_id" :truncate="28" />
-                <span v-if="row.upstream_name" class="price-card-upstream">{{ row.upstream_name }}</span>
+                <button
+                  v-if="row.upstream_name"
+                  type="button"
+                  class="price-card-upstream price-card-upstream-btn"
+                  :title="`查看上游配置：${row.upstream_name}`"
+                  @click="gotoUpstream(row.upstream_id)"
+                >
+                  {{ row.upstream_name }}
+                </button>
               </div>
               <div class="price-card-prices">
                 <template v-for="u in TOKEN_UNITS" :key="u">
@@ -160,7 +185,19 @@
               </el-collapse>
 
               <div class="price-card-foot">
-                <el-button size="small" type="primary" @click="openModelPrice(row)">编辑定价</el-button>
+                <el-button
+                  link
+                  type="primary"
+                  :title="`查看模型 ${row.model_id} 的路由配置`"
+                  :aria-label="`查看模型 ${row.model_id} 的路由配置`"
+                  @click="gotoRoutesForModel(row.model_id)"
+                >
+                  查看路由
+                </el-button>
+                <span class="spacer" />
+                <el-button size="small" type="primary" plain @click="openModelPrice(row)">
+                  编辑定价
+                </el-button>
               </div>
             </article>
           </div>
@@ -289,13 +326,28 @@
               </template>
             </el-table-column>
             <el-table-column v-if="!isNarrow && !isTablet" label="上游" min-width="120" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.upstream_name || '-' }}</template>
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.upstream_id"
+                  link
+                  type="primary"
+                  class="cell-link-btn"
+                  :title="`查看上游配置：${row.upstream_name || ''}`"
+                  @click="gotoUpstream(row.upstream_id)"
+                >
+                  {{ row.upstream_name || '-' }}
+                </el-button>
+                <span v-else>-</span>
+              </template>
             </el-table-column>
             <template v-if="!isNarrow">
               <template v-for="u in TOKEN_UNITS" :key="u">
               <el-table-column
-                v-if="(!isTablet && !isDense) || (u !== 'token_cache_write' && (!isCompact || u !== 'token_cache_read'))"
-                :min-width="isCompact ? 94 : isTablet ? 96 : isDense ? 96 : 100"
+                v-if="
+                  (!isTablet || u !== 'token_cache_write') &&
+                  (!isCompact || u === 'token_in' || u === 'token_out')
+                "
+                :min-width="isCompact ? 94 : isTablet ? 96 : 100"
                 align="right"
               >
               <template #header>
@@ -330,7 +382,7 @@
             </el-table-column>
               </template>
             </template>
-            <el-table-column v-if="!isNarrow && !isTablet && !isDense" label="其他" width="90" align="center">
+            <el-table-column v-if="!isNarrow && !isTablet" label="其他" width="90" align="center">
               <template #default="{ row }">
                 <el-tag v-if="row.otherCount" size="small" type="info" effect="plain">{{ row.otherCount }} 条</el-tag>
                 <span v-else class="hint">—</span>
@@ -338,7 +390,7 @@
             </el-table-column>
             <el-table-column
               label="操作"
-              :width="isNarrow ? 72 : isCompact ? 76 : isTablet ? 110 : isDense ? 130 : 150"
+              :width="isNarrow ? 72 : isCompact ? 76 : isTablet ? 110 : isDense ? 150 : 190"
               :fixed="isNarrow ? false : 'right'"
             >
               <template #default="{ row }">
@@ -353,16 +405,26 @@
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="edit">编辑定价</el-dropdown-item>
+                      <el-dropdown-item command="routes">查看模型路由</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-                <el-button v-else size="small" type="primary" @click="openModelPrice(row)">
-                  编辑定价
-                </el-button>
+                <template v-else>
+                  <el-button link type="primary" @click="openModelPrice(row)">编辑定价</el-button>
+                  <el-button
+                    link
+                    type="primary"
+                    :title="`查看模型 ${row.model_id} 的路由配置`"
+                    :aria-label="`查看模型 ${row.model_id} 的路由配置`"
+                    @click="gotoRoutesForModel(row.model_id)"
+                  >
+                    路由
+                  </el-button>
+                </template>
               </template>
             </el-table-column>
           </el-table>
-          <div v-if="!showCards && (isTablet || isDense) && !isNarrow" class="hint table-note">
+          <div v-if="!showCards && isTablet && !isNarrow" class="hint table-note">
             屏幕较窄，已收起部分次要列；展开行可查看全部规则，不影响编辑定价。
           </div>
           <TablePager
@@ -429,7 +491,18 @@
                 <div class="unpriced-card-head">
                   <CopyText :text="row.model_id" :truncate="28" />
                 </div>
-                <div class="unpriced-card-meta">{{ row.upstream_name }}</div>
+                <div class="unpriced-card-meta">
+                  <button
+                    v-if="row.upstream_id"
+                    type="button"
+                    class="unpriced-meta-link"
+                    :title="`查看上游配置：${row.upstream_name}`"
+                    @click="gotoUpstream(row.upstream_id)"
+                  >
+                    {{ row.upstream_name }}
+                  </button>
+                  <span v-else>{{ row.upstream_name }}</span>
+                </div>
                 <div class="unpriced-card-foot">
                   <el-button size="small" type="primary" :icon="PriceTag" @click="priceUpstream(row)">
                     为此模型定价
@@ -442,7 +515,19 @@
             </div>
             <el-table v-else :data="pagedUnpriced" size="small" empty-text="暂无未定价模型">
               <el-table-column label="上游" :min-width="isNarrow ? 100 : 180" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.upstream_name }}</template>
+                <template #default="{ row }">
+                  <el-button
+                    v-if="row.upstream_id"
+                    link
+                    type="primary"
+                    class="cell-link-btn"
+                    :title="`查看上游配置：${row.upstream_name}`"
+                    @click="gotoUpstream(row.upstream_id)"
+                  >
+                    {{ row.upstream_name }}
+                  </el-button>
+                  <span v-else>{{ row.upstream_name }}</span>
+                </template>
               </el-table-column>
               <el-table-column label="模型" :min-width="isNarrow ? 130 : 200" show-overflow-tooltip>
                 <template #default="{ row }">
@@ -623,13 +708,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
   ArrowDown,
   Download,
   MoreFilled,
+  Operation,
   Plus,
   PriceTag,
   Refresh,
@@ -645,6 +731,7 @@ import { UNIT_LABEL, UNIT_SHORT } from '@/utils/consts'
 import { fmtMoney } from '@/utils/format'
 import { downloadText } from '@/utils/download'
 import { confirmDanger } from '@/utils/confirm'
+import ContextBar, { type ContextBarItem } from '@/components/common/ContextBar.vue'
 import CopyText from '@/components/common/CopyText.vue'
 import TablePager from '@/components/common/TablePager.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -674,6 +761,50 @@ import { MODEL_TAB_COPY } from './modelCopy'
 const upstreams = ref<UpstreamOut[]>([])
 const pageLoading = ref(false)
 const route = useRoute()
+const router = useRouter()
+
+// —— 跨子页联动上下文：模型 / 上游（可带 edit=1 直接打开按模型定价）——
+const contextModel = computed(() => {
+  const raw = route.query.model
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+const contextUpstreamRaw = computed(() => {
+  const raw = route.query.upstream
+  return typeof raw === 'string' ? raw.trim() : ''
+})
+/** 兼容手填/外部传入上游名称：优先按 id 匹配，名称在列表加载后归一为 id */
+const contextUpstreamId = computed(() => {
+  const raw = contextUpstreamRaw.value
+  if (!raw) return ''
+  const byId = upstreams.value.find((u) => u.id === raw)
+  if (byId) return byId.id
+  const byName = upstreams.value.find((u) => u.name === raw)
+  return byName ? byName.id : raw
+})
+const contextUpstreamName = computed(() => {
+  const raw = contextUpstreamRaw.value
+  if (!raw) return ''
+  const row = upstreams.value.find((u) => u.id === raw) || upstreams.value.find((u) => u.name === raw)
+  return row?.name || raw
+})
+const contextItems = computed<ContextBarItem[]>(() => {
+  const items: ContextBarItem[] = []
+  if (contextModel.value) items.push({ key: 'model', label: '模型', value: contextModel.value })
+  if (contextUpstreamId.value) {
+    items.push({ key: 'upstream', label: '上游', value: contextUpstreamName.value })
+  }
+  return items
+})
+/** 由上下文带入的筛选值：用户手动改写筛选时同步清理 URL 上下文 */
+let appliedModelContext = ''
+let appliedUpstreamContext = ''
+/** 已应用的 URL sub 页签，避免无关 query 变化把用户手动切换的页签拽回去 */
+let appliedSub = ''
+/** 带入到未定价 / 价格试算页签的上下文值，清除上下文时一并回收 */
+let appliedUnpricedKeyword = ''
+let appliedUnpricedUpstream = ''
+let appliedPreviewModel = ''
+let appliedPreviewUpstream = ''
 
 /** 窄屏卡片；平板/密集宽度隐藏次要列，操作列收成下拉菜单 */
 const { isMobile: isNarrow, isCompact, isTablet, isDense } = useBreakpoint()
@@ -682,6 +813,7 @@ const { viewMode: listView, isCard: showCards } = useListView('pricing')
 /** 窄屏模型聚合行操作分发 */
 function onModelAction(command: string, row: ModelGroup) {
   if (command === 'edit') openModelPrice(row)
+  else if (command === 'routes') gotoRoutesForModel(row.model_id)
 }
 
 /** 窄屏规则行操作分发（含启用切换，避免窄屏丢失该功能） */
@@ -709,6 +841,13 @@ const moreTabLabel = computed(() => {
 function selectTab(name: string) {
   activeTab.value = name
   onTabChange(name)
+  // 用户手动切页签后不再保留 URL 中的 sub，避免后续筛选变化被拉回旧页签
+  removeQueryKeys(['sub'])
+}
+
+/** 桌面 el-tabs 用户点击页签（tab-click 只在用户点击时触发） */
+function onUserTabClick() {
+  removeQueryKeys(['sub'])
 }
 
 /** 手机筛选区「更多」：高级规则入口 */
@@ -767,6 +906,7 @@ function resetFilter() {
   filterUpstream.value = ''
   filterModel.value = ''
   page.value = 1
+  removeQueryKeys(['model', 'upstream'])
   loadRules()
 }
 
@@ -879,7 +1019,15 @@ watch(
 )
 
 function openModelPrice(row?: ModelGroup) {
-  modelDialogRef.value?.open(row ? { upstream_id: row.upstream_id, model_id: row.model_id } : undefined)
+  if (row) {
+    modelDialogRef.value?.open({ upstream_id: row.upstream_id, model_id: row.model_id })
+    return
+  }
+  // 从路由联动过来时，把当前筛选中的模型 / 上游直接带入弹窗
+  const prefill: { upstream_id?: string; model_id?: string } = {}
+  if (filterUpstream.value) prefill.upstream_id = filterUpstream.value
+  if (filterModel.value.trim()) prefill.model_id = filterModel.value.trim()
+  modelDialogRef.value?.open(Object.keys(prefill).length ? prefill : undefined)
 }
 
 function openCreate() {
@@ -977,8 +1125,11 @@ watch(
   },
 )
 function clearUnpricedFilters() {
+  appliedUnpricedKeyword = ''
+  appliedUnpricedUpstream = ''
   unpricedKeyword.value = ''
   unpricedUpstream.value = ''
+  removeQueryKeys(['model', 'upstream'])
 }
 function onUnpricedAction(command: string, row: UnpricedItem) {
   if (command === 'price') priceUpstream(row)
@@ -1003,10 +1154,18 @@ function priceUpstream(row: UnpricedItem) {
 
 // 「查看该模型已有规则」：切到规则 Tab，清掉上游过滤并把搜索词设为该模型，让跨上游的既有规则可见
 function viewModelRules(row: UnpricedItem) {
+  // 先消费掉旧上下文标记并清理带入其它页签的值，再保留本次要定位的模型筛选
+  const prevModel = appliedModelContext
+  const prevUpstream = appliedUpstreamContext
+  appliedModelContext = ''
+  appliedUpstreamContext = ''
+  if (prevModel) clearLinkedModelFields(prevModel)
+  if (prevUpstream) clearLinkedUpstreamFields(prevUpstream)
   filterUpstream.value = ''
   filterModel.value = row.model_id
   page.value = 1
   activeTab.value = 'rules'
+  removeQueryKeys(['model', 'upstream', 'sub'])
   loadRules()
 }
 
@@ -1169,35 +1328,264 @@ async function doExport() {
 
 // —— Tab 切换 ——
 function onTabChange(name: string | number) {
-  if (String(name) === 'unpriced' && !unpricedItems.value.length) {
-    loadUnpriced()
+  const tab = String(name)
+  if (tab === 'unpriced') {
+    if (contextModel.value && !unpricedKeyword.value) {
+      unpricedKeyword.value = contextModel.value
+      appliedUnpricedKeyword = contextModel.value
+    }
+    if (contextUpstreamId.value && !unpricedUpstream.value) {
+      unpricedUpstream.value = contextUpstreamId.value
+      appliedUnpricedUpstream = contextUpstreamId.value
+    }
+    if (!unpricedItems.value.length && !unpricedLoading.value) loadUnpriced()
+  } else if (tab === 'preview') {
+    if (contextModel.value && !previewForm.model_id) {
+      previewForm.model_id = contextModel.value
+      appliedPreviewModel = contextModel.value
+    }
+    if (contextUpstreamId.value && !previewForm.upstream_id) {
+      previewForm.upstream_id = contextUpstreamId.value
+      appliedPreviewUpstream = contextUpstreamId.value
+    }
   }
 }
 
-onMounted(() => {
-  // 支持从模型详情跳转带入模型名（/models?tab=pricing&model=xxx），直接定位到该模型的价格
-  const qModel = typeof route.query.model === 'string' ? route.query.model.trim() : ''
-  if (qModel) {
-    activeTab.value = 'rules'
-    filterModel.value = qModel
-  }
-  pageLoading.value = true
-  Promise.all([loadUpstreams(), loadRules()]).finally(() => {
-    pageLoading.value = false
-  })
-})
+// —— 跨子页联动：消费 ?model / ?upstream / ?sub / ?edit 查询参数 ——
+const PRICING_TAB_KEYS = ['rules', 'unpriced', 'preview', 'import', 'fx'] as const
 
-// 面板已挂载时（v-show 常驻）再次从详情跳转：同步模型过滤词
+/** 回收由某模型上下文带入到未定价/试算页签的预填值（用户自己改过的值不覆盖） */
+function clearLinkedModelFields(oldModel: string) {
+  if (appliedUnpricedKeyword === oldModel) appliedUnpricedKeyword = ''
+  if (unpricedKeyword.value === oldModel) unpricedKeyword.value = ''
+  if (appliedPreviewModel === oldModel) appliedPreviewModel = ''
+  if (previewForm.model_id === oldModel) previewForm.model_id = ''
+}
+
+function clearLinkedUpstreamFields(oldUpstream: string) {
+  if (appliedUnpricedUpstream === oldUpstream) appliedUnpricedUpstream = ''
+  if (unpricedUpstream.value === oldUpstream) unpricedUpstream.value = ''
+  if (appliedPreviewUpstream === oldUpstream) appliedPreviewUpstream = ''
+  if (previewForm.upstream_id === oldUpstream) previewForm.upstream_id = ''
+}
+
+function nextSubFromQuery(): string {
+  const raw = route.query.sub
+  return typeof raw === 'string' && (PRICING_TAB_KEYS as readonly string[]).includes(raw) ? raw : ''
+}
+
+/**
+ * 把 URL 上下文同步进筛选项：
+ * - 有 context 时带入；context 被清除（手动切页/点 ×）时，仅回收当初由上下文填进来的值；
+ * - 返回上下游过滤是否变化，由调用方决定是否重新请求规则列表。
+ */
+function syncContextFilters(): boolean {
+  const nextSub = nextSubFromQuery()
+  const model = contextModel.value
+  const prevModel = appliedModelContext
+  if (model) {
+    if (prevModel !== model) {
+      // 新模型上下文：回收旧模型带入的其它页签预填值，并跳到规则页（除非带 sub 指定页签）
+      if (prevModel) {
+        if (filterModel.value === prevModel) {
+          filterModel.value = ''
+          page.value = 1
+        }
+        clearLinkedModelFields(prevModel)
+      }
+      activeTab.value = nextSub || 'rules'
+      appliedSub = nextSub || 'rules'
+    }
+    if (filterModel.value !== model) {
+      filterModel.value = model
+      page.value = 1
+    }
+    appliedModelContext = model
+  } else if (prevModel) {
+    if (filterModel.value === prevModel) {
+      filterModel.value = ''
+      page.value = 1
+    }
+    clearLinkedModelFields(prevModel)
+    appliedModelContext = ''
+  }
+
+  const upstream = contextUpstreamId.value
+  const prevUpstream = appliedUpstreamContext
+  let upstreamChanged = false
+  if (upstream) {
+    if (prevUpstream && prevUpstream !== upstream) {
+      if (filterUpstream.value === prevUpstream) {
+        filterUpstream.value = ''
+        upstreamChanged = true
+      }
+      clearLinkedUpstreamFields(prevUpstream)
+    }
+    if (filterUpstream.value !== upstream) {
+      filterUpstream.value = upstream
+      upstreamChanged = true
+    }
+    appliedUpstreamContext = upstream
+  } else if (prevUpstream) {
+    if (filterUpstream.value === prevUpstream) {
+      filterUpstream.value = ''
+      upstreamChanged = true
+    }
+    clearLinkedUpstreamFields(prevUpstream)
+    appliedUpstreamContext = ''
+  }
+
+  if (nextSub) {
+    if (appliedSub !== nextSub) {
+      activeTab.value = nextSub
+      appliedSub = nextSub
+    }
+  } else if (appliedSub) {
+    appliedSub = ''
+  }
+  return upstreamChanged
+}
+
+function removeQueryKeys(keys: string[]) {
+  let changed = false
+  const q: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    const val = Array.isArray(v) ? v[0] : v
+    if (keys.includes(k)) {
+      changed = true
+      continue
+    }
+    if (typeof val === 'string' && val !== '') q[k] = val
+  }
+  if (changed) router.replace({ query: q })
+}
+
+function clearContext(key: string) {
+  if (key === 'model' || key === 'upstream') removeQueryKeys([key])
+}
+
+function gotoUpstream(upstreamId: string) {
+  if (!upstreamId) return
+  router.push({ name: 'models', query: { tab: 'upstreams', upstream: upstreamId } })
+}
+
+function gotoRoutesForModel(model: string) {
+  if (!model) return
+  router.push({ name: 'models', query: { tab: 'routes', model } })
+}
+
+function gotoRoutesForContext() {
+  const query: Record<string, string> = { tab: 'routes' }
+  if (contextModel.value) query.model = contextModel.value
+  if (contextUpstreamId.value) {
+    query.mode = 'routes'
+    query.upstream = contextUpstreamId.value
+  }
+  router.push({ name: 'models', query })
+}
+
+/** 从路由行 / 详情抽屉带 edit=1 跳转时，加载完成后自动打开「按模型定价」 */
+let editOpenToken = 0
+async function maybeOpenEditDialog() {
+  if (route.query.edit !== '1') return
+  const model = contextModel.value
+  let upstream = contextUpstreamId.value
+  if (!model || !upstream) {
+    removeQueryKeys(['edit'])
+    return
+  }
+  // 面板常驻时上游列表可能早于新建/删除的上游：缺失时刷新一次再判断
+  if (!upstreams.value.some((u) => u.id === upstream)) {
+    const token = ++editOpenToken
+    await loadUpstreams()
+    if (token !== editOpenToken) return
+    if (route.query.edit !== '1') return
+    if (contextModel.value !== model) return
+    upstream = contextUpstreamId.value
+    if (!upstream) {
+      removeQueryKeys(['edit'])
+      return
+    }
+  }
+  if (contextModel.value !== model || contextUpstreamId.value !== upstream) return
+  removeQueryKeys(['edit'])
+  await nextTick()
+  modelDialogRef.value?.open({ upstream_id: upstream, model_id: model })
+}
+
+watch(filterModel, (v) => {
+  if (appliedModelContext && v !== appliedModelContext) {
+    const prev = appliedModelContext
+    clearLinkedModelFields(prev)
+    appliedModelContext = ''
+    removeQueryKeys(['model'])
+  }
+})
+watch(filterUpstream, (v) => {
+  if (appliedUpstreamContext && v !== appliedUpstreamContext) {
+    const prev = appliedUpstreamContext
+    clearLinkedUpstreamFields(prev)
+    appliedUpstreamContext = ''
+    removeQueryKeys(['upstream'])
+  }
+})
+watch(unpricedKeyword, (v) => {
+  if (appliedUnpricedKeyword && v !== appliedUnpricedKeyword) {
+    appliedUnpricedKeyword = ''
+    removeQueryKeys(['model'])
+  }
+})
+watch(unpricedUpstream, (v) => {
+  if (appliedUnpricedUpstream && v !== appliedUnpricedUpstream) {
+    appliedUnpricedUpstream = ''
+    removeQueryKeys(['upstream'])
+  }
+})
 watch(
-  () => route.query.model,
-  (raw) => {
-    const model = typeof raw === 'string' ? raw.trim() : ''
-    if (!model) return
-    activeTab.value = 'rules'
-    filterModel.value = model
-    page.value = 1
+  () => previewForm.model_id,
+  (v) => {
+    if (appliedPreviewModel && v !== appliedPreviewModel) {
+      appliedPreviewModel = ''
+      removeQueryKeys(['model'])
+    }
   },
 )
+watch(
+  () => previewForm.upstream_id,
+  (v) => {
+    if (appliedPreviewUpstream && v !== appliedPreviewUpstream) {
+      appliedPreviewUpstream = ''
+      removeQueryKeys(['upstream'])
+    }
+  },
+)
+
+// 面板已挂载（v-show 常驻）后再次从路由 / 上游联动跳转：同步筛选、页签与弹窗
+watch(
+  [() => route.query.model, () => route.query.upstream, () => route.query.sub, () => route.query.edit],
+  () => {
+    const upstreamChanged = syncContextFilters()
+    onTabChange(activeTab.value)
+    if (upstreamChanged) void loadRules()
+    void maybeOpenEditDialog()
+  },
+)
+
+onMounted(async () => {
+  syncContextFilters()
+  onTabChange(activeTab.value)
+  pageLoading.value = true
+  try {
+    await Promise.all([loadUpstreams(), loadRules()])
+  } finally {
+    pageLoading.value = false
+  }
+  // 上游列表加载后可能把名称归一为 id，再同步一次并补拉规则
+  const upstreamChanged = syncContextFilters()
+  if (upstreamChanged) await loadRules()
+  onTabChange(activeTab.value)
+  await maybeOpenEditDialog()
+})
 </script>
 
 <style scoped>
@@ -1350,7 +1738,10 @@ watch(
 }
 .price-card-foot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--nx-border-subtle);
@@ -1498,5 +1889,41 @@ watch(
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 4px;
+}
+
+.price-card-foot .spacer {
+  flex: 1;
+}
+.price-card-upstream-btn,
+.unpriced-meta-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.price-card-upstream-btn:hover,
+.unpriced-meta-link:hover {
+  color: var(--nx-accent);
+  text-decoration: underline;
+}
+.price-card-upstream-btn:focus-visible,
+.unpriced-meta-link:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 2px;
+}
+.cell-link-btn {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  font-weight: 400;
+  justify-content: flex-start;
+}
+.cell-link-btn :deep(span) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
