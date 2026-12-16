@@ -229,6 +229,7 @@ async fn next_message(
 pub async fn execute_stream(req: WsRequest) -> Result<ByteStream, UpstreamError> {
     let mut ws = connect_and_send(&req).await?;
     let mut pending: VecDeque<Result<Bytes, String>> = VecDeque::new();
+    let mut first_completed = false;
 
     let start = tokio::time::Instant::now();
     let deadline = req.first_event_timeout;
@@ -250,8 +251,9 @@ pub async fn execute_stream(req: WsRequest) -> Result<ByteStream, UpstreamError>
                         return Err(error_frame_to_upstream(&v, raw));
                     }
                 }
-                if let Some((b, _)) = frame_to_sse(raw) {
+                if let Some((b, completed)) = frame_to_sse(raw) {
                     pending.push_back(Ok(b));
+                    first_completed = completed;
                     break;
                 }
             }
@@ -270,7 +272,7 @@ pub async fn execute_stream(req: WsRequest) -> Result<ByteStream, UpstreamError>
             pending,
             idle: req.idle_timeout,
             done: false,
-            completed: false,
+            completed: first_completed,
         },
         ws_stream_step,
     )))

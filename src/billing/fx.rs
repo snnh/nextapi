@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use futures::StreamExt;
+
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 
@@ -284,10 +286,17 @@ async fn fetch_bytes(
         let resp = resp
             .error_for_status()
             .map_err(|e| ApiError::internal(format!("汇率响应状态异常: {e}")))?;
-        resp.bytes()
-            .await
-            .map(|b| b.to_vec())
-            .map_err(|e| ApiError::internal(format!("汇率响应读取失败: {e}")))
+        // 流式累计，上限 4MiB，避免异常响应打爆内存。
+        let mut stream = resp.bytes_stream();
+        let mut buf = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| ApiError::internal(format!("汇率响应读取失败: {e}")))?;
+            if buf.len().saturating_add(chunk.len()) > 4 * 1024 * 1024 {
+                return Err(ApiError::bad_request("汇率响应体超过大小上限"));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Ok::<Vec<u8>, ApiError>(buf)
     };
     match tokio::time::timeout(timeout, fut).await {
         Ok(Ok(bytes)) => Ok(bytes),

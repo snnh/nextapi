@@ -474,7 +474,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .merge(gateway::router(state.clone()))
         // 管理后台静态资源（web/dist 内嵌；SPA fallback）
-        .fallback(embed::spa_fallback)
+        .fallback(embed::spa_fallback_state)
         .layer(tower_http::trace::TraceLayer::new_for_http())
         // 单请求体上限：gateway.max_body_mb（默认 100 MiB，见 config.example.yaml；
         // 16MiB 会误拒多图 base64 请求）。请求体是整体读入内存的，
@@ -487,7 +487,10 @@ async fn main() -> anyhow::Result<()> {
             shape_payload_too_large(resp, max_body_mb)
         }))
         // 安全响应头置于最外层：连 413 塑形与静态资源响应也统一带上。
-        .layer(middleware::from_fn(security::headers));
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::headers,
+        ));
     if let Some(cors) = cors_layer {
         app = app.layer(cors);
     }
@@ -624,14 +627,30 @@ async fn healthz() -> axum::Json<serde_json::Value> {
 }
 
 /// 就绪探针：数据库连接可用时才允许接收流量。
+/// 结果做 1 秒短缓存，避免匿名请求刷探针耗尽数据库连接池。
 async fn readyz(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
 ) -> Result<axum::Json<serde_json::Value>, axum::http::StatusCode> {
-    sqlx::query("SELECT 1")
-        .execute(&state.db)
-        .await
-        .map(|_| axum::Json(serde_json::json!({ "status": "ready" })))
-        .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)
+    static CACHE: std::sync::OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, bool)>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = cache.lock().await;
+    if let Some((at, ok)) = *guard {
+        if at.elapsed() < Duration::from_secs(1) {
+            return if ok {
+                Ok(axum::Json(serde_json::json!({ "status": "ready" })))
+            } else {
+                Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
+            };
+        }
+    }
+    let ok = sqlx::query("SELECT 1").execute(&state.db).await.is_ok();
+    *guard = Some((std::time::Instant::now(), ok));
+    if ok {
+        Ok(axum::Json(serde_json::json!({ "status": "ready" })))
+    } else {
+        Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
+    }
 }
 
 /// 优雅关闭：监听 SIGINT（Ctrl+C）与 SIGTERM（容器/K8s 默认停止信号），任一触发即关闭。

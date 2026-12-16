@@ -158,19 +158,22 @@ pub fn onetime_client_via_matrix(
     let via_proxy = use_proxy && !crate::upstream::no_proxy_match(&lists, url);
     if via_proxy {
         // 代理模式下目标由代理解析，本地 DNS 钉住只能约束直连路径；开启 use_proxy
-        // 即表示信任该代理的出口策略。默认 use_proxy=false，直连路径始终钉住复核 IP。
-        if let Some(pid) = eff_proxy_id {
-            if let Some(p) = snap.proxies.get(&pid) {
-                if let Ok(proxy) = reqwest::Proxy::all(p.proxy_url()) {
-                    return reqwest::Client::builder()
-                        .proxy(proxy)
-                        .redirect(reqwest::redirect::Policy::none())
-                        .no_gzip()
-                        .build()
-                        .map_err(|e| ApiError::internal(format!("代理客户端构建失败: {e}")));
-                }
-            }
-        }
+        // 即表示信任该代理的出口策略。代理缺失/构建失败时必须报错，绝不静默直连。
+        let pid = eff_proxy_id.ok_or_else(|| {
+            ApiError::bad_request("已启用代理但未配置可用代理（proxy_id/default_proxy_id 无效）")
+        })?;
+        let p = snap
+            .proxies
+            .get(&pid)
+            .ok_or_else(|| ApiError::bad_request("已启用代理但所选代理不存在或已禁用"))?;
+        let proxy = reqwest::Proxy::all(p.proxy_url())
+            .map_err(|e| ApiError::internal(format!("代理配置非法: {e}")))?;
+        return reqwest::Client::builder()
+            .proxy(proxy)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_gzip()
+            .build()
+            .map_err(|e| ApiError::internal(format!("代理客户端构建失败: {e}")));
     }
     // 直连：钉住 DNS 复核结果（TLS SNI/Host 仍用原域名；仅 https，端口 443）。
     let parsed = reqwest::Url::parse(url).ok();

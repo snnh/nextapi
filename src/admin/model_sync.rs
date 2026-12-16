@@ -604,7 +604,7 @@ pub async fn run_model_sync_task(state: Arc<AppState>) {
             tokio::time::sleep(Duration::from_secs(60)).await;
             continue;
         }
-        tokio::time::sleep(Duration::from_secs(cfg.interval_minutes * 60)).await;
+        tokio::time::sleep(Duration::from_secs(cfg.interval_minutes.saturating_mul(60))).await;
 
         let targets: Vec<UpstreamRow> = {
             let snap = state.cache.snapshot();

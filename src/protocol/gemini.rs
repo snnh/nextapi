@@ -36,7 +36,8 @@ fn parse_role(role: Option<&str>, ctx: &mut ConvCtx) -> IrRole {
     match role {
         Some("user") => IrRole::User,
         Some("model") => IrRole::Assistant,
-        Some("system") | Some("assistant") => IrRole::Assistant,
+        Some("system") => IrRole::System,
+        Some("assistant") => IrRole::Assistant,
         Some(other) => {
             ctx.degrade("content.role", format!("未知角色按 user 处理: {other}"));
             IrRole::User
@@ -186,6 +187,7 @@ fn parse_content(
     ctx: &mut ConvCtx,
     messages: &mut Vec<IrMessage>,
     call_ids: &mut HashMap<String, VecDeque<String>>,
+    fc_seq: &mut u32,
 ) -> Result<(), ConvertError> {
     if !c.is_object() {
         return Err(ConvertError::Parse("content 不是对象".into()));
@@ -197,7 +199,6 @@ fn parse_content(
     let mut tool_calls: Vec<IrToolCall> = Vec::new();
     let mut function_responses: Vec<(String, String)> = Vec::new();
     let mut reasoning: Option<String> = None;
-    let mut fc_seq: u32 = 0;
 
     if let Some(ps) = c.get("parts").and_then(|p| p.as_array()) {
         for p in ps {
@@ -246,8 +247,8 @@ fn parse_content(
             } else if let Some(fc) = p.get("functionCall") {
                 let name = fc["name"].as_str().unwrap_or_default().to_string();
                 let arguments = args_to_string(&fc["args"]);
-                let id = format!("{name}_{fc_seq}");
-                fc_seq += 1;
+                let id = format!("{name}_{}", *fc_seq);
+                *fc_seq += 1;
                 call_ids
                     .entry(name.clone())
                     .or_default()
@@ -394,8 +395,9 @@ pub fn request_to_ir(v: &Value, ctx: &mut ConvCtx) -> Result<IrRequest, ConvertE
         // tool_call_id 与调用 id 一致）时按 name+出现顺序配对（此前
         // tool_call_id 直接填 name，与调用侧 `{name}_{seq}` 不匹配，工具链断裂）。
         let mut call_ids: HashMap<String, VecDeque<String>> = HashMap::new();
+        let mut fc_seq: u32 = 0;
         for c in arr {
-            parse_content(c, ctx, &mut req.messages, &mut call_ids)?;
+            parse_content(c, ctx, &mut req.messages, &mut call_ids, &mut fc_seq)?;
         }
     }
 
@@ -1013,6 +1015,14 @@ fn usage_metadata_to_json(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
     // candidatesTokenCount 需扣减（completion = candidates + thoughts），防双计。
     let reasoning = u.extra.get("reasoning_tokens").and_then(|v| v.as_u64());
     out.remove("reasoning_tokens");
+    for k in [
+        "completion_tokens_details",
+        "prompt_tokens_details",
+        "input_tokens_details",
+        "output_tokens_details",
+    ] {
+        out.remove(k);
+    }
     // 口径归一（计价修复）：IR prompt_tokens 为「未缓存输入」，而 Gemini
     // promptTokenCount 语义为「含缓存命中」的全量输入 → 出站把 cache_read 加回，
     // 保持上游/客户端看到的协议语义不变。
@@ -1084,9 +1094,7 @@ pub fn response_from_ir(resp: &IrResponse, ctx: &mut ConvCtx) -> Result<Value, C
         let parts = message_to_response_parts(msg, ctx);
         let mut content = Map::new();
         content.insert("role".into(), Value::String("model".into()));
-        if !parts.is_empty() {
-            content.insert("parts".into(), Value::Array(parts));
-        }
+        content.insert("parts".into(), Value::Array(parts));
         let mut cand = Map::new();
         cand.insert("content".into(), Value::Object(content));
         cand.insert("index".into(), Value::from(ch.index));
@@ -1123,7 +1131,6 @@ pub struct StreamState {
     // 出站：工具调用聚合与发出跟踪
     pub tool_names: HashMap<u32, String>,
     pub tool_args: HashMap<u32, String>,
-    pub tool_ids: HashMap<u32, String>,
     /// 出站：IR 工具序号 → 供应商签名（thoughtSignature），随 functionCall 一起发出
     pub tool_signatures: HashMap<u32, String>,
     pub emitted_tools: HashSet<u32>,
@@ -1287,18 +1294,19 @@ pub fn chunk_from_ir(
         if let Some(a) = &tc.arguments {
             st.tool_args.entry(i).or_default().push_str(a);
         }
-        if let Some(id) = &tc.id {
-            st.tool_ids.entry(i).or_insert_with(|| id.clone());
-        }
         if let Some(sig) = &tc.signature {
             st.tool_signatures.insert(i, sig.clone());
         }
         if !st.emitted_tools.contains(&i) {
             if let (Some(name), Some(args_str)) = (st.tool_names.get(&i), st.tool_args.get(&i)) {
-                if let Ok(args_val) = serde_json::from_str::<Value>(args_str) {
-                    let sig = st.tool_signatures.get(&i);
-                    parts.push(function_call_part(name, args_val, sig));
-                    st.emitted_tools.insert(i);
+                // 仅在参数串看起来闭合时才尝试解析，避免每帧全量解析退化为 O(n²)。
+                let trimmed = args_str.trim_end();
+                if trimmed.ends_with('}') || trimmed.ends_with(']') {
+                    if let Ok(args_val) = serde_json::from_str::<Value>(args_str) {
+                        let sig = st.tool_signatures.get(&i);
+                        parts.push(function_call_part(name, args_val, sig));
+                        st.emitted_tools.insert(i);
+                    }
                 }
             }
         }
@@ -1311,9 +1319,7 @@ pub fn chunk_from_ir(
 
     let mut content = Map::new();
     content.insert("role".into(), Value::String("model".into()));
-    if !parts.is_empty() {
-        content.insert("parts".into(), Value::Array(parts));
-    }
+    content.insert("parts".into(), Value::Array(parts));
 
     let mut cand = Map::new();
     cand.insert("content".into(), Value::Object(content));

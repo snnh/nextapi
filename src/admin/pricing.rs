@@ -784,7 +784,8 @@ async fn import_rules(
         let fb = file_bytes.ok_or_else(|| ApiError::bad_request("缺少 file 字段"))?;
         (fb, q.dry_run.unwrap_or(false))
     } else {
-        let body_bytes = axum::body::to_bytes(req.into_body(), usize::MAX)
+        // 显式上限（8MiB），防止绕过全局 DefaultBodyLimit 造成内存耗尽。
+        let body_bytes = axum::body::to_bytes(req.into_body(), crate::config::body_limit_bytes(8))
             .await
             .map_err(|e| ApiError::bad_request(format!("读取请求体失败: {e}")))?;
         let body: ImportBody = serde_json::from_slice(&body_bytes)

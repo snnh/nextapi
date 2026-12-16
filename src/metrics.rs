@@ -92,7 +92,10 @@ impl Metrics {
     }
 
     pub fn render(&self) -> String {
-        let registry = self.registry.lock().unwrap();
+        let registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut buf = String::new();
         let _ = encode(&mut buf, &registry);
         buf

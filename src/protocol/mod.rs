@@ -224,6 +224,27 @@ pub fn stream_fail_end(
             s.mark_failed();
             anthropic::stream_end(s, ctx)
         }
+        (Protocol::OpenaiChat, AnyStreamState::OpenaiChat(_)) => {
+            let err = serde_json::json!({
+                "error": { "message": "上游响应中断", "type": "server_error" }
+            })
+            .to_string();
+            let mut events = vec![err];
+            if let AnyStreamState::OpenaiChat(s) = &mut *st {
+                events.extend(chat::stream_end(s, ctx)?);
+            }
+            Ok(events)
+        }
+        (Protocol::Gemini, AnyStreamState::Gemini(s)) => {
+            let mut events = gemini::stream_end(s, ctx)?;
+            events.push(
+                serde_json::json!({
+                    "error": { "code": 500, "message": "上游响应中断", "status": "INTERNAL" }
+                })
+                .to_string(),
+            );
+            Ok(events)
+        }
         _ => stream_end(p, st, ctx),
     }
 }

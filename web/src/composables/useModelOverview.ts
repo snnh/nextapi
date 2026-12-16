@@ -62,20 +62,18 @@ export function effectiveModelId(route: RouteOut): string {
 }
 
 /** 价格规则是否命中某条路由（精确匹配 upstream_id + model_id，且规则启用） */
-function isRoutePriced(route: RouteOut, rules: RuleItem[]): boolean {
-  const modelId = effectiveModelId(route)
-  return rules.some(
-    (r) => r.enabled && r.upstream_id === route.upstream_id && r.model_id === modelId,
-  )
+function priceKey(upstreamId: string, modelId: string): string {
+  return `${upstreamId}\u0000${modelId}`
 }
 
 /** 单条路由的价格状态：无法判定（通配且无覆盖模型名）/ 已配 / 未配 */
 function routePriceState(
   route: RouteOut,
-  rules: RuleItem[],
+  pricedKeys: Set<string>,
 ): boolean | 'unknown' {
-  if (effectiveModelId(route).includes('*')) return 'unknown'
-  return isRoutePriced(route, rules)
+  const modelId = effectiveModelId(route)
+  if (modelId.includes('*')) return 'unknown'
+  return pricedKeys.has(priceKey(route.upstream_id, modelId))
 }
 
 /** 聚合：路由表 → 模型行（按 model_pattern 分组，模型名升序） */
@@ -91,6 +89,17 @@ export function buildModelOverview(
     const list = byPattern.get(r.model_pattern)
     if (list) list.push(r)
     else byPattern.set(r.model_pattern, [r])
+  }
+  // 预索引价格规则与别名，避免按路由/模型反复线性扫描。
+  const pricedKeys = new Set<string>()
+  for (const r of rules) {
+    if (r.enabled) pricedKeys.add(priceKey(r.upstream_id, r.model_id))
+  }
+  const aliasesByModel = new Map<string, ModelAliasRow[]>()
+  for (const a of aliases) {
+    const list = aliasesByModel.get(a.model)
+    if (list) list.push(a)
+    else aliasesByModel.set(a.model, [a])
   }
 
   const rows: ModelOverviewRow[] = []
@@ -121,7 +130,7 @@ export function buildModelOverview(
     let priced = 0
     const priceByRoute: Record<string, boolean | 'unknown'> = {}
     for (const r of list) {
-      const st = routePriceState(r, rules)
+      const st = routePriceState(r, pricedKeys)
       priceByRoute[r.id] = st
       if (st === 'unknown') continue
       determinate++
@@ -151,7 +160,7 @@ export function buildModelOverview(
       pricedRouteCount: priced,
       determinateRouteCount: determinate,
       priceByRoute,
-      aliases: aliases.filter((a) => a.model === model),
+      aliases: aliasesByModel.get(model) ?? [],
       health,
       healthText: reasons.length ? reasons.join('；') : '正常',
       updatedAt,

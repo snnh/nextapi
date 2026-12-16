@@ -269,6 +269,9 @@ async fn update_key(
     .execute(&state.db)
     .await?;
 
+    // 额度规则/动作可能已变化：清掉短期判定缓存，避免沿用旧超限结果。
+    state.quota_cache.remove(id);
+
     state
         .cache
         .reload(&state.db, &state.crypto)

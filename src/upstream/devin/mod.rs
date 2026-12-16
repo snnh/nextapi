@@ -268,7 +268,9 @@ async fn open_chat(
     };
     let status = resp.status();
     if !status.is_success() {
-        let bytes = resp.bytes().await.unwrap_or_default();
+        let bytes = crate::upstream::read_response_bytes_limited(resp, 2048)
+            .await
+            .unwrap_or_default();
         return Err(map_error_body(status.as_u16(), &bytes));
     }
     Ok(resp)
@@ -488,7 +490,14 @@ pub async fn exchange_pkce(
         Err(e) => return Err(UpstreamError::Connect(e.to_string())),
     };
     let status = resp.status();
-    let bytes = resp.bytes().await.unwrap_or_default();
+    let limit = if status.is_success() {
+        1024 * 1024
+    } else {
+        2048
+    };
+    let bytes = crate::upstream::read_response_bytes_limited(resp, limit)
+        .await
+        .unwrap_or_default();
     if !status.is_success() {
         return Err(map_error_body(status.as_u16(), &bytes));
     }
@@ -683,7 +692,14 @@ pub async fn user_status(
         Err(e) => return Err(UpstreamError::Connect(e.to_string())),
     };
     let status = resp.status();
-    let bytes = resp.bytes().await.unwrap_or_default();
+    let limit = if status.is_success() {
+        1024 * 1024
+    } else {
+        2048
+    };
+    let bytes = crate::upstream::read_response_bytes_limited(resp, limit)
+        .await
+        .unwrap_or_default();
     if !status.is_success() {
         return Err(map_error_body(status.as_u16(), &bytes));
     }

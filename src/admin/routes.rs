@@ -132,6 +132,12 @@ async fn replace_routes(
         if r.retry_status_codes.as_ref().map_or(0, Vec::len) > 20 {
             return Err(ApiError::bad_request("retry_status_codes 最多 20 个状态码"));
         }
+        if r.retries.is_some_and(|v| !(0..=5).contains(&v)) {
+            return Err(ApiError::bad_request(format!(
+                "model_pattern `{}` 的 retries 必须在 0..=5 之间",
+                r.model_pattern
+            )));
+        }
     }
 
     // 2. 校验所有 upstream_id 存在（多条路由可指向同一上游，故先去重再比对）

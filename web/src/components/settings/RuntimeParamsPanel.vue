@@ -736,7 +736,9 @@ function focusKey(key: string) {
   nextTick(() => {
     const el = rowEls.get(key)
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    window.setTimeout(() => {
+    if (flashTimer !== null) window.clearTimeout(flashTimer)
+    flashTimer = window.setTimeout(() => {
+      flashTimer = null
       if (flashKey.value === key) flashKey.value = null
     }, 1600)
   })
@@ -856,9 +858,11 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   void loadProxies()
 })
+let flashTimer: number | null = null
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onKeydown)
+  if (flashTimer !== null) window.clearTimeout(flashTimer)
 })
 </script>
 

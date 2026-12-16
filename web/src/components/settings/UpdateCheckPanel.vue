@@ -63,7 +63,7 @@
           {{ fmtTime(resp.published_at) }}
         </el-descriptions-item>
         <el-descriptions-item label="发布页面">
-          <el-link v-if="resp.html_url" type="primary" :href="resp.html_url" target="_blank" rel="noopener noreferrer">
+          <el-link v-if="safeReleaseUrl" type="primary" :href="safeReleaseUrl" target="_blank" rel="noopener noreferrer">
             {{ resp.html_url }}
           </el-link>
           <span v-else>—</span>
@@ -83,6 +83,7 @@
 </template>
 
 <script setup lang="ts">
+import { isSafeExternalUrl } from '@/utils/base'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Right } from '@element-plus/icons-vue'
@@ -98,6 +99,9 @@ const emit = defineEmits<{ (e: 'goto-runtime'): void }>()
 
 const checking = ref(false)
 const resp = ref<CheckUpdateResp | null>(null)
+const safeReleaseUrl = computed(() =>
+  isSafeExternalUrl(resp.value?.html_url) ? resp.value!.html_url : '',
+)
 const needRepoHint = ref(false)
 
 const updateItems = computed(() => {

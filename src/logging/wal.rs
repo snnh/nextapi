@@ -188,15 +188,26 @@ pub fn decode_line(line: &str) -> Option<LogEvent> {
     serde_json::from_value(event.clone()).ok()
 }
 
-/// 读单个 WAL 文件并解码（坏行跳过 + warn）。供重放与测试使用。
-fn decode_file(path: &Path) -> ApiResult<Vec<LogEvent>> {
+/// 读单个 WAL 文件并解码；返回（有效事件, 原始坏行）。供重放与测试使用。
+fn decode_file_report(path: &Path) -> ApiResult<(Vec<LogEvent>, Vec<String>)> {
     let text = std::fs::read_to_string(path).map_err(ApiError::internal)?;
     let mut events = Vec::new();
+    let mut bad = Vec::new();
     for line in text.lines() {
         match decode_line(line) {
             Some(ev) => events.push(ev),
-            None => tracing::warn!(path = %path.display(), "WAL 坏行跳过"),
+            None => bad.push(line.to_string()),
         }
+    }
+    Ok((events, bad))
+}
+
+/// 读单个 WAL 文件并解码（坏行跳过 + warn）。供测试使用。
+#[cfg(test)]
+fn decode_file(path: &Path) -> ApiResult<Vec<LogEvent>> {
+    let (events, bad) = decode_file_report(path)?;
+    for _ in bad {
+        tracing::warn!(path = %path.display(), "WAL 坏行跳过");
     }
     Ok(events)
 }
@@ -302,13 +313,43 @@ async fn replay_wal_file(
     billing_tz: &str,
     fx_stale_max_minutes: u64,
 ) -> ApiResult<(u64, bool)> {
-    let mut events = match decode_file(f) {
-        Ok(ev) => ev,
+    let (mut events, bad_lines) = match decode_file_report(f) {
+        Ok(v) => v,
         Err(e) => {
             tracing::warn!(path = %f.display(), "WAL 读取失败，跳过: {e}");
             return Ok((0, false));
         }
     };
+    if !bad_lines.is_empty() {
+        // 坏行（掉电截断/crc 失配）转存到 .bad 旁路文件，避免归档删除后永久静默丢失。
+        let bad_path = f.with_extension("bad");
+        let append_bad = || -> std::io::Result<()> {
+            use std::io::Write;
+            let mut opts = std::fs::OpenOptions::new();
+            opts.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&bad_path)?;
+            for line in &bad_lines {
+                writeln!(file, "{line}")?;
+            }
+            file.flush()?;
+            file.sync_all()
+        };
+        if let Err(e) = append_bad() {
+            tracing::warn!(path = %f.display(), bad_path = %bad_path.display(), "WAL 坏行转存失败，保留原文件: {e}");
+            return Ok((0, false));
+        }
+        tracing::warn!(
+            path = %f.display(),
+            bad_path = %bad_path.display(),
+            bad_lines = bad_lines.len(),
+            "WAL 含坏行，已转存旁路文件"
+        );
+    }
     if events.is_empty() {
         return Ok((0, true));
     }

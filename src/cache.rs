@@ -3,10 +3,11 @@
 //! 请求路径只读快照（零 DB 查询）；管理 API 写成功后先提交 DB 再调 `reload` 刷新快照。
 //! 极端竞态下最多读到一次旧值，可接受。
 
+use arc_swap::ArcSwap;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::crypto::Crypto;
@@ -26,25 +27,26 @@ pub struct Snapshot {
 }
 
 pub struct EntityCache {
-    inner: RwLock<Arc<Snapshot>>,
+    inner: ArcSwap<Snapshot>,
 }
 
 impl EntityCache {
     pub fn new() -> Self {
         Self {
-            inner: RwLock::new(Arc::new(Snapshot::default())),
+            inner: ArcSwap::from_pointee(Snapshot::default()),
         }
     }
 
-    /// 读取当前快照（请求路径用，零锁读）。
+    /// 读取当前快照（请求路径用，无锁读）。
     pub fn snapshot(&self) -> Arc<Snapshot> {
-        self.inner.read().unwrap_or_else(|p| p.into_inner()).clone()
+        self.inner.load_full()
     }
 
     /// 更新单个上游的 `extra.quota` 快照（额度探测成功后调用，避免全量 reload）。
+    /// 写时复制后原子替换，读路径不会被深拷贝阻塞。
     pub fn update_upstream_quota(&self, id: Uuid, quota: serde_json::Value) {
-        let mut w = self.inner.write().unwrap_or_else(|p| p.into_inner());
-        let mut snap = (**w).clone();
+        let current = self.inner.load_full();
+        let mut snap = (*current).clone();
         let Some(up) = snap.upstreams.get_mut(&id) else {
             return;
         };
@@ -54,7 +56,7 @@ impl EntityCache {
         if let Some(obj) = up.extra.as_object_mut() {
             obj.insert("quota".into(), quota);
         }
-        *w = Arc::new(snap);
+        self.inner.store(Arc::new(snap));
     }
 
     /// 从 DB 全量加载并原子替换快照（api_key/代理密码在此解密进内存）。
@@ -211,7 +213,7 @@ impl EntityCache {
         }
 
         // 3. 原子替换（写锁），替换为全新 Arc 快照
-        *self.inner.write().unwrap() = Arc::new(snap);
+        self.inner.store(Arc::new(snap));
         Ok(())
     }
 }

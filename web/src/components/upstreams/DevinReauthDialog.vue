@@ -68,6 +68,7 @@
 </template>
 
 <script setup lang="ts">
+import { isSafeExternalUrl } from '@/utils/base'
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, Link } from '@element-plus/icons-vue'
@@ -100,6 +101,10 @@ async function startAuth() {
     const r = await upstreamApi.devinPkceStart()
     verifier.value = r.code_verifier
     authorizeUrl.value = r.authorize_url
+    if (!isSafeExternalUrl(r.authorize_url)) {
+      ElMessage.error('授权地址非法（仅允许 HTTPS）')
+      return
+    }
     window.open(r.authorize_url, '_blank', 'noopener,noreferrer')
     ElMessage.info('已打开 Devin 授权页；完成授权后把授权码粘贴回来')
   } catch (e) {

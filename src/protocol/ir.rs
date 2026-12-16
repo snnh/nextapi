@@ -131,6 +131,10 @@ pub struct IrMessage {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
+    /// 每个 thinking block 自己的签名（Anthropic `thinking.signature` 等），
+    /// 不能放请求级 ext.extra，否则多轮 thinking 回放会签名错配。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_signature: Option<String>,
 }
 
 /// 扩展字段（无法归类的进 extra 原样携带）。

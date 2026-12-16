@@ -67,10 +67,14 @@ async fn get_diagnostics(
     let x_fwd_proto = h("x-forwarded-proto");
     let x_fwd_port = h("x-forwarded-port");
     let host = x_fwd_host.clone().or_else(|| h("host"));
-    let scheme = x_fwd_proto
-        .clone()
-        .unwrap_or_else(|| "http".to_string())
-        .to_lowercase();
+    let scheme = if peer_trusted {
+        x_fwd_proto
+            .clone()
+            .unwrap_or_else(|| "http".to_string())
+            .to_lowercase()
+    } else {
+        "http".to_string()
+    };
 
     // 客户端 IP 来源标注（用于解释转发头是否被采信）
     let source = if !peer_trusted {
@@ -107,8 +111,12 @@ async fn get_diagnostics(
         "version": state.version,
         // 本次诊断请求 ID：可与访问日志/请求日志对照
         "request_id": Uuid::new_v4().to_string(),
-        // 部署前缀（来自 X-Forwarded-Prefix；根路径为 "/"）
-        "deployment_prefix": crate::embed::deployment_prefix(&headers),
+        // 部署前缀（仅可信代理的 X-Forwarded-Prefix 生效；根路径为 "/"）
+        "deployment_prefix": if peer_trusted {
+            crate::embed::deployment_prefix(&headers)
+        } else {
+            "/".to_string()
+        },
         "request": {
             "host": host,
             "scheme": scheme,

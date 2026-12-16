@@ -110,15 +110,19 @@ impl SettingsEngine {
         for key in crate::config::RESTART_REQUIRED_KEYS {
             let value = startup_yaml_value(cfg, key).unwrap_or_default();
             let secret = key_is_secret(key);
+            if secret && !value.is_empty() && !crypto.is_available() {
+                // 未配置加密密钥时绝不把敏感启动键明文写入数据库；
+                // 运行期仍可从 YAML/env 读取，不影响启动。
+                tracing::warn!(
+                    %key,
+                    "未配置 {}，跳过 {key} 的 system_settings 持久化（避免明文落库），运行期沿用 YAML/env",
+                    crate::crypto::ENV_SECRET_KEY
+                );
+                continue;
+            }
             let stored = seal_secret_value(&crypto, key, &value);
             if stored != value {
                 tracing::debug!(%key, "启动类敏感键已加密落库");
-            } else if secret && !value.is_empty() && !crypto.is_available() {
-                tracing::warn!(
-                    %key,
-                    "未配置 {}，{key} 将以明文形式存入 system_settings（建议生产环境配置后重新保存）",
-                    crate::crypto::ENV_SECRET_KEY
-                );
             }
             sqlx::query(
                 "INSERT INTO system_settings (key, value, source, secret, restart_required, updated_at) \

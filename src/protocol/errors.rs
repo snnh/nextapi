@@ -32,8 +32,8 @@ pub fn error_to_ir(p: Protocol, status: u16, body: &serde_json::Value) -> IrErro
             IrError {
                 message: e["message"]
                     .as_str()
-                    .unwrap_or_else(|| body.as_str().unwrap_or(""))
-                    .into(),
+                    .map(Into::into)
+                    .unwrap_or_else(|| fallback_body_message(body)),
                 r#type: e["type"].as_str().map(Into::into),
                 code: e["code"]
                     .as_str()

@@ -17,6 +17,7 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Utc};
+use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, QueryBuilder};
 use std::sync::Arc;
@@ -254,18 +255,12 @@ async fn export_csv(
     sqlx::query("SET LOCAL statement_timeout = '31s'")
         .execute(&mut *tx)
         .await?;
-    // 多查一行以判断是否截断
+    // 多查一行以判断是否截断；逐行流式读取并写入字符串，不再把 10 万行整体放进 Vec。
     let mut qb =
         QueryBuilder::<Postgres>::new(format!("SELECT {LOG_LIST_COLS} FROM usage_logs WHERE"));
     push_log_where(&mut qb, &f);
     qb.push(" ORDER BY ts DESC, id DESC LIMIT ")
         .push_bind(LIMIT as i64 + 1);
-    let rows: Vec<UsageLogRow> =
-        with_log_timeout(qb.build_query_as().fetch_all(&mut *tx)).await??;
-    let _ = tx.rollback().await;
-
-    let truncated = rows.len() > LIMIT;
-    let slice = if truncated { &rows[..LIMIT] } else { &rows[..] };
 
     let snap = state.cache.snapshot();
     let idx = NameIndex::new(&snap);
@@ -275,10 +270,26 @@ async fn export_csv(
          status,prompt_tokens,completion_tokens,cache_read_tokens,cache_write_tokens,latency_ms,\
          ttfb_ms,retry_count,degraded,cost_cny,cost_usd,error",
     );
-    for row in slice {
-        out.push('\n');
-        out.push_str(&csv_record(row, &idx));
+    let mut count: usize = 0;
+    let mut truncated = false;
+    {
+        let query = qb.build_query_as::<UsageLogRow>();
+        with_log_timeout::<_, _, sqlx::Error>(async {
+            let mut stream = query.fetch(&mut *tx);
+            while let Some(row) = stream.try_next().await? {
+                if count >= LIMIT {
+                    truncated = true;
+                    break;
+                }
+                out.push('\n');
+                out.push_str(&csv_record(&row, &idx));
+                count += 1;
+            }
+            Ok(())
+        })
+        .await??;
     }
+    let _ = tx.rollback().await;
     if truncated {
         out.push_str("\n# truncated at 100000");
     }

@@ -9,16 +9,38 @@ pub struct SseParser {
     buf: Vec<u8>,
     /// 当前事件累积的 data 行
     data_lines: Vec<String>,
+    /// 当前事件自开始以来的 data 总字节数（防止多行 data 无界累积）
+    data_bytes: usize,
     /// 当前行超过上限后进入丢弃模式，直到遇到下一个换行
     skipping_line: bool,
+    /// 当前事件已超限，丢弃到下一个空行（事件结束）
+    skipping_event: bool,
 }
 
 /// 单行缓冲上限：异常/恶意上游持续输出无换行字节时避免内存无界增长。
 const MAX_LINE_BYTES: usize = 1024 * 1024;
+/// 单个 SSE 事件的 data 总字节上限。
+const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;
 
 impl SseParser {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn push_data(&mut self, line: String) {
+        if self.skipping_event {
+            return;
+        }
+        let add = line.len().saturating_add(1);
+        if self.data_bytes.saturating_add(add) > MAX_EVENT_BYTES {
+            tracing::debug!("SSE 事件数据超过上限，丢弃当前事件");
+            self.data_lines.clear();
+            self.data_bytes = 0;
+            self.skipping_event = true;
+            return;
+        }
+        self.data_lines.push(line);
+        self.data_bytes += add;
     }
 
     /// 喂入字节块，返回本次解析出的完整事件 data 载荷列表。
@@ -37,34 +59,52 @@ impl SseParser {
         }
         self.buf.extend_from_slice(bytes);
         if self.buf.len() > MAX_LINE_BYTES && !self.buf.contains(&b'\n') {
-            // 超长单行：丢弃并跳过到下一个换行，防止缓冲无限增长。
+            // 超长单行：丢弃并跳过到下一个换行，防止缓冲无限增长；
+            // 同时丢弃当前半截事件，避免剩余 data 行与截断行拼接成畸形事件。
             self.buf.clear();
             self.skipping_line = true;
+            self.data_lines.clear();
+            self.data_bytes = 0;
+            self.skipping_event = true;
             return out;
         }
         // 游标推进：逐行处理但只在末尾一次性 drain（旧实现每行 drain 一次，
         // 剩余缓冲被反复 memmove，大 chunk 下退化为 O(n²)）
         let mut cursor = 0usize;
         while let Some(rel) = self.buf[cursor..].iter().position(|&b| b == b'\n') {
+            let start = cursor;
             let end = cursor + rel + 1;
-            let line = String::from_utf8_lossy(&self.buf[cursor..end]);
             cursor = end;
-            let line = line.trim_end_matches(['\n', '\r']);
-            if line.is_empty() {
+            let mut event_end = false;
+            let mut payload: Option<String> = None;
+            {
+                let line = String::from_utf8_lossy(&self.buf[start..end]);
+                let line = line.trim_end_matches(['\n', '\r']);
+                if line.is_empty() {
+                    event_end = true;
+                } else if let Some(rest) = line.strip_prefix("data:") {
+                    // data: 后允许一个前导空格；SSE 规范要求保留空 data 行。
+                    payload = Some(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+                } else if line == "data" {
+                    // 无冒号的 data 字段等价于空值（SSE 规范字段解析）。
+                    payload = Some(String::new());
+                }
+                // 其他行（event:/id:/retry:/注释）忽略：转换以 data 载荷为准
+            }
+            if event_end {
                 // 空行 = 事件结束
-                if !self.data_lines.is_empty() {
+                if self.skipping_event {
+                    self.data_lines.clear();
+                    self.data_bytes = 0;
+                    self.skipping_event = false;
+                } else if !self.data_lines.is_empty() {
                     out.push(self.data_lines.join("\n"));
                     self.data_lines.clear();
+                    self.data_bytes = 0;
                 }
-            } else if let Some(rest) = line.strip_prefix("data:") {
-                // data: 后允许一个前导空格；SSE 规范要求保留空 data 行。
-                let rest = rest.strip_prefix(' ').unwrap_or(rest);
-                self.data_lines.push(rest.to_string());
-            } else if line == "data" {
-                // 无冒号的 data 字段等价于空值（SSE 规范字段解析）。
-                self.data_lines.push(String::new());
+            } else if let Some(p) = payload {
+                self.push_data(p);
             }
-            // 其他行（event:/id:/retry:/注释）忽略：转换以 data 载荷为准
         }
         if cursor > 0 {
             self.buf.drain(..cursor);
@@ -81,15 +121,20 @@ impl SseParser {
                 .trim_end_matches(['\n', '\r'])
                 .to_string();
             self.buf.clear();
-            if let Some(rest) = line.strip_prefix("data:") {
-                self.data_lines
-                    .push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            if !self.skipping_event {
+                if let Some(rest) = line.strip_prefix("data:") {
+                    self.push_data(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+                } else if line == "data" {
+                    self.push_data(String::new());
+                }
             }
         }
-        if !self.data_lines.is_empty() {
+        if !self.skipping_event && !self.data_lines.is_empty() {
             out.push(self.data_lines.join("\n"));
-            self.data_lines.clear();
         }
+        self.data_lines.clear();
+        self.data_bytes = 0;
+        self.skipping_event = false;
         out
     }
 }

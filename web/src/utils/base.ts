@@ -44,3 +44,15 @@ export function appPath(path: string): string {
 export function gatewayBase(): string {
   return `${window.location.origin}${appBase()}v1`
 }
+
+/** 校验外部跳转地址：仅允许 https（本地 http 页面调试时允许 http），拒绝 javascript:/data: 等协议。 */
+export function isSafeExternalUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false
+  try {
+    const u = new URL(raw, window.location.origin)
+    if (u.protocol === 'https:') return true
+    return u.protocol === 'http:' && window.location.protocol === 'http:'
+  } catch {
+    return false
+  }
+}

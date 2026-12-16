@@ -7,6 +7,7 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
+use futures::StreamExt;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -165,13 +166,20 @@ async fn poll_once(
     .fetch_all(&state.db)
     .await?;
     let snap = state.cache.snapshot();
-    for task in tasks {
-        if let Err(e) = process_task(state, &task, &snap, max_age_hours, billing_tz, fx_stale).await
-        {
-            tracing::warn!("处理媒体任务失败 {task_id}: {e}", task_id = task.id);
-            let _ = touch_task(state, task.id).await;
-        }
-    }
+    // 有界并发，避免单个慢上游把整轮 LIMIT 100 串行拖死。
+    futures::stream::iter(tasks)
+        .for_each_concurrent(Some(8), |task| {
+            let snap = &snap;
+            async move {
+                if let Err(e) =
+                    process_task(state, &task, snap, max_age_hours, billing_tz, fx_stale).await
+                {
+                    tracing::warn!("处理媒体任务失败 {task_id}: {e}", task_id = task.id);
+                    let _ = touch_task(state, task.id).await;
+                }
+            }
+        })
+        .await;
     Ok(())
 }
 
@@ -272,7 +280,8 @@ async fn process_task(
         crate::presets::media_base_url(up),
         provider_task_id,
         up.api_key_plain.as_deref(),
-        up.timeout_ms,
+        // 轮询单次请求超时封顶 15s，避免误配长超时拖慢整轮。
+        up.timeout_ms.clamp(1_000, 15_000),
     )
     .await
     {

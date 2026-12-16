@@ -922,9 +922,9 @@ function restoreFromQuery() {
   statusStr.value = /^\d+$/.test(status) ? status : ''
 
   const page = Number.parseInt(qv('page'), 10)
-  if (Number.isFinite(page) && page > 0) currentPage.value = page
+  if (Number.isFinite(page) && page > 0) currentPage.value = Math.min(page, 100_000)
   const size = Number.parseInt(qv('page_size'), 10)
-  if (Number.isFinite(size) && size > 0) pageSize.value = size
+  if ([20, 50, 100].includes(size)) pageSize.value = size
 }
 
 /** 共享筛选变化（任一段改动）→ 回到第 1 页并重载本段 */

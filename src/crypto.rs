@@ -25,7 +25,7 @@ impl Crypto {
         }
     }
 
-    pub fn from_secret(secret: &str) -> Self {
+    pub(crate) fn from_secret(secret: &str) -> Self {
         let key = Sha256::digest(secret.as_bytes());
         Self(Some(Aes256Gcm::new_from_slice(&key).expect("32 字节密钥")))
     }

@@ -217,22 +217,33 @@ fn platform_name() -> String {
 }
 
 fn os_version() -> String {
-    if cfg!(target_os = "linux") {
-        std::fs::read_to_string("/proc/sys/kernel/osrelease")
-            .map(|s| format!("Linux {}", s.trim()))
-            .unwrap_or_else(|_| platform_name())
-    } else {
-        platform_name()
-    }
+    // 进程生命周期内不变：首次读取后缓存，避免每请求同步读文件阻塞 runtime。
+    static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            if cfg!(target_os = "linux") {
+                std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                    .map(|s| format!("Linux {}", s.trim()))
+                    .unwrap_or_else(|_| platform_name())
+            } else {
+                platform_name()
+            }
+        })
+        .clone()
 }
 
 fn hostname() -> String {
-    std::fs::read_to_string("/etc/hostname")
-        .map(|s| s.trim().to_string())
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.is_empty()))
-        .unwrap_or_else(|| "unknown".to_string())
+    static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .map(|s| s.trim().to_string())
+                .ok()
+                .filter(|s| !s.is_empty())
+                .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.is_empty()))
+                .unwrap_or_else(|| "unknown".to_string())
+        })
+        .clone()
 }
 
 /// 模板内置变量（键均小写；调用方传来的同名变量覆盖之）。
@@ -331,7 +342,7 @@ impl RequestOptions {
     /// 从上游 `extra` 解析（调用方变量由调用方 push）。
     pub fn from_extra(extra: &serde_json::Value) -> Self {
         Self {
-            cli_emulation: extra.get("cli_emulation").and_then(|v| v.as_bool()) != Some(false),
+            cli_emulation: super::emulation_config(extra).enabled,
             system_info: system_info_spec(extra),
             vars: Vec::new(),
         }
@@ -806,10 +817,10 @@ impl StreamConv {
             out.push(self.event_created());
         }
 
-        let mut stop: Option<u64> = None;
         for (f, v) in &fields {
             match f {
-                5 => stop = v.as_uint(),
+                // f5 stop_reason 仅作存在性判据；终止事件统一延迟到流末，避免丢失滚动 usage。
+                5 => {}
                 6 => {
                     if let Some(b) = v.as_bytes() {
                         out.extend(self.feed_tool_delta(b)?);
@@ -836,10 +847,8 @@ impl StreamConv {
             }
         }
 
-        // f5 stop_reason（2=文本结束 / 10=函数调用 FUNCTION_CALL）仅作存在性判据：
-        // 不能在本帧收尾——实测 stop 帧后仍有滚动 usage 帧（终值在流末），
+        // f5 stop_reason 不能在本帧收尾——实测 stop 帧后仍有滚动 usage 帧（终值在流末），
         // 终止事件统一延迟到流末（EOF / end 帧）由 finish() 发出，保证 usage 取到终值。
-        let _ = stop;
         Ok(out)
     }
 

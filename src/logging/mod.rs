@@ -311,7 +311,7 @@ fn build_unnest_sql(casts: &[&str]) -> String {
     format!("SELECT * FROM UNNEST({})", params.join(", "))
 }
 
-/// usage_logs 多行 INSERT（ON CONFLICT (request_id, ts) DO NOTHING）… RETURNING request_id。
+/// usage_logs 多行 INSERT（ON CONFLICT (request_id, ts) DO NOTHING）… RETURNING request_id, ts。
 /// RETURNING 只返回实际新插入的行（冲突行不返回），供调用方精确区分「本批新入库」事件，
 /// 保证聚合/配额/最后使用只对真正新插入的行累加（幂等守卫基础，见 insert_batch）。纯函数，供测试。
 fn usage_logs_insert_sql() -> String {
@@ -319,7 +319,7 @@ fn usage_logs_insert_sql() -> String {
     let unnest = build_unnest_sql(&LOG_ARRAY_TYPES);
     format!(
         "INSERT INTO usage_logs ({cols}) {unnest} ON CONFLICT (request_id, ts) DO NOTHING \
-         RETURNING request_id"
+         RETURNING request_id, ts"
     )
 }
 
@@ -601,9 +601,14 @@ pub async fn insert_batch(
         .bind(&request_headers_col)
         .fetch_all(&mut *tx)
         .await?;
-    let mut inserted_ids: HashSet<String> = HashSet::with_capacity(rows.len());
+    // 冲突键是 (request_id, ts)：必须按二元组判断，否则同一 request_id 不同 ts 的
+    // 已入库事件会被误当作新插入而重复计入聚合/配额/last_used。
+    let mut inserted_ids: HashSet<(String, DateTime<Utc>)> = HashSet::with_capacity(rows.len());
     for row in rows {
-        inserted_ids.insert(row.get::<String, _>("request_id"));
+        inserted_ids.insert((
+            row.get::<String, _>("request_id"),
+            row.get::<DateTime<Utc>, _>("ts"),
+        ));
     }
     // 本批无任何新插入（全部冲突 = 此前已提交）：明细与聚事务，明细在则聚合必已做，
     // 直接提交返回，避免重复累加。
@@ -618,7 +623,7 @@ pub async fn insert_batch(
     let mut hourly: HashMap<(DateTime<Utc>, String), HourlyAcc> = HashMap::new();
     for ev in priced
         .iter()
-        .filter(|e| inserted_ids.contains(&e.request_id))
+        .filter(|e| inserted_ids.contains(&(e.request_id.clone(), e.ts)))
     {
         let bucket = hour_bucket(ev.ts);
         let agg = hourly.entry((bucket, ev.model.clone())).or_default();
@@ -664,7 +669,7 @@ pub async fn insert_batch(
     let mut quota_tokens: HashMap<(Uuid, String, DateTime<Utc>), Decimal> = HashMap::new();
     for ev in priced
         .iter()
-        .filter(|e| inserted_ids.contains(&e.request_id))
+        .filter(|e| inserted_ids.contains(&(e.request_id.clone(), e.ts)))
     {
         let Some(key_id) = ev.key_id else { continue };
         let Some((unit, window)) = key_quota.get(&key_id) else {
@@ -697,7 +702,7 @@ pub async fn insert_batch(
     let mut quota_cost_usd: HashMap<(Uuid, String, DateTime<Utc>), Decimal> = HashMap::new();
     for ev in priced
         .iter()
-        .filter(|e| inserted_ids.contains(&e.request_id))
+        .filter(|e| inserted_ids.contains(&(e.request_id.clone(), e.ts)))
     {
         let Some(key_id) = ev.key_id else { continue };
         let Some((unit, window)) = key_quota.get(&key_id) else {
@@ -732,7 +737,7 @@ pub async fn insert_batch(
     let mut last_used: HashMap<Uuid, DateTime<Utc>> = HashMap::new();
     for ev in priced
         .iter()
-        .filter(|e| inserted_ids.contains(&e.request_id))
+        .filter(|e| inserted_ids.contains(&(e.request_id.clone(), e.ts)))
     {
         if let Some(key_id) = ev.key_id {
             let e = last_used.entry(key_id).or_insert(ev.ts);
@@ -800,8 +805,8 @@ mod tests {
         assert!(sql.contains("fx_snapshot, request_headers"));
         assert!(sql.contains("$34::jsonb[]"));
         assert!(sql.contains("ON CONFLICT (request_id, ts) DO NOTHING"));
-        // RETURNING request_id 供聚合侧精确区分新插入行
-        assert!(sql.trim_end().ends_with("RETURNING request_id"));
+        // RETURNING request_id, ts 供聚合侧按冲突键精确区分新插入行
+        assert!(sql.trim_end().ends_with("RETURNING request_id, ts"));
         assert!(sql.contains("usage_logs (request_id, ts, key_id, model,"));
     }
 

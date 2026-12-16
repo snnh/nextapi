@@ -11,10 +11,15 @@
 //! - 非 GET 且未匹配 → 404。
 
 use axum::body::Body;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use crate::state::AppState;
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -137,9 +142,31 @@ fn index_html(prefix: &str) -> Response {
 }
 
 /// SPA fallback handler（挂在 Router 末尾，仅接收未匹配请求）。
+/// 生产入口：仅当 TCP 对端是可信代理时才采信 X-Forwarded-Prefix。
+pub async fn spa_fallback_state(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    uri: Uri,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let prefix = if crate::auth::is_trusted_proxy(&state, Some(peer.ip())) {
+        deployment_prefix(&headers)
+    } else {
+        "/".to_string()
+    };
+    spa_fallback_with_prefix(uri, method, prefix).await
+}
+
+/// 测试/内部入口：无条件按请求头解析部署前缀。
+#[cfg(test)]
 pub async fn spa_fallback(uri: Uri, method: Method, headers: HeaderMap) -> Response {
-    let path = uri.path();
     let prefix = deployment_prefix(&headers);
+    spa_fallback_with_prefix(uri, method, prefix).await
+}
+
+async fn spa_fallback_with_prefix(uri: Uri, method: Method, prefix: String) -> Response {
+    let path = uri.path();
     // 子路径反代可能保留前缀（proxy_pass 无尾斜杠）——先剥离再匹配资源与 API 前缀
     let inner = strip_prefix(path, &prefix);
     // API / 网关前缀未匹配 → JSON 404，绝不回退 index.html。

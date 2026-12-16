@@ -194,6 +194,7 @@ fn parse_anth_message(
         let mut parts: Vec<IrPart> = Vec::new();
         let mut tool_calls: Vec<IrToolCall> = Vec::new();
         let mut reasoning: Option<String> = None;
+        let mut reasoning_signature: Option<String> = None;
         let mut tool_msgs: Vec<IrMessage> = Vec::new();
 
         for block in arr {
@@ -284,8 +285,9 @@ fn parse_anth_message(
                 }
                 "thinking" => {
                     reasoning = Some(block["thinking"].as_str().unwrap_or_default().to_string());
-                    // signature 原样保留（IR 无 per-message ext，暂存请求级 ext.extra，防工具链断裂）
                     if let Some(sig) = block["signature"].as_str() {
+                        reasoning_signature = Some(sig.to_string());
+                        // 兼容旧 IR/测试：保留请求级最后签名镜像，但回写优先用消息级。
                         ext.extra
                             .insert("thinking_signature".into(), Value::String(sig.to_string()));
                     }
@@ -300,6 +302,7 @@ fn parse_anth_message(
             content: content_val,
             tool_calls,
             reasoning_content: reasoning,
+            reasoning_signature,
             ..Default::default()
         };
         if main.content.is_some() || !main.tool_calls.is_empty() || main.reasoning_content.is_some()
@@ -509,15 +512,16 @@ fn part_to_anth_block(p: &IrPart, ctx: &mut ConvCtx) -> Option<Value> {
     }
 }
 
-/// assistant 消息的 thinking block；signature 从请求级 ext.extra[thinking_signature] 原样携带。
-fn thinking_block(rc: &str, req: &IrRequest) -> Value {
+/// assistant 消息的 thinking block；优先使用该消息自己的签名，旧数据回退请求级 ext。
+fn thinking_block(rc: &str, msg_sig: Option<&str>, req: &IrRequest) -> Value {
     let mut b = serde_json::json!({"type": "thinking", "thinking": rc});
-    if let Some(sig) = req
-        .ext
-        .extra
-        .get("thinking_signature")
-        .and_then(|v| v.as_str())
-    {
+    let sig = msg_sig.or_else(|| {
+        req.ext
+            .extra
+            .get("thinking_signature")
+            .and_then(|v| v.as_str())
+    });
+    if let Some(sig) = sig {
         b["signature"] = Value::String(sig.to_string());
     }
     b
@@ -781,7 +785,7 @@ fn merge_system_value(system: &mut Option<Value>, instructions: &str) {
 fn message_to_anthropic(m: &IrMessage, req: &IrRequest, _ctx: &mut ConvCtx) -> Value {
     let mut blocks: Vec<Value> = Vec::new();
     if let Some(rc) = &m.reasoning_content {
-        blocks.push(thinking_block(rc, req));
+        blocks.push(thinking_block(rc, m.reasoning_signature.as_deref(), req));
     }
     if let Some(content) = &m.content {
         blocks.extend(content_to_anthropic_blocks(content, _ctx));
@@ -1108,6 +1112,20 @@ fn reverse_finish_reason(fr: &str) -> String {
 
 fn usage_to_anthropic(u: &IrUsage, ctx: &mut ConvCtx) -> Value {
     let mut o = u.extra.clone();
+    // 过滤其它协议的 usage 专属键，避免脏字段进入 Anthropic usage。
+    for k in [
+        "reasoning_tokens",
+        "thoughtsTokenCount",
+        "completion_tokens_details",
+        "prompt_tokens_details",
+        "input_tokens_details",
+        "output_tokens_details",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+    ] {
+        o.remove(k);
+    }
     // 口径归一（计价修复）：Anthropic input_tokens 本身不含缓存命中，
     // 与 IR prompt_tokens（未缓存输入）语义一致 → 直接写，不加回 cache_read。
     o.insert("input_tokens".into(), Value::from(u.prompt_tokens));
@@ -1129,11 +1147,11 @@ fn response_blocks(msg: &IrMessage, resp: &IrResponse, ctx: &mut ConvCtx) -> Vec
     let mut blocks: Vec<Value> = Vec::new();
     if let Some(rc) = &msg.reasoning_content {
         let mut b = serde_json::json!({"type": "thinking", "thinking": rc});
-        if let Some(sig) = resp
-            .extra
-            .get("thinking_signature")
-            .and_then(|v| v.as_str())
-        {
+        if let Some(sig) = msg.reasoning_signature.as_deref().or_else(|| {
+            resp.extra
+                .get("thinking_signature")
+                .and_then(|v| v.as_str())
+        }) {
             b["signature"] = Value::String(sig.to_string());
         }
         blocks.push(b);

@@ -10,7 +10,7 @@
 //!   响应上会被浏览器忽略，因此这里不额外信任客户端头；直连 HTTP 不会生效。
 
 use axum::{
-    extract::Request,
+    extract::{ConnectInfo, Request, State},
     http::{
         header::{
             CACHE_CONTROL, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
@@ -21,6 +21,10 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use crate::state::AppState;
 
 /// CSP：script-src 只允许同源 bundle 与内嵌 index.html 中首屏主题脚本的 sha256。
 /// 哈希在首次请求时从 `web/dist/index.html` 计算，避免页面改动后硬编码哈希失效导致白屏；
@@ -57,9 +61,14 @@ const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), paym
 const HSTS: &str = "max-age=31536000";
 
 /// 全局安全响应头中间件。
-pub async fn headers(req: Request, next: Next) -> Response {
+pub async fn headers(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
-    let https = forwarded_https(req.headers());
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    // 仅采信可信反向代理发来的 X-Forwarded-Proto（与真实客户端 IP 解析策略一致）。
+    let https = crate::auth::is_trusted_proxy(&state, peer) && forwarded_https(req.headers());
     let mut resp = next.run(req).await;
     apply_headers(&mut resp, &path, https);
     resp

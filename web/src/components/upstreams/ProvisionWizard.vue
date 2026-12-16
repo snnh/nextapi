@@ -304,6 +304,7 @@
 </template>
 
 <script setup lang="ts">
+import { isSafeExternalUrl } from '@/utils/base'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -487,6 +488,10 @@ async function devinStartAuth() {
   try {
     const r = await upstreamApi.devinPkceStart()
     devinPkce.value = { state: r.state, code_verifier: r.code_verifier }
+    if (!isSafeExternalUrl(r.authorize_url)) {
+      ElMessage.error('授权地址非法（仅允许 HTTPS）')
+      return
+    }
     window.open(r.authorize_url, '_blank', 'noopener,noreferrer')
     ElMessage.info('已在新窗口打开 Devin 授权页；完成授权后把页面给出的授权码粘贴回来兑换')
   } catch (e) {

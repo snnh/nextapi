@@ -8,6 +8,14 @@ import { apiBase, appBase, appPath } from '@/utils/base'
 /** 登录用户名持久化键（仅展示用，auth store 与 401 清理共用） */
 export const USER_KEY = 'nextapi_user'
 
+/** 提取后端统一错误体中的机器可读 code；无则 null。 */
+export function errCode(e: unknown): string | null {
+  if (axios.isAxiosError(e)) {
+    return (e as AxiosError<ApiErrorBody>).response?.data?.error?.code ?? null
+  }
+  return null
+}
+
 /** 提取后端统一错误体 message；无则回退状态文案。响应带 x-request-id 时追加 request_id 便于与后端日志关联 */
 export function errMsg(e: unknown): string {
   if (axios.isAxiosError(e)) {

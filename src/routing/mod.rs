@@ -385,7 +385,7 @@ impl Breaker {
                 .get(&id)
                 .cloned()
                 .unwrap_or(BreakerState::Closed { failures: 0 });
-            let (next, _write_back) = next_on_failure(&state, threshold, now);
+            let (next, _) = next_on_failure(&state, threshold, now);
             states.insert(id, next.clone());
 
             // 离开 HalfOpen 时清理探测计时，避免残留。
@@ -420,7 +420,6 @@ impl Breaker {
             matches!(next, BreakerState::Open { .. }),
             "DB 回写与开闸状态应一致"
         );
-        let _ = &next;
 
         if let Some(db) = db {
             let res = match db {

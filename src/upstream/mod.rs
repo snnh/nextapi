@@ -343,28 +343,31 @@ pub fn apply_auth(
     anthropic_version: Option<&str>,
 ) {
     let Some(key) = api_key else { return };
-    match p {
-        Protocol::OpenaiChat | Protocol::OpenaiResponses => {
-            if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}")) {
-                headers.insert(reqwest::header::AUTHORIZATION, v);
+    let set = |headers: &mut reqwest::header::HeaderMap, name: &'static str, value: &str| {
+        match reqwest::header::HeaderValue::from_str(value) {
+            Ok(v) => {
+                headers.insert(name, v);
+            }
+            Err(e) => {
+                // 不记录 key 原文，只提示非法凭证头，避免后续 401 被误判为凭证失效。
+                tracing::warn!("上游凭证头 `{name}` 非法，未发送: {e}");
             }
         }
+    };
+    match p {
+        Protocol::OpenaiChat | Protocol::OpenaiResponses => {
+            set(headers, "authorization", &format!("Bearer {key}"));
+        }
         Protocol::Anthropic => {
-            if let Ok(v) = reqwest::header::HeaderValue::from_str(key) {
-                headers.insert("x-api-key", v);
-            }
+            set(headers, "x-api-key", key);
             let ver = anthropic_version
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or(ANTHROPIC_VERSION_FALLBACK);
-            if let Ok(v) = reqwest::header::HeaderValue::from_str(ver) {
-                headers.insert("anthropic-version", v);
-            }
+            set(headers, "anthropic-version", ver);
         }
         Protocol::Gemini => {
-            if let Ok(v) = reqwest::header::HeaderValue::from_str(key) {
-                headers.insert("x-goog-api-key", v);
-            }
+            set(headers, "x-goog-api-key", key);
         }
     }
 }
@@ -607,12 +610,19 @@ async fn read_error_body(resp: reqwest::Response) -> Result<Vec<u8>, UpstreamErr
 
 /// 读取非流式响应体，边读边计数，绝不先 `bytes()` 全量读入。
 async fn read_body_limited(resp: reqwest::Response) -> Result<Vec<u8>, UpstreamError> {
+    read_response_bytes_limited(resp, MAX_NONSTREAM_RESPONSE_BYTES).await
+}
+
+/// 带字节上限读取任意响应体（流式累计，超出立即失败），供 unary/任务查询等共享。
+pub(crate) async fn read_response_bytes_limited(
+    resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, UpstreamError> {
     if let Some(len) = resp.content_length() {
-        if len > MAX_NONSTREAM_RESPONSE_BYTES as u64 {
+        if len > max_bytes as u64 {
             return Err(UpstreamError::BodyRead(format!(
-                "上游响应体超过上限 {} MiB（Content-Length={}）",
-                MAX_NONSTREAM_RESPONSE_BYTES / (1024 * 1024),
-                len
+                "上游响应体超过上限 {} 字节（Content-Length={len}）",
+                max_bytes
             )));
         }
     }
@@ -620,10 +630,10 @@ async fn read_body_limited(resp: reqwest::Response) -> Result<Vec<u8>, UpstreamE
     let mut out: Vec<u8> = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| UpstreamError::BodyRead(e.to_string()))?;
-        if out.len().saturating_add(chunk.len()) > MAX_NONSTREAM_RESPONSE_BYTES {
+        if out.len().saturating_add(chunk.len()) > max_bytes {
             return Err(UpstreamError::BodyRead(format!(
-                "上游响应体超过上限 {} MiB",
-                MAX_NONSTREAM_RESPONSE_BYTES / (1024 * 1024)
+                "上游响应体超过上限 {} 字节",
+                max_bytes
             )));
         }
         out.extend_from_slice(&chunk);

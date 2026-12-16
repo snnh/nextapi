@@ -234,7 +234,11 @@ async fn login(
 
     // 3. argon2 校验密码；校验会临时申请约 20MiB，释放后异步归还 arena 空闲页，
     //    避免登录操作长期抬高常驻内存（周期回收有 60s 延迟，这里即时触发）。
-    let password_ok = verify_password(&hash, &body.password);
+    // 密码校验前的低成本预检：已超限则不再执行昂贵的 Argon2（防 CPU/内存 DoS）。
+    if login_rate_limiter().would_limit(&rate_key, limit) {
+        return Err(ApiError::RateLimited);
+    }
+    let password_ok = verify_password_async(hash.clone(), body.password.clone()).await;
     crate::mem::trim_allocator_soon();
     if !password_ok {
         if !login_rate_limiter().check(&rate_key, limit) {
@@ -403,15 +407,16 @@ async fn change_password(
     let hash: String = row.get("password_hash");
 
     // 校验旧密码
-    if !verify_password(&hash, &body.old_password) {
+    if !verify_password_async(hash, body.old_password.clone()).await {
         return Err(ApiError::bad_request("原密码不正确"));
     }
 
     // argon2 哈希新密码并更新（内存成本可配：gateway.argon2_memory_kib，默认 19 MiB）
-    let new_hash = hash_password(
-        &body.new_password,
+    let new_hash = hash_password_async(
+        body.new_password.clone(),
         state.hot.load().gateway.argon2_memory_kib,
     )
+    .await
     .map_err(ApiError::internal)?;
     sqlx::query("UPDATE admin_users SET password_hash = $1, session_version = session_version + 1 WHERE username = $2")
         .bind(&new_hash)
@@ -489,7 +494,7 @@ async fn totp_setup(
             .await?
             .ok_or(ApiError::Unauthorized)?;
     let hash: String = row.get("password_hash");
-    if !verify_password(&hash, &body.password) {
+    if !verify_password_async(hash, body.password.clone()).await {
         return Err(ApiError::bad_request("密码不正确"));
     }
     if row.try_get::<bool, _>("totp_enabled").unwrap_or(false) {
@@ -610,7 +615,7 @@ async fn totp_disable(
         return Err(ApiError::bad_request("TOTP 未启用"));
     }
     let hash: String = row.get("password_hash");
-    if !verify_password(&hash, &body.password) {
+    if !verify_password_async(hash, body.password.clone()).await {
         return Err(ApiError::bad_request("密码不正确"));
     }
     let secret = decode_totp_secret(
@@ -691,7 +696,7 @@ pub(crate) async fn sensitive_verify(
     .await?
     .ok_or(ApiError::Unauthorized)?;
     let hash: String = row.get("password_hash");
-    if !verify_password(&hash, password) {
+    if !verify_password_async(hash, password.to_string()).await {
         return Err(ApiError::bad_request("密码不正确"));
     }
 
@@ -751,7 +756,7 @@ fn client_ip(state: &AppState, headers: &HeaderMap, peer: Option<IpAddr>) -> Opt
     let trusted = state
         .file_config
         .read()
-        .unwrap()
+        .unwrap_or_else(|p| p.into_inner())
         .server
         .trusted_proxies
         .clone();
@@ -768,7 +773,7 @@ pub async fn require_admin(
 ) -> Result<Response, ApiError> {
     let username = current_username(&state, req.headers()).await?;
     // HttpOnly Cookie 认证必须配合显式 CSRF 头；Bearer 客户端不受影响。
-    if cookie_auth(req.headers()) && !safe_method(req.method()) && !csrf_header_ok(req.headers()) {
+    if cookie_csrf_required(req.headers(), req.method()) {
         return Err(ApiError::Forbidden);
     }
     let peer = req
@@ -834,6 +839,20 @@ fn ip_in_trusted(ip: &IpAddr, nets: &[TrustedNet]) -> bool {
         }
         _ => false,
     })
+}
+
+/// 当前 TCP 对端是否属于可信代理（用于决定是否采信 X-Forwarded-* 头）。
+pub(crate) fn is_trusted_proxy(state: &crate::state::AppState, peer: Option<IpAddr>) -> bool {
+    let Some(peer) = peer else { return false };
+    let trusted = state
+        .file_config
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .server
+        .trusted_proxies
+        .clone();
+    let nets = parse_trusted_nets(&trusted);
+    !nets.is_empty() && ip_in_trusted(&peer, &nets)
 }
 
 ///   诊断：返回解析后的客户端 IP 与「TCP 对端是否命中 trusted_proxies」。
@@ -997,10 +1016,15 @@ pub async fn require_cookie_csrf(req: Request, next: Next) -> Result<Response, A
     if req.uri().path().ends_with("/login") {
         return Ok(next.run(req).await);
     }
-    if cookie_auth(req.headers()) && !safe_method(req.method()) && !csrf_header_ok(req.headers()) {
+    if cookie_csrf_required(req.headers(), req.method()) {
         return Err(ApiError::Forbidden);
     }
     Ok(next.run(req).await)
+}
+
+/// Cookie 认证的非安全方法缺少 CSRF 标记头 → 拒绝。
+fn cookie_csrf_required(headers: &HeaderMap, method: &Method) -> bool {
+    cookie_auth(headers) && !safe_method(method) && !csrf_header_ok(headers)
 }
 
 /// 判断当前请求是否经 HTTPS（反向代理常用 X-Forwarded-Proto / Forwarded）。
@@ -1114,6 +1138,33 @@ fn hash_password(password: &str, memory_kib: u32) -> anyhow::Result<String> {
     Ok(hash.to_string())
 }
 
+/// 限制并发 Argon2 计算数量，避免少量请求把 CPU/内存打满。
+fn argon2_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(4))
+}
+
+/// 在阻塞线程池中校验密码，避免 Argon2 阻塞 tokio worker。
+async fn verify_password_async(hash: String, password: String) -> bool {
+    let Ok(_permit) = argon2_semaphore().acquire().await else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || verify_password(&hash, &password))
+        .await
+        .unwrap_or(false)
+}
+
+/// 在阻塞线程池中计算新密码哈希。
+async fn hash_password_async(password: String, memory_kib: u32) -> anyhow::Result<String> {
+    let _permit = argon2_semaphore()
+        .acquire()
+        .await
+        .map_err(|_| anyhow::anyhow!("argon2 并发控制已关闭"))?;
+    tokio::task::spawn_blocking(move || hash_password(&password, memory_kib))
+        .await
+        .map_err(|e| anyhow::anyhow!("argon2 任务失败: {e}"))?
+}
+
 /// 内存滑动窗口限速器：`username -> (最近请求时间戳队列, 最近活动时间)`。
 /// 条目设上限并闲置淘汰，防随机用户名无界增长。
 struct LoginRateLimiter(Mutex<HashMap<String, RateEntry>>);
@@ -1124,6 +1175,30 @@ struct RateEntry {
 }
 
 impl LoginRateLimiter {
+    /// 仅检查当前是否已超限，不记录本次尝试（密码校验前预检，避免白算 Argon2）。
+    fn would_limit(&self, key: &str, limit: u32) -> bool {
+        if limit == 0 {
+            return false;
+        }
+        let now = Instant::now();
+        let window = Duration::from_secs(RATE_WINDOW_SECS);
+        let mut map = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(entry) = map.get_mut(key) else {
+            return false;
+        };
+        while let Some(&t) = entry.events.front() {
+            if now.duration_since(t) > window {
+                entry.events.pop_front();
+            } else {
+                break;
+            }
+        }
+        entry.events.len() as u32 >= limit
+    }
+
     /// 尝试记录一次登录：返回 true 表示放行（并计入窗口），false 表示超限。
     fn check(&self, username: &str, limit: u32) -> bool {
         if limit == 0 {
@@ -1136,12 +1211,12 @@ impl LoginRateLimiter {
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // 新用户名且已达条目上限：先淘汰闲置条目；仍满则拒绝（保守：限速而非放行）
+        // 新用户名且已达条目上限：先淘汰闲置条目；仍满则按最久未活动淘汰，
+        // 避免攻击者用随机用户名占满后把管理员键永久拒绝在 429。
         if !map.contains_key(username) && map.len() >= MAX_RATE_ENTRIES {
             evict_idle_entries(&mut map, now, idle);
-            if !map.contains_key(username) && map.len() >= MAX_RATE_ENTRIES {
-                tracing::warn!("登录限速器条目超限，拒绝新用户名 {username} 的尝试");
-                return false;
+            while !map.contains_key(username) && map.len() >= MAX_RATE_ENTRIES {
+                evict_oldest_entry(&mut map);
             }
         }
         let entry = map
@@ -1158,6 +1233,17 @@ impl LoginRateLimiter {
 /// 纯函数：淘汰闲置（超过 idle 未活动）的限速条目。供测试。
 fn evict_idle_entries(map: &mut HashMap<String, RateEntry>, now: Instant, idle: Duration) {
     map.retain(|_, e| now.duration_since(e.last_seen) <= idle);
+}
+
+/// 淘汰最久未活动的一条限速条目（条目上限已满时的 LRU 兜底）。
+fn evict_oldest_entry(map: &mut HashMap<String, RateEntry>) {
+    if let Some(oldest) = map
+        .iter()
+        .min_by_key(|(_, e)| e.last_seen)
+        .map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest);
+    }
 }
 
 static LOGIN_RATE_LIMITER: OnceLock<LoginRateLimiter> = OnceLock::new();

@@ -161,10 +161,6 @@ pub fn parse_image_request(
     })
 }
 
-fn req_response_format(req: &ImageRequest) -> Option<String> {
-    req.response_format.clone()
-}
-
 /// 校验 size 是否为 ^\d+x\d+$（小写 x）
 fn is_valid_size(s: &str) -> bool {
     let Some((w, h)) = s.split_once('x') else {
@@ -205,10 +201,10 @@ pub fn build_image_request(
             if let Some(seed) = req.seed {
                 body.insert("seed".to_string(), serde_json::Value::from(seed));
             }
-            if let Some(format) = req_response_format(req) {
+            if let Some(format) = &req.response_format {
                 body.insert(
                     "response_format".to_string(),
-                    serde_json::Value::String(format),
+                    serde_json::Value::String(format.clone()),
                 );
             }
             (
@@ -337,6 +333,9 @@ pub fn parse_image_response(
                     .get("b64_json")
                     .and_then(|v| v.as_str())
                     .map(String::from);
+                if url.is_none() && b64.is_none() {
+                    continue;
+                }
                 images.push(ImageData { url, b64_json: b64 });
             }
             if images.is_empty() {
@@ -464,7 +463,8 @@ pub async fn fetch_task_status(
     timeout_ms: i32,
 ) -> Result<TaskStatus, UpstreamError> {
     let base = base_url.trim_end_matches('/');
-    let url = format!("{base}/api/v1/tasks/{provider_task_id}");
+    let task_seg = crate::upstream::encode_path_segment_pub(provider_task_id);
+    let url = format!("{base}/api/v1/tasks/{task_seg}");
 
     let mut headers = reqwest::header::HeaderMap::new();
     if let Some(key) = api_key {
@@ -485,10 +485,7 @@ pub async fn fetch_task_status(
         }
     })?;
     let status = resp.status();
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| UpstreamError::BodyRead(e.to_string()))?;
+    let bytes = crate::upstream::read_response_bytes_limited(resp, 1024 * 1024).await?;
     if !status.is_success() {
         return Err(UpstreamError::Status(
             status.as_u16(),

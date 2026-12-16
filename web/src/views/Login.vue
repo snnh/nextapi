@@ -62,14 +62,12 @@
 <script setup lang="ts">
 import { nextTick, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import axios, { AxiosError } from 'axios'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Key, Lock, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
-import { errMsg } from '@/api/http'
+import { errCode, errMsg } from '@/api/http'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import AppLogo from '@/components/common/AppLogo.vue'
-import type { ApiErrorBody } from '@/api/types'
 
 const router = useRouter()
 const route = useRoute()
@@ -90,14 +88,6 @@ const form = reactive({
 const rules: FormRules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
-}
-
-/** 提取后端错误体的机器可读码 */
-function errCode(e: unknown): string | null {
-  if (axios.isAxiosError(e)) {
-    return (e as AxiosError<ApiErrorBody>).response?.data?.error?.code ?? null
-  }
-  return null
 }
 
 /** 登录后跳转只允许站内绝对路径，防止 redirect 查询参数变成开放重定向。 */

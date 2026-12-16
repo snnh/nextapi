@@ -34,10 +34,28 @@ struct TpmEntry {
     tokens: u64,
 }
 
-/// TPM 滑窗存储（Arc 共享给预留句柄，句柄可在流式记账任务里独立结算）。
-#[derive(Default)]
+/// 分片数量：降低所有 Key 争抢同一把全局锁的串行点。
+const LIMITER_SHARDS: usize = 16;
+
+fn shard_index(id: Uuid) -> usize {
+    id.as_bytes()[0] as usize & (LIMITER_SHARDS - 1)
+}
+
+type TpmBuckets = Arc<Mutex<HashMap<Uuid, VecDeque<TpmEntry>>>>;
+
+/// TPM 滑窗存储（Arc 共享给预留句柄，按 Key 分片）。
 struct TpmLimiter {
-    buckets: Arc<Mutex<HashMap<Uuid, VecDeque<TpmEntry>>>>,
+    shards: Vec<TpmBuckets>,
+}
+
+impl Default for TpmLimiter {
+    fn default() -> Self {
+        Self {
+            shards: (0..LIMITER_SHARDS)
+                .map(|_| Arc::new(Mutex::new(HashMap::new())))
+                .collect(),
+        }
+    }
 }
 
 /// TPM 预留句柄：请求开始前占位，完成后按实际 usage 结算。
@@ -46,7 +64,7 @@ struct TpmLimiter {
 /// - 结算传入 0 → 保留一条 0 记录，避免同一请求被重复计入；
 /// - 预留条目过期后再结算 → 按当前时间重新插入实际用量。
 pub struct TpmReservation {
-    buckets: Option<Arc<Mutex<HashMap<Uuid, VecDeque<TpmEntry>>>>>,
+    buckets: Option<TpmBuckets>,
     key_id: Uuid,
     id: u64,
     active: bool,
@@ -115,11 +133,21 @@ fn prune_tpm(queue: &mut VecDeque<TpmEntry>, now: Instant) -> u64 {
         .fold(0u64, |sum, e| sum.saturating_add(e.tokens))
 }
 
-/// RPM 滑动窗口限流器（内存，单实例）。
-#[derive(Default)]
+/// RPM 滑动窗口限流器（内存，单实例，按 Key 分片）。
 pub struct RateLimiter {
-    windows: Mutex<HashMap<Uuid, VecDeque<Instant>>>,
+    windows: Vec<Mutex<HashMap<Uuid, VecDeque<Instant>>>>,
     tpm: TpmLimiter,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self {
+            windows: (0..LIMITER_SHARDS)
+                .map(|_| Mutex::new(HashMap::new()))
+                .collect(),
+            tpm: TpmLimiter::default(),
+        }
+    }
 }
 
 impl RateLimiter {
@@ -142,8 +170,7 @@ impl RateLimiter {
             return Ok(());
         }
         let now = Instant::now();
-        let mut map = self
-            .windows
+        let mut map = self.windows[shard_index(key.id)]
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let queue = map.entry(key.id).or_default();
@@ -166,8 +193,7 @@ impl RateLimiter {
             return None;
         }
         let now = Instant::now();
-        let map = self
-            .windows
+        let map = self.windows[shard_index(key.id)]
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let used = map
@@ -205,9 +231,8 @@ impl RateLimiter {
             return Err(ApiError::RateLimited);
         }
         let now = Instant::now();
-        let mut buckets = self
-            .tpm
-            .buckets
+        let shard = &self.tpm.shards[shard_index(key.id)];
+        let mut buckets = shard
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let queue = buckets.entry(key.id).or_default();
@@ -224,7 +249,7 @@ impl RateLimiter {
             tokens: estimate,
         });
         Ok(Some(TpmReservation {
-            buckets: Some(self.tpm.buckets.clone()),
+            buckets: Some(shard.clone()),
             key_id: key.id,
             id,
             active: true,
@@ -233,15 +258,17 @@ impl RateLimiter {
 
     /// 移除某 Key 的滑动窗口（删除 Key 时调用，防残留）。
     pub fn remove_key(&self, key_id: Uuid) {
-        self.windows
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&key_id);
-        self.tpm
-            .buckets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&key_id);
+        for win in &self.windows {
+            win.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&key_id);
+        }
+        for shard in &self.tpm.shards {
+            shard
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&key_id);
+        }
     }
 }
 

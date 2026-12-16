@@ -881,44 +881,47 @@ const diffTotal = computed(
 // —— 数据加载 ——
 async function loadData() {
   pageLoading.value = true
-  const [routesRes, upstreamsRes, pricesRes, aliasesRes] = await Promise.allSettled([
-    routeApi.list(),
-    upstreamApi.list(),
-    pricingApi.list(),
-    aliasApi.list(),
-  ])
-  if (routesRes.status === 'fulfilled') {
-    const routes = routesRes.value
-    serverCommit.value = routes
-    listError.value = ''
-    drafts.value = routes.map((r) => ({
-      id: r.id,
-      model_pattern: r.model_pattern,
-      upstream_id: r.upstream_id,
-      override_model: r.override_model,
-      priority: r.priority,
-      weight: r.weight,
-      enabled: r.enabled,
-      retries: r.retries,
-      retry_status_codes: [...r.retry_status_codes],
-      lock_upstream: r.lock_upstream,
-      sort_order: r.sort_order,
-      managed_by: r.managed_by,
-      upstreamName: r.upstream_name,
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-    }))
-  } else {
-    listError.value = errMsg(routesRes.reason)
-    ElMessage.error(errMsg(routesRes.reason))
+  try {
+    const [routesRes, upstreamsRes, pricesRes, aliasesRes] = await Promise.allSettled([
+      routeApi.list(),
+      upstreamApi.list(),
+      pricingApi.list(),
+      aliasApi.list(),
+    ])
+    if (routesRes.status === 'fulfilled') {
+      const routes = routesRes.value
+      serverCommit.value = routes
+      listError.value = ''
+      drafts.value = routes.map((r) => ({
+        id: r.id,
+        model_pattern: r.model_pattern,
+        upstream_id: r.upstream_id,
+        override_model: r.override_model,
+        priority: r.priority,
+        weight: r.weight,
+        enabled: r.enabled,
+        retries: r.retries,
+        retry_status_codes: [...(r.retry_status_codes ?? [])],
+        lock_upstream: r.lock_upstream,
+        sort_order: r.sort_order,
+        managed_by: r.managed_by,
+        upstreamName: r.upstream_name,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }))
+    } else {
+      listError.value = errMsg(routesRes.reason)
+      ElMessage.error(errMsg(routesRes.reason))
+    }
+    if (upstreamsRes.status === 'fulfilled') upstreams.value = upstreamsRes.value
+    else ElMessage.error(errMsg(upstreamsRes.reason))
+    if (pricesRes.status === 'fulfilled') prices.value = pricesRes.value
+    else ElMessage.error(errMsg(pricesRes.reason))
+    if (aliasesRes.status === 'fulfilled') aliases.value = aliasesRes.value
+    else ElMessage.error(errMsg(aliasesRes.reason))
+  } finally {
+    pageLoading.value = false
   }
-  if (upstreamsRes.status === 'fulfilled') upstreams.value = upstreamsRes.value
-  else ElMessage.error(errMsg(upstreamsRes.reason))
-  if (pricesRes.status === 'fulfilled') prices.value = pricesRes.value
-  else ElMessage.error(errMsg(pricesRes.reason))
-  if (aliasesRes.status === 'fulfilled') aliases.value = aliasesRes.value
-  else ElMessage.error(errMsg(aliasesRes.reason))
-  pageLoading.value = false
 }
 
 onMounted(loadData)
@@ -1183,9 +1186,11 @@ function sameFields(a: RouteRow, b: RouteOut): boolean {
   )
 }
 
+const commitById = computed(() => new Map(serverCommit.value.map((c) => [c.id, c])))
+
 function isRowDirty(row: RouteRow): boolean {
   if (!row.id) return true
-  const c = serverCommit.value.find((x) => x.id === row.id)
+  const c = commitById.value.get(row.id)
   if (!c) return true
   return !sameFields(row, c)
 }

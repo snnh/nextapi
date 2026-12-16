@@ -278,14 +278,19 @@ enum Fail {
 // 逐 chunk 收集文本（上限 256KB）+ 记录 ttfb，流结束（含 Err）时组装 LogEvent 并 sink.log。
 // ---------------------------------------------------------------------------
 
-/// 流式收集状态：text 为 UTF-8 安全累积的 SSE 文本；ttfb_ms 为首 chunk 相对请求起点的毫秒。
+/// 流式收集状态：text 为 UTF-8 安全累积的 SSE 文本；head 保留流首片段
+/// （Anthropic `message_start` 的 prompt/cache token 位于首帧）；ttfb_ms 为首 chunk 毫秒。
+#[derive(Default)]
 struct StreamCollect {
     text: String,
+    head: String,
     ttfb_ms: Option<i32>,
 }
 
 /// 单次流式响应的收集上限（字节）。
 const STREAM_TEXT_MAX: usize = 256 * 1024;
+/// 流首保留上限：覆盖 Anthropic message_start 等首帧 usage 信息。
+const STREAM_HEAD_MAX: usize = 64 * 1024;
 
 /// 把字节以 UTF-8 安全方式追加到收集缓冲，超限时丢弃**头部**保留**尾部**。
 ///
@@ -311,6 +316,18 @@ fn append_chunk(collect: &Mutex<StreamCollect>, bytes: &[u8], start: Instant) {
         let mut cut = excess;
         while cut < c.text.len() && !c.text.is_char_boundary(cut) {
             cut += 1;
+        }
+        // 首次裁剪前保留流首一小段，避免长流丢失 message_start 的输入/缓存 token。
+        if c.head.len() < STREAM_HEAD_MAX {
+            let room = STREAM_HEAD_MAX - c.head.len();
+            let mut take = cut.min(room);
+            while take > 0 && !c.text.is_char_boundary(take) {
+                take -= 1;
+            }
+            if take > 0 {
+                let chunk = c.text[..take].to_string();
+                c.head.push_str(&chunk);
+            }
         }
         c.text.drain(..cut);
     }
@@ -424,10 +441,24 @@ fn finalize_stream(stream: &mut TeeStream) {
     let failed = stream.failed.take();
     let failed_auth = stream.failed_auth;
     tokio::spawn(async move {
-        // take 而非 clone：收集缓冲此后即废弃，避免最多 256KB 的整段拷贝
-        let (text, ttfb) = {
+        // take 而非 clone：收集缓冲此后即废弃，避免整段拷贝
+        let (head, tail, ttfb) = {
             let mut c = collect.lock().unwrap_or_else(|p| p.into_inner());
-            (std::mem::take(&mut c.text), c.ttfb_ms)
+            (
+                std::mem::take(&mut c.head),
+                std::mem::take(&mut c.text),
+                c.ttfb_ms,
+            )
+        };
+        // 长流裁剪时保留的流首 + 流尾拼接（补换行防止两段残行粘连）。
+        let text = if head.is_empty() {
+            tail
+        } else {
+            let mut s = String::with_capacity(head.len() + 1 + tail.len());
+            s.push_str(&head);
+            s.push('\n');
+            s.push_str(&tail);
+            s
         };
 
         let usage = crate::upstream::usage::extract_sse_usage(ctx.entry_protocol, &text);
@@ -2341,10 +2372,7 @@ async fn run_gateway(
                     // 请求侧降级已知（修复后随 Outbound 传出）；流内帧级降级
                     // 仍无法在此捕获，但请求侧已能正确记账与透传响应头。
                     ev.degraded = outbound.req_degraded.is_some();
-                    let collect = Arc::new(Mutex::new(StreamCollect {
-                        text: String::new(),
-                        ttfb_ms: None,
-                    }));
+                    let collect = Arc::new(Mutex::new(StreamCollect::default()));
                     let retry_count = (idx + failed_candidates) as i32;
                     let teed = tee_log_stream(
                         sbody,
@@ -2393,10 +2421,17 @@ async fn run_gateway(
                         last_debug = debug_fail_payload(&debug_req, Some(&outbound.body), resp_val);
                     }
                     last_err = Some(Fail::Upstream(e));
-                    let can_retry = retryable && !lock && idx < retry_limit;
+                    let can_retry = retryable
+                        && !lock
+                        && idx < retry_limit
+                        && state.cred_guard.blocking(&upstream.id).is_none()
+                        && state
+                            .breaker
+                            .allow(upstream, state.auto_disable_active(upstream));
                     if can_retry {
                         // 指数退避 100ms×2^n（n = 已尝试次数）
-                        tokio::time::sleep(Duration::from_millis(100u64 << idx.min(30))).await;
+                        let backoff_ms = 100u64.saturating_mul(1u64 << idx.min(5)).min(5_000);
+                        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                         idx += 1;
                         continue;
                     }
@@ -2995,10 +3030,7 @@ async fn openai_responses_compact(
                     let mut ev = tmpl.clone();
                     ev.upstream_id = Some(upstream.id);
                     ev.upstream_model = (up_model != model).then(|| up_model.clone());
-                    let collect = Arc::new(Mutex::new(StreamCollect {
-                        text: String::new(),
-                        ttfb_ms: None,
-                    }));
+                    let collect = Arc::new(Mutex::new(StreamCollect::default()));
                     let retry_count = (idx + failed_candidates) as i32;
                     let teed = tee_log_stream(
                         sbody,
@@ -3046,9 +3078,16 @@ async fn openai_responses_compact(
                         last_debug = debug_fail_payload(&debug_req, Some(&out_body), resp_val);
                     }
                     last_err = Some(Fail::Upstream(e));
-                    let can_retry = retryable && !lock && idx < retry_limit;
+                    let can_retry = retryable
+                        && !lock
+                        && idx < retry_limit
+                        && state.cred_guard.blocking(&upstream.id).is_none()
+                        && state
+                            .breaker
+                            .allow(upstream, state.auto_disable_active(upstream));
                     if can_retry {
-                        tokio::time::sleep(Duration::from_millis(100u64 << idx.min(30))).await;
+                        let backoff_ms = 100u64.saturating_mul(1u64 << idx.min(5)).min(5_000);
+                        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                         idx += 1;
                         continue;
                     }
@@ -3268,6 +3307,7 @@ async fn upstream_passthrough(
             "直连请求缺少 model（Gemini 可用 ?model= 指定）",
         );
     };
+    let (model, requested_model) = resolve_alias(&snap, &model);
     let stream = query
         .stream
         .or_else(|| body_value.get("stream").and_then(|v| v.as_bool()))
@@ -3279,7 +3319,7 @@ async fn upstream_passthrough(
         ts: chrono::Utc::now(),
         key_id: Some(key.id),
         model: model.clone(),
-        requested_model: None,
+        requested_model: requested_model.clone(),
         upstream_model: None,
         upstream_id: Some(upstream.id),
         protocol_in: protocol.as_str().to_string(),
@@ -3491,8 +3531,9 @@ async fn upstream_passthrough(
             obj.remove("model");
             obj.remove("stream");
         }
-    } else if out_body.get("model").is_none() {
-        // 非 Gemini 的 model 在 body；调用方只给 ?model= 时补进请求体，避免上游 400。
+    } else if requested_model.is_some() || out_body.get("model").is_none() {
+        // 非 Gemini 的 model 在 body；调用方只给 ?model= 时补进请求体，避免上游 400；
+        // 命中别名时改写为实际模型（与主链路别名语义一致）。
         if let Some(obj) = out_body.as_object_mut() {
             obj.insert("model".into(), serde_json::Value::String(model.clone()));
         }
@@ -3649,10 +3690,7 @@ async fn upstream_passthrough(
             let mut ev = tmpl.clone();
             ev.status = 200;
             ev.degraded = req_degraded.is_some();
-            let collect = Arc::new(Mutex::new(StreamCollect {
-                text: String::new(),
-                ttfb_ms: None,
-            }));
+            let collect = Arc::new(Mutex::new(StreamCollect::default()));
             let teed = tee_log_stream(
                 sbody,
                 state.clone(),
@@ -3763,11 +3801,18 @@ async fn images_generations(
         Ok(v) => v,
         Err(_) => {
             log_fail(&state, &tmpl, start, 400, "请求体不是合法 JSON", 0);
-            return error_resp(
-                Protocol::OpenaiChat,
-                &request_id,
-                400,
-                "请求体不是合法 JSON",
+            let lbl = image_metrics_labels(&key, "");
+            return record(
+                &state.metrics,
+                &lbl,
+                start,
+                true,
+                error_resp(
+                    Protocol::OpenaiChat,
+                    &request_id,
+                    400,
+                    "请求体不是合法 JSON",
+                ),
             );
         }
     };
@@ -3776,14 +3821,28 @@ async fn images_generations(
         Err(e) => {
             let msg = e.to_string();
             log_fail(&state, &tmpl, start, e.status().as_u16(), &msg, 0);
-            return error_resp(Protocol::OpenaiChat, &request_id, e.status().as_u16(), &msg);
+            let lbl = image_metrics_labels(&key, "");
+            return record(
+                &state.metrics,
+                &lbl,
+                start,
+                true,
+                error_resp(Protocol::OpenaiChat, &request_id, e.status().as_u16(), &msg),
+            );
         }
     };
     let model = match body_value["model"].as_str() {
         Some(m) if !m.is_empty() => m.to_string(),
         _ => {
             log_fail(&state, &tmpl, start, 400, "model 缺失", 0);
-            return error_resp(Protocol::OpenaiChat, &request_id, 400, "model 缺失");
+            let lbl = image_metrics_labels(&key, "");
+            return record(
+                &state.metrics,
+                &lbl,
+                start,
+                true,
+                error_resp(Protocol::OpenaiChat, &request_id, 400, "model 缺失"),
+            );
         }
     };
     // 别名解析：同主链路——白名单/路由/计价按解析后的实际模型
@@ -3800,7 +3859,14 @@ async fn images_generations(
     // 4. 模型白名单 + RPM + 配额（跳过 tpm_precheck——图片无 max_tokens 语义）
     if !key.model_allowed(&model) {
         log_fail(&state, &tmpl, start, 403, "禁止访问", 0);
-        return error_resp(Protocol::OpenaiChat, &request_id, 403, "禁止访问");
+        let lbl = image_metrics_labels(&key, "");
+        return record(
+            &state.metrics,
+            &lbl,
+            start,
+            true,
+            error_resp(Protocol::OpenaiChat, &request_id, 403, "禁止访问"),
+        );
     }
     if let Err(e) = state
         .limiter
@@ -3814,7 +3880,8 @@ async fn images_generations(
             resp.headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
         }
-        return resp;
+        let lbl = image_metrics_labels(&key, "");
+        return record(&state.metrics, &lbl, start, true, resp);
     }
     // 限流通过后读取窗口余量，成功响应附 X-RateLimit-* 头
     let rl_status = state
@@ -3846,22 +3913,36 @@ async fn images_generations(
                 // 不缓存否定结果，直接 503。
                 Err(e) => {
                     log_fail(&state, &tmpl, start, 503, &format!("配额检查失败: {e}"), 0);
-                    return error_resp(
-                        Protocol::OpenaiChat,
-                        &request_id,
-                        503,
-                        "配额检查失败，请稍后重试",
+                    let lbl = image_metrics_labels(&key, "");
+                    return record(
+                        &state.metrics,
+                        &lbl,
+                        start,
+                        true,
+                        error_resp(
+                            Protocol::OpenaiChat,
+                            &request_id,
+                            503,
+                            "配额检查失败，请稍后重试",
+                        ),
                     );
                 }
             },
         };
         if exceeded {
             log_fail(&state, &tmpl, start, 429, "请求过于频繁，请稍后再试", 0);
-            return error_resp(
-                Protocol::OpenaiChat,
-                &request_id,
-                429,
-                "请求过于频繁，请稍后再试",
+            let lbl = image_metrics_labels(&key, "");
+            return record(
+                &state.metrics,
+                &lbl,
+                start,
+                true,
+                error_resp(
+                    Protocol::OpenaiChat,
+                    &request_id,
+                    429,
+                    "请求过于频繁，请稍后再试",
+                ),
             );
         }
     }
@@ -4271,9 +4352,16 @@ async fn images_generations(
                     let no_failover = e.client_causal();
                     last_upstream = Some(upstream.name.clone());
                     last_err = Some(e);
-                    let can_retry = retryable && !lock && idx < retry_limit;
+                    let can_retry = retryable
+                        && !lock
+                        && idx < retry_limit
+                        && state.cred_guard.blocking(&upstream.id).is_none()
+                        && state
+                            .breaker
+                            .allow(upstream, state.auto_disable_active(upstream));
                     if can_retry {
-                        tokio::time::sleep(Duration::from_millis(100u64 << idx.min(30))).await;
+                        let backoff_ms = 100u64.saturating_mul(1u64 << idx.min(5)).min(5_000);
+                        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                         idx += 1;
                         continue;
                     }
@@ -4753,10 +4841,7 @@ mod tests {
             Ok::<Bytes, std::io::Error>(Bytes::from_static(b"data: [DONE]\n\n")),
         ]));
         let start = Instant::now();
-        let collect = Arc::new(Mutex::new(StreamCollect {
-            text: String::new(),
-            ttfb_ms: None,
-        }));
+        let collect = Arc::new(Mutex::new(StreamCollect::default()));
         let mut tee = TeeStream {
             inner: inner.into_data_stream(),
             collect: collect.clone(),

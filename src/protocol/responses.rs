@@ -1246,6 +1246,7 @@ struct FnItemState {
     call_id: String,
     name: String,
     arguments: String,
+    signature: Option<String>,
 }
 
 /// SSE data 载荷 → IR chunk；无业务内容（created/output_item.added/空 delta/完成帧 等）返回 Ok(None)。
@@ -1578,6 +1579,9 @@ fn encode_output_item_added_function_call(
     item.insert("call_id".into(), Value::String(state.call_id));
     item.insert("name".into(), Value::String(state.name));
     item.insert("arguments".into(), Value::String(state.arguments));
+    if let Some(sig) = &state.signature {
+        item.insert("thought_signature".into(), Value::String(sig.clone()));
+    }
     let mut o = Map::new();
     o.insert(
         "type".into(),
@@ -1668,6 +1672,9 @@ fn output_function_call_item_from_state(t: &FnItemState) -> Value {
     o.insert("call_id".into(), Value::String(t.call_id.clone()));
     o.insert("name".into(), Value::String(t.name.clone()));
     o.insert("arguments".into(), Value::String(t.arguments.clone()));
+    if let Some(sig) = &t.signature {
+        o.insert("thought_signature".into(), Value::String(sig.clone()));
+    }
     Value::Object(o)
 }
 
@@ -1767,9 +1774,25 @@ pub fn chunk_from_ir(
                     call_id: tc.id.clone().unwrap_or_default(),
                     name: tc.name.clone().unwrap_or_default(),
                     arguments: String::new(),
+                    signature: tc.signature.clone(),
                 };
                 st.tool_items.insert(idx, state);
                 events.push(encode_output_item_added_function_call(st, idx)?);
+            } else if let Some(state) = st.tool_items.get_mut(&idx) {
+                // 兼容把 id/name/signature 拆到后续帧的上游实现。
+                if state.call_id.is_empty() {
+                    if let Some(id) = &tc.id {
+                        state.call_id = id.clone();
+                    }
+                }
+                if state.name.is_empty() {
+                    if let Some(name) = &tc.name {
+                        state.name = name.clone();
+                    }
+                }
+                if state.signature.is_none() {
+                    state.signature = tc.signature.clone();
+                }
             }
             if let Some(args) = &tc.arguments {
                 if let Some(state) = st.tool_items.get_mut(&idx) {

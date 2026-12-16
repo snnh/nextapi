@@ -69,6 +69,9 @@ fn parse_partition_bound(expr: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let to_marker = "') TO ('";
     let i = expr.find(from_marker)? + from_marker.len();
     let j = expr.find(to_marker)?;
+    if j < i {
+        return None;
+    }
     let from = &expr[i..j];
     let rest = &expr[j + to_marker.len()..];
     let k = rest.find("')")?;
@@ -152,13 +155,35 @@ async fn resolve_or_init_days(ex: &mut sqlx::PgConnection, cfg_days: u32) -> Api
     Ok(days)
 }
 
+/// 只读解析固化分区天数（读路径使用，不在 GET 中写 app_meta）。
+async fn resolve_days_readonly(ex: &mut sqlx::PgConnection, cfg_days: u32) -> ApiResult<u32> {
+    let row = sqlx::query("SELECT value FROM app_meta WHERE key = $1")
+        .bind(PARTITION_DAYS_KEY)
+        .fetch_optional(&mut *ex)
+        .await?;
+    if let Some(row) = row {
+        let v: serde_json::Value = row.try_get("value")?;
+        let n = v.as_i64().filter(|n| *n > 0).unwrap_or(30);
+        return Ok(n as u32);
+    }
+    let bounds = real_partition_bounds(ex).await?;
+    if let Some(days) = bounds.values().next().and_then(|(from, to)| {
+        let d = (*to - *from).num_days();
+        (d > 0 && d < 10_000).then_some(d as u32)
+    }) {
+        return Ok(days);
+    }
+    Ok(effective_days(cfg_days))
+}
+
 /// 查询已存在的 usage_logs 分区名（relkind='r'），用于幂等与新建判定。
-async fn existing_partition_names(pool: &sqlx::PgPool) -> ApiResult<HashSet<String>> {
+/// 接收连接/事务而非连接池，避免在持有事务时向池另取连接导致死锁。
+async fn existing_partition_names(ex: &mut sqlx::PgConnection) -> ApiResult<HashSet<String>> {
     let rows = sqlx::query(
         "SELECT c.relname AS name FROM pg_class c \
          WHERE c.relkind = 'r' AND c.relname LIKE 'usage_logs_p%'",
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *ex)
     .await?;
     let mut names: HashSet<String> = HashSet::new();
     for row in rows {
@@ -191,7 +216,7 @@ pub async fn ensure_partitions(
     // 锁内解析/固化分区天数：首次建分区前写入 app_meta，后续重启/改配置不再改变。
     let days = resolve_or_init_days(&mut tx, cfg_days).await?;
 
-    let existing = existing_partition_names(pool).await?;
+    let existing = existing_partition_names(&mut tx).await?;
     let now = Utc::now();
     let cur = partition_index(now, days);
     let min = cur - 1;
@@ -226,7 +251,7 @@ pub async fn ensure_partitions(
 /// cfg_days 仅为无固化值时的建议值。
 pub async fn list_partitions(pool: &sqlx::PgPool, cfg_days: u32) -> ApiResult<Vec<PartitionInfo>> {
     let mut conn = pool.acquire().await?;
-    let days = resolve_or_init_days(&mut conn, cfg_days).await?;
+    let days = resolve_days_readonly(&mut conn, cfg_days).await?;
     // 真实边界（pg_get_expr）优先；解析失败才回退按固化 days 由 idx 推算
     // （数据 #6：推算边界在 days 变更/预建错位场景不可靠）。
     let real_bounds = real_partition_bounds(&mut conn).await?;

@@ -26,10 +26,7 @@ pub fn router() -> Router<Arc<AppState>> {
 }
 
 /// GET /api/presets：返回全部预设（含 media_base_url）。
-async fn list_presets(
-    State(_state): State<Arc<AppState>>,
-    _admin: AdminUsername,
-) -> ApiResult<Json<serde_json::Value>> {
+async fn list_presets(_admin: AdminUsername) -> ApiResult<Json<serde_json::Value>> {
     let items: Vec<serde_json::Value> = presets::presets().iter().map(preset_json).collect();
     Ok(Json(serde_json::json!({ "items": items })))
 }

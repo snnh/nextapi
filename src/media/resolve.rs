@@ -169,6 +169,7 @@ mod tests {
                 tool_calls: vec![],
                 tool_call_id: None,
                 reasoning_content: None,
+                reasoning_signature: None,
             }],
             ..Default::default()
         }
