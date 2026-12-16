@@ -106,9 +106,38 @@ struct Attempt {
     mode: Mode,
 }
 
+/// 待发送上游的请求体：普通 JSON Value，或纯透传时复用的原始请求字节。
+enum OutboundBody {
+    Json(serde_json::Value),
+    Raw(Bytes),
+}
+
+impl OutboundBody {
+    fn as_json(&self) -> Option<&serde_json::Value> {
+        match self {
+            Self::Json(v) => Some(v),
+            Self::Raw(_) => None,
+        }
+    }
+
+    fn raw_bytes(&self) -> Option<&Bytes> {
+        match self {
+            Self::Raw(b) => Some(b),
+            Self::Json(_) => None,
+        }
+    }
+
+    fn payload(&self) -> upstream::RequestPayload<'_> {
+        match self {
+            Self::Json(v) => upstream::RequestPayload::Json(v),
+            Self::Raw(b) => upstream::RequestPayload::Raw(b),
+        }
+    }
+}
+
 /// 待发送上游的请求。
 struct Outbound {
-    body: serde_json::Value,
+    body: OutboundBody,
     /// 实际请求协议（透传 = 入口协议；转换 = 目标协议）。
     protocol: Protocol,
     mode: Mode,
@@ -198,7 +227,7 @@ async fn exec_http(
     client: &reqwest::Client,
     url: &str,
     headers: reqwest::header::HeaderMap,
-    body: &serde_json::Value,
+    body: upstream::RequestPayload<'_>,
     stream: bool,
     timeout_ms: i32,
     stream_timeout_ms: i32,
@@ -220,7 +249,7 @@ async fn exec_http(
     if stream {
         let resp = match on_headers {
             Some(cb) => {
-                upstream::execute_stream_capture(
+                upstream::execute_stream_payload(
                     client,
                     url,
                     headers,
@@ -230,7 +259,17 @@ async fn exec_http(
                 )
                 .await?
             }
-            None => upstream::execute_stream(client, url, headers, body, stream_timeout_ms).await?,
+            None => {
+                upstream::execute_stream_payload(
+                    client,
+                    url,
+                    headers,
+                    body,
+                    stream_timeout_ms,
+                    None,
+                )
+                .await?
+            }
         };
         let headers = resp.headers().clone();
         Ok(ExecOutcome::Stream {
@@ -241,17 +280,20 @@ async fn exec_http(
         // Codex 后端仅流式：非流式入口走流式收取 + 聚合 response.completed 帧。
         let resp = match on_headers {
             Some(cb) => {
-                upstream::execute_stream_capture(client, url, headers, body, timeout_ms, Some(cb))
+                upstream::execute_stream_payload(client, url, headers, body, timeout_ms, Some(cb))
                     .await?
             }
-            None => upstream::execute_stream(client, url, headers, body, timeout_ms).await?,
+            None => {
+                upstream::execute_stream_payload(client, url, headers, body, timeout_ms, None)
+                    .await?
+            }
         };
         let headers = resp.headers().clone();
         crate::upstream::codex::aggregate_stream_to_json(resp)
             .await
             .map(|body| ExecOutcome::Json { body, headers })
     } else {
-        upstream::execute_nonstream_with_headers(client, url, headers, body, timeout_ms)
+        upstream::execute_nonstream_with_headers_payload(client, url, headers, body, timeout_ms)
             .await
             .map(|(headers, body)| ExecOutcome::Json { body, headers })
     }
@@ -924,10 +966,23 @@ async fn build_outbound_any(
     upstream_model: &str,
     upstream: &UpstreamRow,
     img_cache: &mut crate::media::resolve::ResolveCache,
+    raw_body: Option<&Bytes>,
+    convert_cache: &mut ConvertCache,
 ) -> Result<Outbound, ConvertError> {
+    if let Mode::Passthrough = mode {
+        if let Some(raw) = raw_body {
+            if can_passthrough_raw(entry, body, stream, upstream_model, upstream) {
+                return Ok(Outbound {
+                    body: OutboundBody::Raw(raw.clone()),
+                    protocol: entry,
+                    mode,
+                    req_degraded: None,
+                });
+            }
+        }
+    }
     if let Mode::Convert(Protocol::Gemini) = mode {
-        let mut ctx = ConvCtx::new();
-        let mut ir = protocol::request_to_ir(entry, body, &mut ctx)?;
+        let (mut ir, mut ctx) = request_to_ir_cached(entry, body, convert_cache)?;
         reject_empty_messages(&ir, &ctx, Protocol::Gemini)?;
         ir.model = upstream_model.to_string();
         ir.stream = stream;
@@ -941,13 +996,21 @@ async fn build_outbound_any(
             upstream_model,
         );
         return Ok(Outbound {
-            body: out,
+            body: OutboundBody::Json(out),
             protocol: Protocol::Gemini,
             mode,
             req_degraded: ctx.degraded_header(),
         });
     }
-    build_outbound(entry, mode, body, stream, upstream_model, upstream)
+    build_outbound_with_cache(
+        entry,
+        mode,
+        body,
+        stream,
+        upstream_model,
+        upstream,
+        convert_cache,
+    )
 }
 
 /// fail-fast：转换后消息列表为空时拒绝发往上游（上游只会以 400 兜底报错，
@@ -983,7 +1046,68 @@ fn reject_empty_messages(
     Err(ConvertError::Parse(msg))
 }
 
-/// 构建待发送上游的请求体（透传改写 / 协议转换），并处理流式 usage 采集兜底。
+/// 同一请求跨候选复用入口协议 → IR 解析结果（仅当候选中有多个转换目标时启用，
+/// 避免单候选场景为缓存多付一次 IR clone）。
+#[derive(Default)]
+struct ConvertCache {
+    enabled: bool,
+    base: Option<(crate::protocol::ir::IrRequest, ConvCtx)>,
+}
+
+fn request_to_ir_cached(
+    entry: Protocol,
+    body: &serde_json::Value,
+    cache: &mut ConvertCache,
+) -> Result<(crate::protocol::ir::IrRequest, ConvCtx), ConvertError> {
+    if let Some((ir, ctx)) = &cache.base {
+        return Ok((ir.clone(), ctx.clone()));
+    }
+    let mut ctx = ConvCtx::new();
+    let ir = protocol::request_to_ir(entry, body, &mut ctx)?;
+    if cache.enabled {
+        cache.base = Some((ir.clone(), ctx.clone()));
+    }
+    Ok((ir, ctx))
+}
+
+/// 纯透传零拷贝条件：请求体无需任何字段改写/参数整形/usage 注入，且上游不是
+/// 需要重编码请求体的 codex/devin 专用渠道。满足时直接复用原始请求字节。
+fn can_passthrough_raw(
+    entry: Protocol,
+    body: &serde_json::Value,
+    stream: bool,
+    upstream_model: &str,
+    upstream: &UpstreamRow,
+) -> bool {
+    if upstream.kind == "codex" || upstream.kind == "devin" {
+        return false;
+    }
+    if upstream
+        .overrides()
+        .is_some_and(|o| !o.body.set.is_empty() || !o.body.add.is_empty())
+    {
+        return false;
+    }
+    if !upstream.param_style().is_noop() {
+        return false;
+    }
+    if body.get("model").and_then(|v| v.as_str()) != Some(upstream_model) {
+        return false;
+    }
+    if stream
+        && entry == Protocol::OpenaiChat
+        && body
+            .pointer("/stream_options/include_usage")
+            .and_then(|v| v.as_bool())
+            != Some(true)
+    {
+        return false;
+    }
+    true
+}
+
+/// 构建待发送上游的请求体（单测封装；生产热路径走 build_outbound_with_cache）。
+#[cfg(test)]
 fn build_outbound(
     entry: Protocol,
     mode: Mode,
@@ -991,6 +1115,27 @@ fn build_outbound(
     stream: bool,
     upstream_model: &str,
     upstream: &UpstreamRow,
+) -> Result<Outbound, ConvertError> {
+    let mut cache = ConvertCache::default();
+    build_outbound_with_cache(
+        entry,
+        mode,
+        body,
+        stream,
+        upstream_model,
+        upstream,
+        &mut cache,
+    )
+}
+
+fn build_outbound_with_cache(
+    entry: Protocol,
+    mode: Mode,
+    body: &serde_json::Value,
+    stream: bool,
+    upstream_model: &str,
+    upstream: &UpstreamRow,
+    convert_cache: &mut ConvertCache,
 ) -> Result<Outbound, ConvertError> {
     match mode {
         Mode::Passthrough => {
@@ -1014,15 +1159,14 @@ fn build_outbound(
             // OpenAI 系透传流式注入 stream_options.include_usage 用于 usage 采集兜底
             inject_stream_usage_option(&mut b, entry, stream);
             Ok(Outbound {
-                body: b,
+                body: OutboundBody::Json(b),
                 protocol: entry,
                 mode,
                 req_degraded: ctx.degraded_header(),
             })
         }
         Mode::Convert(target) => {
-            let mut ctx = ConvCtx::new();
-            let mut ir = protocol::request_to_ir(entry, body, &mut ctx)?;
+            let (mut ir, mut ctx) = request_to_ir_cached(entry, body, convert_cache)?;
             reject_empty_messages(&ir, &ctx, target)?;
             ir.model = upstream_model.to_string();
             ir.stream = stream;
@@ -1049,7 +1193,7 @@ fn build_outbound(
                 upstream_model,
             );
             Ok(Outbound {
-                body: out,
+                body: OutboundBody::Json(out),
                 protocol: target,
                 mode,
                 req_degraded: ctx.degraded_header(),
@@ -1281,6 +1425,7 @@ fn debug_payload(
 fn debug_fail_payload(
     req: &Option<(serde_json::Value, bool)>,
     outbound_body: Option<&serde_json::Value>,
+    outbound_raw: Option<&Bytes>,
     response: serde_json::Value,
 ) -> Option<serde_json::Value> {
     let (req, req_trunc) = req.as_ref()?;
@@ -1289,11 +1434,14 @@ fn debug_fail_payload(
         "request": req.clone(),
         "response": response,
     });
-    if let Some(b) = outbound_body {
-        let (up, up_trunc) = crate::logging::redact::redact_and_truncate(
-            &serde_json::to_vec(b).unwrap_or_default(),
-            crate::logging::DEBUG_MAX_BYTES,
-        );
+    if outbound_body.is_some() || outbound_raw.is_some() {
+        let raw: Vec<u8> = match (outbound_body, outbound_raw) {
+            (Some(b), _) => serde_json::to_vec(b).unwrap_or_default(),
+            (None, Some(bytes)) => bytes.to_vec(),
+            _ => Vec::new(),
+        };
+        let (up, up_trunc) =
+            crate::logging::redact::redact_and_truncate(&raw, crate::logging::DEBUG_MAX_BYTES);
         obj["upstream_request"] = up;
         truncated = truncated || up_trunc;
     }
@@ -1670,9 +1818,8 @@ async fn run_gateway(
             crate::logging::DEBUG_MAX_BYTES,
         ));
     }
-    // 原始请求体 Bytes 到此已无引用（后续用解析后的 body_value）；显式提前 drop，
-    // 避免大请求体一直存活到上游调用/响应结束，降低单请求内存峰值。
-    drop(body);
+    // 原始请求体 Bytes 保留到候选循环：满足纯透传条件时直接作为上游请求体
+    // （零拷贝、免 Value clone 与二次序列化）；转换/改写路径仍使用 body_value。
 
     // 4. 模型白名单
     if !key.model_allowed(&model) {
@@ -1768,7 +1915,7 @@ async fn run_gateway(
     }
 
     // 6. 路由决策
-    let matched = routing::match_routes(&model, &snap.routes);
+    let matched = routing::match_routes_indexed(&model, &snap.route_index);
     if matched.is_empty() {
         let lbl = metrics_labels(&key, entry, "");
         log_fail(&state, &tmpl, start, 404, "模型未配置路由", 0);
@@ -1955,6 +2102,14 @@ async fn run_gateway(
     let mut last_convert_mode: Option<String> = None;
     // URL 图片下载缓存：跨候选共享，同 URL 只下载一次（含失败结果）。
     let mut img_cache = crate::media::resolve::ResolveCache::new();
+    let convert_candidates = attempts
+        .iter()
+        .filter(|a| matches!(a.mode, Mode::Convert(_)))
+        .count();
+    let mut convert_cache = ConvertCache {
+        enabled: convert_candidates > 1,
+        base: None,
+    };
     'outer: for attempt in &attempts {
         let route = &attempt.candidate.route;
         let upstream = &attempt.candidate.upstream;
@@ -1975,6 +2130,8 @@ async fn run_gateway(
             &up_model,
             upstream,
             &mut img_cache,
+            Some(&body),
+            &mut convert_cache,
         )
         .await
         {
@@ -1989,6 +2146,7 @@ async fn run_gateway(
                 // 失败调试：记录入口请求与转换错误（转换失败无出站请求体）
                 last_debug = debug_fail_payload(
                     &debug_req,
+                    None,
                     None,
                     serde_json::json!({ "convert_error": cvt.to_string() }),
                 );
@@ -2104,7 +2262,7 @@ async fn run_gateway(
                         // 会话/安装标识：优先入站 client_metadata（真实 Codex CLI 透传），
                         // 否则按 (Key, 入口模型) 确定性派生（粘性路由 + 提示缓存亲和）。
                         let ident = crate::upstream::codex::Identity::resolve(
-                            Some(&outbound.body),
+                            outbound.body.as_json(),
                             upstream.id,
                             &format!("{}:{}", key.id, up_model),
                             key.created_at.timestamp_millis(),
@@ -2112,8 +2270,11 @@ async fn run_gateway(
                         );
                         let mut h = req_headers.clone();
                         crate::upstream::codex::apply_headers(&mut h, &tok, &acct, &sim, &ident);
-                        let body =
-                            crate::upstream::codex::prepare_body(&outbound.body, &ident, &sim);
+                        let body = crate::upstream::codex::prepare_body(
+                            outbound.body.as_json().unwrap_or(&body_value),
+                            &ident,
+                            &sim,
+                        );
                         codex_ctx = Some(CodexCtx {
                             token: tok,
                             account: acct,
@@ -2145,7 +2306,7 @@ async fn run_gateway(
                         );
                         opts.vars = system_info_vars(&headers, &body_value);
                         match crate::upstream::devin::convert::build_chat_request_ex(
-                            &outbound.body,
+                            outbound.body.as_json().unwrap_or(&body_value),
                             &up_model,
                             tok,
                             &opts,
@@ -2163,14 +2324,22 @@ async fn run_gateway(
                 }
             }
             // WS 可用性：codex + 非 http 传输 + 未走代理 + base_url 可转 ws(s)。
-            let codex_ws_url = if is_codex
-                && codex_transport != crate::upstream::codex::Transport::Http
-                && !via_proxy
-            {
-                crate::upstream::codex_ws::ws_url(&url)
-            } else {
-                None
-            };
+            let codex_ws_url =
+                if is_codex && codex_transport != crate::upstream::codex::Transport::Http {
+                    if via_proxy {
+                        if codex_transport == crate::upstream::codex::Transport::Ws {
+                            tracing::warn!(
+                                upstream = %upstream.name,
+                                "codex WS 传输暂不支持代理，强制回落 HTTP"
+                            );
+                        }
+                        None
+                    } else {
+                        crate::upstream::codex_ws::ws_url(&url)
+                    }
+                } else {
+                    None
+                };
 
             let exec_res: Result<ExecOutcome, UpstreamError> = if let Some(e) = devin_err {
                 Err(UpstreamError::Connect(format!("devin: {e}")))
@@ -2238,7 +2407,7 @@ async fn run_gateway(
                             &client,
                             &url,
                             ctx.http_headers.clone(),
-                            &ctx.body,
+                            upstream::RequestPayload::Json(&ctx.body),
                             stream,
                             upstream.timeout_ms,
                             stream_timeout_ms,
@@ -2254,7 +2423,7 @@ async fn run_gateway(
                     &client,
                     &url,
                     ctx.http_headers.clone(),
-                    &ctx.body,
+                    upstream::RequestPayload::Json(&ctx.body),
                     stream,
                     upstream.timeout_ms,
                     stream_timeout_ms,
@@ -2267,7 +2436,7 @@ async fn run_gateway(
                     &client,
                     &url,
                     req_headers.clone(),
-                    &outbound.body,
+                    outbound.body.payload(),
                     stream,
                     upstream.timeout_ms,
                     stream_timeout_ms,
@@ -2458,7 +2627,12 @@ async fn run_gateway(
                             }),
                             other => serde_json::json!({ "error": other.to_string() }),
                         };
-                        last_debug = debug_fail_payload(&debug_req, Some(&outbound.body), resp_val);
+                        last_debug = debug_fail_payload(
+                            &debug_req,
+                            outbound.body.as_json(),
+                            outbound.body.raw_bytes(),
+                            resp_val,
+                        );
                     }
                     last_err = Some(Fail::Upstream(e));
                     let can_retry = retryable
@@ -2784,7 +2958,7 @@ async fn openai_responses_compact(
     }
 
     // 6. 路由决策：候选限 compact_capable
-    let matched = routing::match_routes(&model, &snap.routes);
+    let matched = routing::match_routes_indexed(&model, &snap.route_index);
     if matched.is_empty() {
         let lbl = metrics_labels(&key, entry, "");
         log_fail(&state, &tmpl, start, 404, "模型未配置路由", 0);
@@ -2987,7 +3161,7 @@ async fn openai_responses_compact(
                     &client,
                     &url,
                     req_headers.clone(),
-                    &out_body,
+                    upstream::RequestPayload::Json(&out_body),
                     stream,
                     upstream.timeout_ms,
                     stream_timeout_ms,
@@ -3116,7 +3290,8 @@ async fn openai_responses_compact(
                             }),
                             other => serde_json::json!({ "error": other.to_string() }),
                         };
-                        last_debug = debug_fail_payload(&debug_req, Some(&out_body), resp_val);
+                        last_debug =
+                            debug_fail_payload(&debug_req, Some(&out_body), None, resp_val);
                     }
                     last_err = Some(Fail::Upstream(e));
                     let can_retry = retryable
@@ -3667,7 +3842,7 @@ async fn upstream_passthrough(
         &client,
         &url,
         req_headers,
-        &out_body,
+        upstream::RequestPayload::Json(&out_body),
         stream,
         upstream.timeout_ms,
         stream_timeout_ms,
@@ -3990,7 +4165,7 @@ async fn images_generations(
     }
 
     // 5. 路由匹配 + 候选收集（候选须具备 image_api 形状，否则跳过）
-    let matched = routing::match_routes(&model, &snap.routes);
+    let matched = routing::match_routes_indexed(&model, &snap.route_index);
     if matched.is_empty() {
         let lbl = image_metrics_labels(&key, "");
         log_fail(&state, &tmpl, start, 404, "模型未配置路由", 0);
@@ -5311,12 +5486,20 @@ mod tests {
             }
             let ob =
                 build_outbound(protocol, Mode::Passthrough, &body, false, "up-model", &up).unwrap();
-            assert_eq!(ob.body["tools"], body["tools"], "{protocol}");
+            assert_eq!(
+                ob.body.as_json().unwrap()["tools"],
+                body["tools"],
+                "{protocol}"
+            );
             if let Some(tc) = body.get("tool_choice") {
-                assert_eq!(ob.body["tool_choice"], *tc, "{protocol}");
+                assert_eq!(ob.body.as_json().unwrap()["tool_choice"], *tc, "{protocol}");
             }
             if let Some(tcfg) = body.get("toolConfig") {
-                assert_eq!(ob.body["toolConfig"], *tcfg, "{protocol}");
+                assert_eq!(
+                    ob.body.as_json().unwrap()["toolConfig"],
+                    *tcfg,
+                    "{protocol}"
+                );
             }
         }
     }
@@ -5357,8 +5540,8 @@ mod tests {
             &up,
         )
         .unwrap();
-        assert_eq!(ob.body["tools"], body["tools"]);
-        assert_eq!(ob.body["messages"], body["messages"]);
+        assert_eq!(ob.body.as_json().unwrap()["tools"], body["tools"]);
+        assert_eq!(ob.body.as_json().unwrap()["messages"], body["messages"]);
     }
 
     #[test]
@@ -5434,12 +5617,20 @@ mod tests {
             &up,
         )
         .unwrap();
-        assert_eq!(ob.body["model"], json!("up-model"));
-        assert_eq!(ob.body["stream_options"]["include_usage"], json!(true));
+        assert_eq!(ob.body.as_json().unwrap()["model"], json!("up-model"));
+        assert_eq!(
+            ob.body.as_json().unwrap()["stream_options"]["include_usage"],
+            json!(true)
+        );
         assert_eq!(ob.protocol, Protocol::OpenaiChat);
         // 不注入默认 max token 上限
-        assert!(ob.body.get("max_tokens").is_none());
-        assert!(ob.body.get("max_completion_tokens").is_none());
+        assert!(ob.body.as_json().unwrap().get("max_tokens").is_none());
+        assert!(ob
+            .body
+            .as_json()
+            .unwrap()
+            .get("max_completion_tokens")
+            .is_none());
     }
 
     #[test]
@@ -5466,8 +5657,17 @@ mod tests {
             &up,
         )
         .unwrap();
-        assert_eq!(ob.body["messages"].as_array().unwrap().len(), 2);
-        assert_eq!(ob.body["system"][1]["text"], json!("be terse"));
+        assert_eq!(
+            ob.body.as_json().unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            ob.body.as_json().unwrap()["system"][1]["text"],
+            json!("be terse")
+        );
         assert!(ob
             .req_degraded
             .unwrap_or_default()
@@ -5494,9 +5694,21 @@ mod tests {
             &up,
         )
         .unwrap();
-        assert_eq!(ob.body["messages"].as_array().unwrap().len(), 1);
-        assert_eq!(ob.body["messages"][0]["role"], json!("user"));
-        assert_eq!(ob.body["system"][0]["text"], json!("request instruction"));
+        assert_eq!(
+            ob.body.as_json().unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            ob.body.as_json().unwrap()["messages"][0]["role"],
+            json!("user")
+        );
+        assert_eq!(
+            ob.body.as_json().unwrap()["system"][0]["text"],
+            json!("request instruction")
+        );
         assert!(ob
             .req_degraded
             .unwrap_or_default()
@@ -5517,10 +5729,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ob.protocol, Protocol::OpenaiChat);
-        assert_eq!(ob.body["model"], json!("up-model"));
-        assert_eq!(ob.body["stream"], json!(true));
+        assert_eq!(ob.body.as_json().unwrap()["model"], json!("up-model"));
+        assert_eq!(ob.body.as_json().unwrap()["stream"], json!(true));
         // 目标 openai 系 → 注入 stream_options.include_usage
-        assert_eq!(ob.body["stream_options"]["include_usage"], json!(true));
+        assert_eq!(
+            ob.body.as_json().unwrap()["stream_options"]["include_usage"],
+            json!(true)
+        );
     }
 
     #[test]
@@ -5580,6 +5795,65 @@ mod tests {
             created_at: Utc::now(),
             last_used_at: None,
         }
+    }
+
+    #[test]
+    fn passthrough_raw_only_when_body_unchanged() {
+        let up = make_upstream();
+        let body = json!({"model": "up", "messages": []});
+        assert!(can_passthrough_raw(
+            Protocol::OpenaiChat,
+            &body,
+            false,
+            "up",
+            &up
+        ));
+        // 模型需改写 → 不能复用原始 body
+        assert!(!can_passthrough_raw(
+            Protocol::OpenaiChat,
+            &body,
+            false,
+            "other",
+            &up
+        ));
+        // 流式 Chat 未显式 include_usage → 需要注入 stream_options
+        assert!(!can_passthrough_raw(
+            Protocol::OpenaiChat,
+            &body,
+            true,
+            "up",
+            &up
+        ));
+        let body_with_usage =
+            json!({"model": "up", "messages": [], "stream_options": {"include_usage": true}});
+        assert!(can_passthrough_raw(
+            Protocol::OpenaiChat,
+            &body_with_usage,
+            true,
+            "up",
+            &up
+        ));
+        // 配置了 body 覆盖 → 必须走 Value 改写
+        let mut up_override = make_upstream();
+        up_override.extra = json!({"overrides": {"body": {"set": {"temperature": 0}}}});
+        up_override.rebuild_derived();
+        assert!(!can_passthrough_raw(
+            Protocol::OpenaiChat,
+            &body,
+            false,
+            "up",
+            &up_override
+        ));
+        // codex/devin 需要专用重编码
+        let mut codex = make_upstream();
+        codex.kind = "codex".into();
+        assert!(!can_passthrough_raw(
+            Protocol::OpenaiChat,
+            &body,
+            false,
+            "up",
+            &codex
+        ));
     }
 
     #[test]

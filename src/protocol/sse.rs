@@ -162,10 +162,20 @@ pub fn encode_event(data: &str) -> String {
 /// OpenAI Chat / Gemini 的 data 无 `type`，按其规范不应输出 `event:` 行。
 /// 透传重编码与转换出站统一走本函数：有 type 补事件名，无 type 退化为纯 data。
 pub fn encode_typed_event(data: &str) -> String {
-    let event: Option<String> = serde_json::from_str::<serde_json::Value>(data)
-        .ok()
-        .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
-        .filter(|t| !t.is_empty());
+    // 只反序列化顶层 type 字段：比对整条 JSON 解析成 Value 更省分配。
+    #[derive(serde::Deserialize)]
+    struct TypeProbe {
+        #[serde(default, rename = "type")]
+        event_type: Option<String>,
+    }
+    let event: Option<String> = if data.trim_start().starts_with('{') {
+        serde_json::from_str::<TypeProbe>(data)
+            .ok()
+            .and_then(|p| p.event_type)
+            .filter(|t| !t.is_empty())
+    } else {
+        None
+    };
     encode_typed_event_with_type(data, event.as_deref())
 }
 

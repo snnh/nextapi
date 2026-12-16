@@ -32,7 +32,7 @@ pub struct DegradedItem {
 }
 
 /// 转换上下文：收集降级项，转换结束后写入 warning 日志与 X-NextAPI-Degraded 头。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ConvCtx {
     pub degraded: Vec<DegradedItem>,
 }

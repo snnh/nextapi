@@ -17,7 +17,11 @@ use bytes::Bytes;
 use futures::{stream, Stream, StreamExt};
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
-use std::{net::IpAddr, pin::Pin, sync::Mutex};
+use std::{
+    net::IpAddr,
+    pin::Pin,
+    sync::{OnceLock, RwLock},
+};
 
 use uuid::Uuid;
 
@@ -96,13 +100,16 @@ impl UpstreamError {
 
 /// reqwest 连接池：按「代理/直连」组合分池（避免不同代理连接串用）。
 pub struct ClientPools {
-    inner: Mutex<HashMap<String, reqwest::Client>>,
+    /// 代理连接池（key 含代理配置摘要）；直连单独放 OnceLock，热路径免锁。
+    inner: RwLock<HashMap<String, reqwest::Client>>,
+    direct: OnceLock<reqwest::Client>,
 }
 
 impl ClientPools {
     pub fn new() -> Self {
         Self {
-            inner: Mutex::new(HashMap::new()),
+            inner: RwLock::new(HashMap::new()),
+            direct: OnceLock::new(),
         }
     }
 
@@ -111,9 +118,8 @@ impl ClientPools {
     /// - use_proxy=true 且 proxy_id 指定 → 该代理池；
     /// - use_proxy=true 且 proxy_id 为空 → 跟随系统默认代理 default_proxy_id（空 = 直连）。
     ///
-    /// 缓存键包含代理配置摘要（URL/凭据），代理修改后自动命中新键，不会沿用旧连接池；
+    /// 缓存键使用加载快照时预计算的代理 URL 摘要（代理修改后自动命中新键，不会沿用旧连接池）；
     /// 代理不存在/已禁用/URL 非法时直接返回直连客户端，不把直连结果缓存在代理键下。
-    /// `no_proxy` 命中判定由调用方（gateway）在决定代理前用 `no_proxy_match` 做，此处仅按代理选择。
     pub fn client_for(
         &self,
         up: &UpstreamRow,
@@ -136,26 +142,8 @@ impl ClientPools {
             None
         };
 
-        let (proxy, key) = match proxy_row {
-            Some(proxy) if proxy.enabled => {
-                let url = proxy.proxy_url();
-                match reqwest::Proxy::all(&url) {
-                    Ok(p) => {
-                        use sha2::{Digest, Sha256};
-                        use std::fmt::Write as _;
-                        let digest = Sha256::digest(url.as_bytes());
-                        let mut hex = String::with_capacity(64);
-                        for b in digest {
-                            let _ = write!(hex, "{b:02x}");
-                        }
-                        (Some(p), format!("proxy:{}:{hex}", proxy.id))
-                    }
-                    Err(e) => {
-                        tracing::warn!("代理 `{}` URL 解析失败: {e}；回退直连", proxy.name);
-                        return self.direct_client();
-                    }
-                }
-            }
+        let proxy = match proxy_row {
+            Some(proxy) if proxy.enabled => proxy,
             Some(proxy) => {
                 tracing::warn!("代理 `{}` 已禁用；回退直连", proxy.name);
                 return self.direct_client();
@@ -168,22 +156,46 @@ impl ClientPools {
             }
         };
 
-        self.get_or_build(&key, proxy)
+        let key = proxy.cache_key();
+        if let Some(client) = self
+            .inner
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&key)
+        {
+            return client.clone();
+        }
+        let url = proxy.proxy_url();
+        let built = match reqwest::Proxy::all(&url) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("代理 `{}` URL 解析失败: {e}；回退直连", proxy.name);
+                return self.direct_client();
+            }
+        };
+        self.get_or_build(&key, Some(built))
     }
 
-    /// 直连客户端（no_proxy 命中或代理不可用时使用），与代理池共享同一构建参数。
+    /// 直连客户端（no_proxy 命中或代理不可用时使用），构建一次后无锁复用。
     pub fn direct_client(&self) -> reqwest::Client {
-        self.get_or_build("direct", None)
+        self.direct.get_or_init(|| Self::build_client(None)).clone()
     }
 
     fn get_or_build(&self, key: &str, proxy: Option<reqwest::Proxy>) -> reqwest::Client {
-        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(c) = inner.get(key) {
+        if let Some(c) = self
+            .inner
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(key)
+        {
             return c.clone();
         }
         let client = Self::build_client(proxy);
-        inner.insert(key.to_string(), client.clone());
-        client
+        let mut inner = self.inner.write().unwrap_or_else(|p| p.into_inner());
+        inner
+            .entry(key.to_string())
+            .or_insert_with(|| client.clone())
+            .clone()
     }
 
     fn build_client(proxy: Option<reqwest::Proxy>) -> reqwest::Client {
@@ -647,6 +659,13 @@ pub(crate) async fn read_response_bytes_limited(
     Ok(out)
 }
 
+/// 请求体形态：普通 Value，或纯透传时保留的原始 JSON 字节（零拷贝、免二次序列化）。
+#[derive(Clone, Copy)]
+pub enum RequestPayload<'a> {
+    Json(&'a serde_json::Value),
+    Raw(&'a Bytes),
+}
+
 /// 非流式上游调用：返回 (status, body JSON)。非 2xx → Err(Status)。
 pub async fn execute_nonstream(
     client: &reqwest::Client,
@@ -668,7 +687,25 @@ pub async fn execute_nonstream_with_headers(
     body: &serde_json::Value,
     timeout_ms: i32,
 ) -> Result<(reqwest::header::HeaderMap, serde_json::Value), UpstreamError> {
-    let resp = post_json(client, url, headers, body, timeout_ms).await?;
+    execute_nonstream_with_headers_payload(
+        client,
+        url,
+        headers,
+        RequestPayload::Json(body),
+        timeout_ms,
+    )
+    .await
+}
+
+/// 支持原始字节请求体的非流式执行版本。
+pub async fn execute_nonstream_with_headers_payload(
+    client: &reqwest::Client,
+    url: &str,
+    headers: reqwest::header::HeaderMap,
+    payload: RequestPayload<'_>,
+    timeout_ms: i32,
+) -> Result<(reqwest::header::HeaderMap, serde_json::Value), UpstreamError> {
+    let resp = post_payload(client, url, headers, payload, timeout_ms).await?;
     let status = resp.status();
     let resp_headers = resp.headers().clone();
     let bytes = if status.is_success() {
@@ -699,31 +736,17 @@ pub fn probe_err_json(latency_ms: u64, error: impl std::fmt::Display) -> serde_j
 }
 
 /// 流式上游调用：建立 SSE 连接，返回响应（调用方随后消费 body bytes_stream）。
-/// 首字节前的失败表现为本函数返回 Err（可重试/故障转移）；
-/// 首字节后的失败由流自然断流表达（流式错误边界）。
-pub async fn execute_stream(
+/// 首字节前的失败表现为返回 Err（可重试/故障转移）；首字节后的失败由流自然断流表达。
+/// 支持原始字节请求体（纯透传零拷贝）或 JSON Value。
+pub async fn execute_stream_payload(
     client: &reqwest::Client,
     url: &str,
     headers: reqwest::header::HeaderMap,
-    body: &serde_json::Value,
-    timeout_ms: i32,
-) -> Result<reqwest::Response, UpstreamError> {
-    execute_stream_capture(client, url, headers, body, timeout_ms, None).await
-}
-
-/// 同 [`execute_stream`]，但把响应头（**含 4xx/5xx 错误响应**）交给 `on_headers`。
-///
-/// 用途：codex 的 `x-codex-*` 额度头在 429 等错误响应上同样回带（实测与社区一致），
-/// 若只在成功分支取头会丢掉最该采集的限流场景。
-pub async fn execute_stream_capture(
-    client: &reqwest::Client,
-    url: &str,
-    headers: reqwest::header::HeaderMap,
-    body: &serde_json::Value,
+    payload: RequestPayload<'_>,
     timeout_ms: i32,
     on_headers: Option<&(dyn Fn(&reqwest::header::HeaderMap) + Send + Sync)>,
 ) -> Result<reqwest::Response, UpstreamError> {
-    let resp = post_json(client, url, headers, body, timeout_ms).await?;
+    let resp = post_payload(client, url, headers, payload, timeout_ms).await?;
     let status = resp.status();
     if let Some(cb) = on_headers {
         cb(resp.headers());
@@ -738,14 +761,25 @@ pub async fn execute_stream_capture(
     Ok(resp)
 }
 
-async fn post_json(
+async fn post_payload(
     client: &reqwest::Client,
     url: &str,
     headers: reqwest::header::HeaderMap,
-    body: &serde_json::Value,
+    payload: RequestPayload<'_>,
     timeout_ms: i32,
 ) -> Result<reqwest::Response, UpstreamError> {
-    let mut req = client.post(url).headers(headers).json(body);
+    let has_content_type = headers.contains_key(reqwest::header::CONTENT_TYPE);
+    let mut req = client.post(url).headers(headers);
+    req = match payload {
+        RequestPayload::Json(body) => req.json(body),
+        RequestPayload::Raw(bytes) => {
+            let mut r = req;
+            if !has_content_type {
+                r = r.header(reqwest::header::CONTENT_TYPE, "application/json");
+            }
+            r.body(bytes.clone())
+        }
+    };
     if timeout_ms > 0 {
         req = req.timeout(Duration::from_millis(timeout_ms as u64));
     }
@@ -769,28 +803,40 @@ pub fn rewrite_sse_payload(data: &str, model: &str) -> String {
     }
     match serde_json::from_str::<serde_json::Value>(data) {
         Ok(mut v) => {
+            let mut changed = false;
             if let Some(obj) = v.as_object_mut() {
-                if obj.contains_key("model") {
-                    obj.insert(
-                        "model".to_string(),
-                        serde_json::Value::String(model.to_string()),
-                    );
+                if let Some(cur) = obj.get("model") {
+                    if cur.as_str() != Some(model) {
+                        obj.insert(
+                            "model".to_string(),
+                            serde_json::Value::String(model.to_string()),
+                        );
+                        changed = true;
+                    }
                 }
                 // 嵌套改写：Anthropic 事件 model 在 message 内、
                 // Responses 在 response 内——顶层够不到会泄漏上游模型名。
                 for key in ["message", "response"] {
                     if let Some(inner) = obj.get_mut(key).and_then(|m| m.as_object_mut()) {
-                        if inner.contains_key("model") {
-                            inner.insert(
-                                "model".to_string(),
-                                serde_json::Value::String(model.to_string()),
-                            );
+                        if let Some(cur) = inner.get("model") {
+                            if cur.as_str() != Some(model) {
+                                inner.insert(
+                                    "model".to_string(),
+                                    serde_json::Value::String(model.to_string()),
+                                );
+                                changed = true;
+                            }
                         }
                     }
                 }
             }
             let event = v.get("type").and_then(|t| t.as_str());
-            encode_typed_event_with_type(&v.to_string(), event)
+            if changed {
+                encode_typed_event_with_type(&v.to_string(), event)
+            } else {
+                // 上游回传模型名已与网关模型一致：直接用原始 data 重编码，避免整条 JSON 重新序列化。
+                encode_typed_event_with_type(data, event)
+            }
         }
         Err(_) => encode_typed_event(data),
     }
@@ -1356,6 +1402,7 @@ mod tests {
             password_plain: None,
             no_proxy: vec![],
             enabled: true,
+            derived: Default::default(),
         };
         let mut proxies = HashMap::new();
         proxies.insert(pid, std::sync::Arc::new(proxy));

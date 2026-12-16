@@ -193,7 +193,77 @@ fn pattern_matches_bytes(pat: &[u8], txt: &[u8]) -> bool {
     p == pat.len()
 }
 
-/// 匹配某模型的启用路由，按 (priority 升序, sort_order 升序) 排序返回。
+/// 预构建的路由索引：精确 pattern 走 O(1) 哈希查找，仅通配 pattern 需要逐条扫描。
+/// 在快照加载/路由刷新时构建一次，避免每请求遍历全部路由。
+#[derive(Debug, Clone, Default)]
+pub struct RouteIndex {
+    exact: HashMap<String, Vec<(usize, Arc<ModelRouteRow>)>>,
+    wildcard: Vec<(usize, Arc<ModelRouteRow>)>,
+}
+
+impl RouteIndex {
+    pub fn build(routes: &[Arc<ModelRouteRow>]) -> Self {
+        let mut exact: HashMap<String, Vec<(usize, Arc<ModelRouteRow>)>> = HashMap::new();
+        let mut wildcard = Vec::new();
+        for (order, r) in routes.iter().enumerate() {
+            if !r.enabled {
+                continue;
+            }
+            if r.model_pattern.contains('*') {
+                wildcard.push((order, r.clone()));
+            } else {
+                exact
+                    .entry(r.model_pattern.clone())
+                    .or_default()
+                    .push((order, r.clone()));
+            }
+        }
+        Self { exact, wildcard }
+    }
+
+    /// 枚举所有可能匹配给定模型的路由（精确 + 通配），附带原始快照顺序用于
+    /// 保持与全量稳定排序一致的同优先级/同 sort_order 相对顺序。
+    fn candidates<'a>(
+        &'a self,
+        model: &'a str,
+    ) -> impl Iterator<Item = (usize, &'a Arc<ModelRouteRow>)> + 'a {
+        let exact = self
+            .exact
+            .get(model)
+            .into_iter()
+            .flat_map(|v| v.iter().map(|(order, r)| (*order, r)));
+        let wildcard = self
+            .wildcard
+            .iter()
+            .filter(move |(_, r)| pattern_matches(&r.model_pattern, model))
+            .map(|(order, r)| (*order, r));
+        exact.chain(wildcard)
+    }
+}
+
+/// 基于快照路由索引匹配（请求热路径）：O(1) 取精确路由 + 扫描通配路由，
+/// 排序与同上游去重语义同 [`match_routes`]。
+pub fn match_routes_indexed(model: &str, index: &RouteIndex) -> Vec<Arc<ModelRouteRow>> {
+    let mut matched: Vec<(usize, Arc<ModelRouteRow>)> = index
+        .candidates(model)
+        .map(|(order, r)| (order, r.clone()))
+        .collect();
+    matched.sort_by(|a, b| {
+        a.1.priority
+            .cmp(&b.1.priority)
+            .then(a.1.sort_order.cmp(&b.1.sort_order))
+            .then(a.0.cmp(&b.0))
+    });
+    let mut seen_upstreams = std::collections::HashSet::new();
+    matched
+        .into_iter()
+        .filter(|(_, r)| seen_upstreams.insert(r.upstream_id))
+        .map(|(_, r)| r)
+        .collect()
+}
+
+/// 匹配某模型的启用路由，按 (priority 升序, sort_order 升序) 排序返回（测试参考实现）。
+#[cfg(test)]
 pub fn match_routes(model: &str, routes: &[Arc<ModelRouteRow>]) -> Vec<Arc<ModelRouteRow>> {
     let mut matched: Vec<Arc<ModelRouteRow>> = routes
         .iter()
@@ -658,6 +728,26 @@ mod tests {
         assert!(pattern_matches("x*", "xyz"));
         assert!(pattern_matches("*x", "zyx"));
         assert!(pattern_matches("*", "*"));
+    }
+
+    #[test]
+    fn match_routes_indexed_matches_reference() {
+        let routes: Vec<Arc<ModelRouteRow>> = vec![
+            route("exact-a", "gpt-4o", 10, 1, true, 0),
+            route("wild-a", "gpt-*", 10, 1, true, 1),
+            route("wild-b", "*", 20, 1, true, 0),
+            route("disabled", "gpt-4o", 5, 1, false, 0),
+            route("other", "claude-*", 10, 1, true, 0),
+        ];
+        let index = RouteIndex::build(&routes);
+        for model in ["gpt-4o", "gpt-4o-mini", "claude-3", "unknown"] {
+            let a: Vec<Uuid> = match_routes(model, &routes).iter().map(|r| r.id).collect();
+            let b: Vec<Uuid> = match_routes_indexed(model, &index)
+                .iter()
+                .map(|r| r.id)
+                .collect();
+            assert_eq!(a, b, "{model}");
+        }
     }
 
     #[test]

@@ -220,6 +220,8 @@ impl SettingsEngine {
             } else {
                 "file".to_string()
             };
+            let restart_required = restart_required
+                || crate::config::HOT_RESTART_REQUIRED_KEYS.contains(&key.as_str());
             items.push(SettingItem {
                 key,
                 value,
@@ -301,7 +303,8 @@ impl SettingsEngine {
                 )?;
             }
             let secret = key_is_secret(&key);
-            let restart = is_startup;
+            let restart =
+                is_startup || crate::config::HOT_RESTART_REQUIRED_KEYS.contains(&key.as_str());
             // 敏感键保存：要求落库前可加密（与上游 api_key 等语义一致）；
             // 若 NEXTAPI_SECRET_KEY 未配置则拒绝，避免 JWT secret 明文落库。
             if secret

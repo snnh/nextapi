@@ -560,6 +560,7 @@ mod tests {
             password_plain: Some("pass".into()),
             no_proxy: Vec::new(),
             enabled: true,
+            derived: Default::default(),
         };
         assert_eq!(row.proxy_url(), "http://user:pass@proxy.example.com:8080");
 
@@ -574,6 +575,7 @@ mod tests {
             password_plain: Some("p@ss:wo/rd#中文".into()),
             no_proxy: Vec::new(),
             enabled: true,
+            derived: Default::default(),
         };
         assert_eq!(
             row3.proxy_url(),
@@ -591,6 +593,7 @@ mod tests {
             password_plain: None,
             no_proxy: Vec::new(),
             enabled: true,
+            derived: Default::default(),
         };
         assert_eq!(row2.proxy_url(), "socks5://10.0.0.1:1080");
     }

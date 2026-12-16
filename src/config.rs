@@ -20,6 +20,18 @@ pub const RESTART_REQUIRED_KEYS: &[&str] = &[
     "database.max_connections",
 ];
 
+/// hot 键空间中实际仅在进程启动时读取/固化的键（保存后下次启动生效）。
+/// 这类键仍在 HotConfig 中（便于 YAML/UI 统一存储），但 settings API 需标记
+/// restart_required，避免 UI 误以为保存即生效。
+pub const HOT_RESTART_REQUIRED_KEYS: &[&str] = &[
+    "gateway.max_body_mb",
+    "gateway.log_async",
+    "gateway.log_queue_capacity",
+    "gateway.log_wal_dir",
+    "gateway.log_wal_file_max_mb",
+    "gateway.log_partition_days",
+];
+
 /// 启动类配置键 → 环境变量映射（env 仅启动时读取，UI 只读展示）。
 pub const STARTUP_ENV_MAP: &[(&str, &str)] = &[
     ("server.listen", "NEXTAPI_LISTEN"),

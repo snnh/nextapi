@@ -11,7 +11,8 @@
 //! - 失败边界：握手/首个事件前失败 → `Err`（网关可重试/故障转移，auto 模式回落 HTTP）；
 //!   首事件后失败 → SSE 带内 `error` 事件 + 断流（与 HTTP 流式错误边界一致）。
 //!
-//! 限制：v1 不走代理（上游绑定代理时由网关直接选择 HTTP 传输）。
+//! 限制：v1 不走代理（上游绑定代理时由网关直接选择 HTTP 传输）；
+//! 直连握手前经 netguard 校验目标并钉住解析地址（防 SSRF / DNS rebinding）。
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -19,9 +20,10 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use serde_json::Value;
+use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async_tls_with_config, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{client_async_tls_with_config, MaybeTlsStream, WebSocketStream};
 
 use super::{ByteStream, UpstreamError};
 
@@ -177,24 +179,99 @@ fn map_ws_error(err: tokio_tungstenite::tungstenite::Error) -> UpstreamError {
     }
 }
 
+/// 建立 WS 底层连接：仅允许 wss，先经 netguard 校验并钉住 DNS 解析结果，
+/// 再按请求原域名做 TLS SNI/证书校验（防止校验与建连之间的 DNS rebinding）。
+async fn connect_ws_pinned(req: &WsRequest) -> Result<Ws, UpstreamError> {
+    let url = reqwest::Url::parse(&req.url)
+        .map_err(|e| UpstreamError::Connect(format!("WS URL 非法: {e}")))?;
+    if url.scheme() != "wss" {
+        return Err(UpstreamError::Connect(format!(
+            "WS 仅支持 wss://（当前 {}）",
+            url.scheme()
+        )));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| UpstreamError::Connect("WS URL 缺少主机名".to_string()))?
+        .to_string();
+    let port = url.port_or_known_default().unwrap_or(443);
+    let mut https_url = url.clone();
+    https_url
+        .set_scheme("https")
+        .map_err(|_| UpstreamError::Connect("WS URL scheme 转换失败".to_string()))?;
+    let pinned = crate::netguard::check_outbound_url(https_url.as_str())
+        .await
+        .map_err(|e| UpstreamError::Connect(format!("WS 出站地址校验失败: {e}")))?;
+    let mut last_err: Option<UpstreamError> = None;
+    for ip in pinned {
+        let addr = std::net::SocketAddr::new(ip, port);
+        let mut request = req
+            .url
+            .as_str()
+            .into_client_request()
+            .map_err(|e| UpstreamError::Connect(format!("WS 请求构造失败: {e}")))?;
+        request
+            .headers_mut()
+            .extend(req.headers.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let socket = match TcpStream::connect(addr).await {
+            Ok(socket) => socket,
+            Err(e) => {
+                last_err = Some(UpstreamError::Connect(format!(
+                    "WS 连接 {host}({ip}):{port} 失败: {e}"
+                )));
+                continue;
+            }
+        };
+        let _ = socket.set_nodelay(true);
+        match client_async_tls_with_config(request, socket, None, None).await {
+            Ok((ws, _resp)) => return Ok(ws),
+            Err(e) => last_err = Some(map_ws_error(e)),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| UpstreamError::Connect("WS 无可用解析地址".to_string())))
+}
+
 /// 连接 + 发送 `response.create`（握手失败/发送失败 → Err）。
 async fn connect_and_send(req: &WsRequest) -> Result<Ws, UpstreamError> {
-    let mut request = req
-        .url
-        .as_str()
-        .into_client_request()
-        .map_err(|e| UpstreamError::Connect(format!("WS 请求构造失败: {e}")))?;
-    request
-        .headers_mut()
-        .extend(req.headers.iter().map(|(k, v)| (k.clone(), v.clone())));
-    let connect = connect_async_tls_with_config(request, None, false, None);
-    let (mut ws, _resp) = match req.connect_timeout {
-        Some(d) => tokio::time::timeout(d, connect)
-            .await
-            .map_err(|_| UpstreamError::Timeout)?,
-        None => connect.await,
-    }
-    .map_err(map_ws_error)?;
+    #[cfg(test)]
+    let mut ws = if req.url.starts_with("ws://127.0.0.1") {
+        // 仅单测本地回环服务使用明文 ws；生产路径一律走 connect_ws_pinned 的 wss 校验。
+        let mut request = req
+            .url
+            .as_str()
+            .into_client_request()
+            .map_err(|e| UpstreamError::Connect(format!("WS 请求构造失败: {e}")))?;
+        request
+            .headers_mut()
+            .extend(req.headers.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let connect = tokio_tungstenite::connect_async(request);
+        match req.connect_timeout {
+            Some(d) => tokio::time::timeout(d, connect)
+                .await
+                .map_err(|_| UpstreamError::Timeout)?,
+            None => connect.await,
+        }
+        .map_err(map_ws_error)?
+        .0
+    } else {
+        let connect = connect_ws_pinned(req);
+        match req.connect_timeout {
+            Some(d) => tokio::time::timeout(d, connect)
+                .await
+                .map_err(|_| UpstreamError::Timeout)?,
+            None => connect.await,
+        }?
+    };
+    #[cfg(not(test))]
+    let mut ws = {
+        let connect = connect_ws_pinned(req);
+        match req.connect_timeout {
+            Some(d) => tokio::time::timeout(d, connect)
+                .await
+                .map_err(|_| UpstreamError::Timeout)?,
+            None => connect.await,
+        }?
+    };
 
     // 兜底整形：保证载荷带 type=response.create（网关已整形时为幂等补齐）
     let body = prepare_ws_body(&req.body, chrono::Utc::now().timestamp_millis());

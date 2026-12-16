@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::crypto::Crypto;
 use crate::entities::{ApiKeyRow, ModelAliasRow, ModelRouteRow, ProxyRow, UpstreamRow};
+use crate::routing::RouteIndex;
 
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -22,6 +23,8 @@ pub struct Snapshot {
     /// name → id 索引
     pub upstream_ids: Arc<HashMap<String, Uuid>>,
     pub routes: Arc<Vec<Arc<ModelRouteRow>>>,
+    /// routes 的预构建匹配索引（精确 pattern 哈希 + 通配列表）
+    pub route_index: Arc<RouteIndex>,
     pub proxies: Arc<HashMap<Uuid, Arc<ProxyRow>>>,
     /// alias → ModelAliasRow（含禁用项；使用处自行判 enabled）
     pub aliases: Arc<HashMap<String, Arc<ModelAliasRow>>>,
@@ -99,6 +102,8 @@ impl EntityCache {
             snap.api_keys = Arc::new(api_keys);
             snap.upstreams = Arc::new(upstreams);
             snap.upstream_ids = Arc::new(upstream_ids);
+            snap.route_index = Arc::new(RouteIndex::build(&routes));
+            snap.route_index = Arc::new(RouteIndex::build(&routes));
             snap.routes = Arc::new(routes);
             snap.aliases = Arc::new(aliases);
             snap.proxies = Arc::new(proxies);
@@ -126,7 +131,11 @@ impl EntityCache {
     /// 仅刷新路由表。
     pub async fn reload_routes(&self, pool: &PgPool) -> anyhow::Result<()> {
         let routes = load_routes(pool).await?;
-        self.update_with(move |snap| snap.routes = Arc::new(routes));
+        let index = RouteIndex::build(&routes);
+        self.update_with(move |snap| {
+            snap.routes = Arc::new(routes);
+            snap.route_index = Arc::new(index);
+        });
         Ok(())
     }
 
@@ -138,10 +147,12 @@ impl EntityCache {
     ) -> anyhow::Result<()> {
         let ((upstreams, upstream_ids), routes) =
             tokio::try_join!(load_upstreams(pool, crypto), load_routes(pool))?;
+        let index = RouteIndex::build(&routes);
         self.update_with(move |snap| {
             snap.upstreams = Arc::new(upstreams);
             snap.upstream_ids = Arc::new(upstream_ids);
             snap.routes = Arc::new(routes);
+            snap.route_index = Arc::new(index);
         });
         Ok(())
     }
@@ -261,7 +272,9 @@ async fn load_proxies(
             password_plain,
             no_proxy: p.no_proxy,
             enabled: p.enabled,
-        };
+            derived: Default::default(),
+        }
+        .with_derived();
         out.insert(row.id, Arc::new(row));
     }
     Ok(out)

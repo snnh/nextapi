@@ -406,6 +406,13 @@ pub struct ModelRouteRow {
     pub updated_at: DateTime<Utc>,
 }
 
+/// 代理配置中每次选择连接池都会用到的派生数据（加载快照时计算一次）。
+#[derive(Debug, Clone, Default)]
+pub struct ProxyDerived {
+    pub url: String,
+    pub digest: String,
+}
+
 /// 代理配置（proxy_configs 表；密码解密后仅存内存快照）。
 #[derive(Debug, Clone, FromRow)]
 pub struct ProxyRow {
@@ -419,13 +426,12 @@ pub struct ProxyRow {
     pub password_plain: Option<String>,
     pub no_proxy: Vec<String>,
     pub enabled: bool,
+    #[sqlx(default)]
+    pub derived: std::sync::Arc<ProxyDerived>,
 }
 
 impl ProxyRow {
-    /// 生成代理 URL（http://user:pass@host:port / socks5://...）。
-    /// 用户名/密码做百分号编码（含 `@ : # /` 或非 ASCII 的凭据此前会拼出
-    /// 非法 URL，凭据静默失效甚至被截断）。
-    pub fn proxy_url(&self) -> String {
+    fn compute_proxy_url(&self) -> String {
         let scheme = match self.kind.as_str() {
             "socks5" => "socks5",
             "https" => "https",
@@ -442,6 +448,48 @@ impl ProxyRow {
             _ => format!("{scheme}://{host}:{port}"),
         }
     }
+
+    /// 加载/修改代理配置后重建 URL 与摘要缓存。
+    pub fn rebuild_derived(&mut self) {
+        let url = self.compute_proxy_url();
+        let digest = sha256_hex(url.as_bytes());
+        self.derived = std::sync::Arc::new(ProxyDerived { url, digest });
+    }
+
+    pub fn with_derived(mut self) -> Self {
+        self.rebuild_derived();
+        self
+    }
+
+    /// 生成代理 URL（http://user:pass@host:port / socks5://...）。
+    /// 用户名/密码做百分号编码（含 `@ : # /` 或非 ASCII 的凭据此前会拼出
+    /// 非法 URL，凭据静默失效甚至被截断）。
+    pub fn proxy_url(&self) -> String {
+        if !self.derived.url.is_empty() {
+            return self.derived.url.clone();
+        }
+        self.compute_proxy_url()
+    }
+
+    /// 连接池缓存键中的代理摘要（URL 变更会自动命中新池）。
+    pub fn cache_key(&self) -> String {
+        if !self.derived.digest.is_empty() {
+            return format!("proxy:{}:{}", self.id, self.derived.digest);
+        }
+        let digest = sha256_hex(self.compute_proxy_url().as_bytes());
+        format!("proxy:{}:{digest}", self.id)
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
 }
 
 /// RFC 3986 用户信息（userinfo）百分号编码：保留子集与已编码串原样保留。
