@@ -315,5 +315,34 @@ onMounted(() => {
     margin-top: 0;
     padding: var(--nx-space-1) 0 var(--nx-space-2);
   }
+  .models-page :deep(.page-head) {
+    margin-bottom: var(--nx-space-3);
+  }
+}
+
+@media (max-width: 599px) {
+  /* 手机：顶部导航/操作行收紧，操作按钮占满可用宽度，避免上半区过空 */
+  .models-page {
+    padding-top: var(--nx-space-2);
+  }
+  .models-page .models-nav {
+    margin: 0 0 var(--nx-space-2);
+    padding: 0;
+  }
+  .models-page :deep(.page-head) {
+    margin-bottom: var(--nx-space-2);
+  }
+  .models-page :deep(.page-head-actions) {
+    width: 100%;
+  }
+  .models-page :deep(.page-head-actions > .el-dropdown) {
+    flex: 1 1 auto;
+  }
+  .models-page :deep(.page-head-actions > .el-dropdown .el-button) {
+    width: 100%;
+  }
+  .models-page :deep(.page-head-actions > .el-button:only-child) {
+    width: 100%;
+  }
 }
 </style>

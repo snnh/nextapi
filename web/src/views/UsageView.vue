@@ -178,7 +178,7 @@ async function refreshAll() {
 @media (max-width: 839px) {
   /* 顶栏已给出页面名与页面说明；手机保留页头一行（自动刷新说明 + 刷新全部） */
   .usage-page :deep(.page-head) {
-    margin-bottom: var(--nx-space-3);
+    margin-bottom: var(--nx-space-2);
   }
   .usage-page :deep(.usage-head-actions) {
     width: 100%;
@@ -208,9 +208,18 @@ async function refreshAll() {
   .usage-page :deep(.section-head .hint) {
     display: none;
   }
-  /* 卡片内边距收紧：手机宽度下 16px 内边距过于奢侈 */
-  .usage-page :deep(.el-card__body) {
+  /* 卡片内边距收紧：手机宽度下 16px 内边距过于奢侈；筛选卡使用自己的紧凑内边距 */
+  .usage-page :deep(.el-card:not(.filter-card) .el-card__body) {
     padding: var(--nx-space-4);
+  }
+  .usage-page :deep(.filter-card) {
+    margin-bottom: var(--nx-space-3);
+  }
+}
+
+@media (max-width: 599px) {
+  .usage-page {
+    padding-top: var(--nx-space-2);
   }
 }
 

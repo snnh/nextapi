@@ -1292,11 +1292,13 @@ function closeRevealSecret() {
   }
   .table-head {
     align-items: stretch;
+    gap: var(--nx-space-2);
   }
   /* 搜索独占一行；状态、展示方式与刷新同排，刷新收成图标按钮 */
   .table-tools {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--nx-space-2);
     width: 100%;
   }
   .table-tools .search-input {
@@ -1304,6 +1306,16 @@ function closeRevealSecret() {
   }
   .status-filter {
     width: 100%;
+  }
+}
+
+@media (max-width: 599px) {
+  /* 手机卡片头收紧：减少上半区留白，让数据区更早出现 */
+  .section-body :deep(.el-card__header) {
+    padding: var(--nx-space-3) var(--nx-space-4);
+  }
+  .up-cards {
+    gap: var(--nx-space-2);
   }
 }
 .quota-summary {

@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="never" class="section-card filter-card usage-filter-bar">
-    <!-- 移动端：默认收起，只留预设、生效条件数与刷新 -->
-    <div v-if="isMobile" class="filter-mobile-bar">
+    <!-- 移动端：收起时只留摘要与筛选入口；展开后入口与收起并入首行，避免顶部重复占位 -->
+    <div v-if="isMobile && !open" class="filter-mobile-bar">
       <span class="filter-meta" :title="mobileSummary">{{ mobileSummary }}</span>
       <span class="spacer" />
       <el-button
@@ -17,8 +17,8 @@
     </div>
 
     <div v-show="!isMobile || open" id="usage-filter-panel">
-      <!-- 时间：预设 + 实际区间 -->
-      <div class="filter-row">
+      <!-- 时间：预设 + 实际区间；移动端展开时同一行放筛选操作（重置 / 收起） -->
+      <div class="filter-row filter-row-time">
         <el-select v-model="rangePreset" class="filter-preset" aria-label="时间范围" @change="applyPreset">
           <el-option label="今日" value="today" />
           <el-option label="近 7 天" value="7d" />
@@ -40,6 +40,16 @@
           end-placeholder="结束时间"
           clearable
         />
+        <div v-if="isMobile" class="filter-mobile-actions">
+          <el-button link :disabled="totalActiveCount === 0" @click="reset">重置</el-button>
+          <el-button
+            circle
+            :icon="ArrowUp"
+            aria-label="收起筛选"
+            title="收起筛选"
+            @click="open = false"
+          />
+        </div>
       </div>
 
       <!-- 主条件：模型 / 密钥 / 上游 -->
@@ -103,10 +113,6 @@
         </el-select>
       </div>
 
-      <div v-if="isMobile" class="filter-actions-mobile">
-        <el-button :disabled="totalActiveCount === 0" @click="reset">重置筛选</el-button>
-      </div>
-
       <!-- 一行口径注：自动刷新语义统一在页头 autoRefreshHint，段内专属项在各自段头说明 -->
       <p class="filter-hint">
         <el-icon><InfoFilled /></el-icon>
@@ -123,7 +129,7 @@
 <script setup lang="ts">
 // 用量页全局筛选条：用量统计与请求日志共用同一份条件，避免同一页面出现两套筛选。
 import { computed, onMounted, ref } from 'vue'
-import { ArrowDown, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { errMsg } from '@/api/http'
 import type { ApiKeyRow } from '@/api/types'
@@ -216,33 +222,33 @@ onMounted(() => {
   .filter-warning {
     margin-top: var(--nx-space-2);
   }
-  /* 收起时只是一行摘要 + 两个按钮，内边距再收紧一档 */
+  /* 卡片内边距收紧一档：手机首屏把空间留给数据 */
   .usage-filter-bar :deep(.el-card__body) {
     padding: var(--nx-space-2) var(--nx-space-3);
   }
-}
-
-/* 平板（600–839px）：操作行的排布与全局只在 ≤599px 生效的 .filter-actions-mobile
-   对齐，避免这一段断点区间裸奔；≤599px 交给全局配方，不在这里重复声明 */
-@media (min-width: 600px) and (max-width: 839px) {
-  .filter-actions-mobile {
-    display: flex;
-    justify-content: flex-end;
+  /* 首行：时间预设 + 重置 / 收起；自定义区间时日期选择独占下一行 */
+  .filter-row-time {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
     gap: var(--nx-space-2);
-    margin-top: var(--nx-space-3);
   }
-  .filter-actions-mobile .el-button {
-    margin-left: 0;
-  }
-}
-
-@media (max-width: 599px) {
-  /* 本页操作行只有一个「重置筛选」：全局两列栅格里让它独占整行 */
-  .filter-actions-mobile {
-    grid-template-columns: 1fr;
-  }
-  .filter-actions-mobile .el-button {
+  .filter-row-time > .filter-preset,
+  .filter-row-time > .filter-range {
     width: 100%;
+    max-width: none;
+  }
+  .filter-row-time > .filter-range {
+    grid-column: 1 / -1;
+  }
+  .filter-mobile-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nx-space-1);
+    justify-self: end;
+  }
+  .filter-mobile-actions .el-button {
+    margin-left: 0;
   }
 }
 </style>
