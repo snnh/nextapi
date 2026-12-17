@@ -11,6 +11,7 @@
   </p>
   <p>
     <a href="#功能">功能</a> ·
+    <a href="#截图">截图</a> ·
     <a href="#部署">部署</a> ·
     <a href="#调用方式">调用方式</a> ·
     <a href="#配置说明">配置说明</a> ·
@@ -28,28 +29,51 @@ NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+
 
 ## 截图
 
-页面数据均为随机生成的测试数据，字体采用OPPO Sans，点击可看原图。
+页面数据均为测试环境生成的示例数据；界面支持浅色 / 深色 / 跟随系统、6 套主题色与 4 档显示大小，点击可查看原图。
 
 **桌面端**
 
 <p align="center">
-  <a href="docs/screenshots/usage.png"><img src="docs/screenshots/usage.png" width="31%" alt="用量与日志"></a>
-  <a href="docs/screenshots/upstreams.png"><img src="docs/screenshots/upstreams.png" width="31%" alt="上游供应商"></a>
-  <a href="docs/screenshots/request-logs.png"><img src="docs/screenshots/request-logs.png" width="31%" alt="请求日志"></a>
+  <a href="docs/screenshots/usage.png"><img src="docs/screenshots/usage.png" width="31%" alt="用量与日志"><br><sub>用量与日志</sub></a>
+  <a href="docs/screenshots/request-logs.png"><img src="docs/screenshots/request-logs.png" width="31%" alt="请求日志"><br><sub>请求日志</sub></a>
+  <a href="docs/screenshots/keys.png"><img src="docs/screenshots/keys.png" width="31%" alt="密钥"><br><sub>密钥管理</sub></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/keys.png"><img src="docs/screenshots/keys.png" width="31%" alt="密钥"></a>
-  <a href="docs/screenshots/pricing.png"><img src="docs/screenshots/pricing.png" width="31%" alt="价格规则"></a>
-  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="31%" alt="系统设置"></a>
+  <a href="docs/screenshots/upstreams.png"><img src="docs/screenshots/upstreams.png" width="31%" alt="上游供应商"><br><sub>上游供应商</sub></a>
+  <a href="docs/screenshots/routes.png"><img src="docs/screenshots/routes.png" width="31%" alt="模型路由"><br><sub>模型路由</sub></a>
+  <a href="docs/screenshots/aliases.png"><img src="docs/screenshots/aliases.png" width="31%" alt="模型别名"><br><sub>模型别名</sub></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/pricing.png"><img src="docs/screenshots/pricing.png" width="31%" alt="价格管理"><br><sub>价格管理</sub></a>
+  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="31%" alt="运行参数"><br><sub>系统设置 · 运行参数</sub></a>
+  <a href="docs/screenshots/appearance.png"><img src="docs/screenshots/appearance.png" width="31%" alt="外观设置"><br><sub>系统设置 · 外观</sub></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/audit.png"><img src="docs/screenshots/audit.png" width="31%" alt="审计日志"><br><sub>系统设置 · 审计日志</sub></a>
+  <a href="docs/screenshots/update.png"><img src="docs/screenshots/update.png" width="31%" alt="更新检查"><br><sub>系统设置 · 更新检查</sub></a>
+  <a href="docs/screenshots/dark-usage.png"><img src="docs/screenshots/dark-usage.png" width="31%" alt="深色主题"><br><sub>深色主题示例（海蓝）</sub></a>
 </p>
 
 <details>
-<summary>查看移动端截图</summary>
+<summary>查看移动端截图（10 张）</summary>
 <br>
 <p align="center">
-  <a href="docs/screenshots/mobile-usage.png"><img src="docs/screenshots/mobile-usage.png" width="180" alt="移动端用量"></a>
-  <a href="docs/screenshots/mobile-models.png"><img src="docs/screenshots/mobile-models.png" width="180" alt="移动端模型接入"></a>
-  <a href="docs/screenshots/mobile-logs.png"><img src="docs/screenshots/mobile-logs.png" width="180" alt="移动端请求日志"></a>
+  <a href="docs/screenshots/mobile-usage.png"><img src="docs/screenshots/mobile-usage.png" width="180" alt="移动端用量"><br><sub>用量与日志</sub></a>
+  <a href="docs/screenshots/mobile-logs.png"><img src="docs/screenshots/mobile-logs.png" width="180" alt="移动端请求日志"><br><sub>请求日志</sub></a>
+  <a href="docs/screenshots/mobile-models.png"><img src="docs/screenshots/mobile-models.png" width="180" alt="移动端上游供应商"><br><sub>上游供应商</sub></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/mobile-routes.png"><img src="docs/screenshots/mobile-routes.png" width="180" alt="移动端模型路由"><br><sub>模型路由</sub></a>
+  <a href="docs/screenshots/mobile-aliases.png"><img src="docs/screenshots/mobile-aliases.png" width="180" alt="移动端模型别名"><br><sub>模型别名</sub></a>
+  <a href="docs/screenshots/mobile-pricing.png"><img src="docs/screenshots/mobile-pricing.png" width="180" alt="移动端价格管理"><br><sub>价格管理</sub></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/mobile-keys.png"><img src="docs/screenshots/mobile-keys.png" width="180" alt="移动端密钥"><br><sub>密钥管理</sub></a>
+  <a href="docs/screenshots/mobile-settings-home.png"><img src="docs/screenshots/mobile-settings-home.png" width="180" alt="移动端设置首页"><br><sub>设置首页</sub></a>
+  <a href="docs/screenshots/mobile-appearance.png"><img src="docs/screenshots/mobile-appearance.png" width="180" alt="移动端外观设置"><br><sub>外观设置</sub></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/mobile-settings-runtime.png"><img src="docs/screenshots/mobile-settings-runtime.png" width="180" alt="移动端运行参数"><br><sub>运行参数</sub></a>
 </p>
 </details>
 
@@ -64,6 +88,10 @@ NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+
 - **渠道接入**：内置 18 个供应商预设，含百炼、千帆、火山、智谱、Kimi、MiniMax（含 Token Plan）、OpenRouter 等；支持 Codex OAuth（粘贴 `~/.codex/auth.json`，过期自动刷新）；支持拉取上游模型列表自动生成路由。
 - **上游余额查询**：只读查看 DeepSeek、Kimi、OpenRouter、Zenmux、智谱 GLM、MiniMax Token Plan、OpenAI billing 兼容接口，以及阿里云百炼（含 Token Plan）、百度千帆（云账户余额，Token Plan 个人版额度无公开 API）、腾讯云 TokenHub（含 Token Plan）、火山方舟的余额/套餐，也支持自定义 HTTP 端点，详见 [`docs/upstream-balance.md`](./docs/upstream-balance.md)。
 - **日志与计价**：支持分时段、分上下文长度阶梯计价，CNY / USD 双币种（汇率可手动改或从 ECB / Frankfurter 拉取），价格表可导入导出 JSON / XML；日志按 30 天分区存 PostgreSQL，不自动删，空间不够时在后台手动删旧分区；日志「连续浏览」单次最多加载 500 条，更大范围请用 CSV 导出。
+
+**管理后台**
+- **外观设置**：支持浅色 / 深色 / 跟随系统，6 套主题色（品牌绿 / 海蓝 / 靛紫 / 琥珀 / 玫红 / 青碧）与 4 档显示大小（90% / 100% / 110% / 120%），另提供 3 档界面密度；偏好仅保存在当前浏览器，首屏防闪烁。
+- **响应式界面**：桌面侧栏 / 平板窄栏 / 手机底部导航；用量趋势与日志、模型接入四页签（上游 / 路由 / 别名 / 价格）、密钥与分组设置页均适配手机操作，支持深色模式与 reduced-motion。
 
 **安全与运维**
 - **Key 与限流**：网关 Key 按 SHA-256 存库，可单独限制 RPM、TPM、Token 和金额上限（TPM 为 60 秒近似滑窗：按 `max_tokens` 预占、实际 usage 回填）；后台登录支持防爆破限速、HttpOnly Cookie 和 TOTP 二次验证。
@@ -110,9 +138,9 @@ docker run -d --name nextapi --restart unless-stopped \
 
 ### 首次使用
 
-1. 登录后先在「系统设置」里修改初始密码。
-2. 到「上游」页添加供应商和 API Key（Codex 粘贴 `auth.json`）。
-3. 到「路由」页核对对外暴露的模型名映射。
+1. 登录后先在「系统设置」里修改初始密码，也可在「系统设置 → 外观」调整主题色与显示大小。
+2. 到「模型接入 → 上游供应商」添加供应商和 API Key（Codex 粘贴 `auth.json`）。
+3. 到「模型接入 → 模型路由」核对对外暴露的模型名映射，需要时在「别名」与「价格管理」补充。
 4. 到「密钥」页新建一个网关 Key，即可开始调用。
 
 ## 调用方式
