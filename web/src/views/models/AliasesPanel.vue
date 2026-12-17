@@ -219,24 +219,41 @@
         @submit.prevent
         @keyup.enter="onFormKeyEnter"
       >
+        <el-form-item label="实际模型" prop="model">
+          <el-select
+            v-model="dlg.form.model"
+            class="w-full"
+            filterable
+            allow-create
+            default-first-option
+            :loading="modelOptionsLoading"
+            aria-label="实际模型"
+            placeholder="选择要指向的模型"
+          >
+            <el-option v-for="m in modelSelectOptions" :key="m" :label="m" :value="m" />
+          </el-select>
+          <div class="hint w-full">
+            <template v-if="!modelOptionsLoading && !modelOptions.length">
+              暂无可用模型，请先在「模型路由」添加路由，或直接输入模型名。
+            </template>
+            <template v-else>先选择模型本身，再为它设置调用方使用的别名。</template>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :loading="modelOptionsLoading"
+              @click="loadModelOptions(true)"
+            >
+              刷新模型列表
+            </el-button>
+          </div>
+        </el-form-item>
         <el-form-item label="别名" prop="alias">
           <el-input
             v-model="dlg.form.alias"
             aria-label="别名"
             placeholder="调用方请求时使用的模型名，例如 fast-gpt"
           />
-        </el-form-item>
-        <el-form-item label="实际模型" prop="model">
-          <el-autocomplete
-            class="w-full"
-            v-model="dlg.form.model"
-            :fetch-suggestions="suggestModels"
-            aria-label="实际模型"
-            placeholder="选择要指向的模型，也可直接输入模型 ID"
-            clearable
-            @focus="loadModelOptions"
-          />
-          <div class="hint w-full">可从现有路由和别名中选择，也可以直接输入新模型 ID。</div>
         </el-form-item>
         <el-form-item label="启用">
           <el-switch v-model="dlg.form.enabled" />
@@ -258,7 +275,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { ArrowDown, Operation, Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { aliasApi, routeApi } from '@/api'
+import { aliasApi, routeApi, upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
 import { confirmDanger } from '@/utils/confirm'
 import ContextBar, { type ContextBarItem } from '@/components/common/ContextBar.vue'
@@ -307,8 +324,8 @@ const dlg = reactive({
 })
 
 const rules: FormRules = {
+  model: [{ required: true, message: '请选择实际模型', trigger: 'change' }],
   alias: [{ required: true, message: '请输入别名', trigger: 'blur' }],
-  model: [{ required: true, message: '请输入实际模型', trigger: 'blur' }],
 }
 
 // —— 搜索与客户端分页 ——
@@ -352,40 +369,71 @@ watch(
   },
 )
 
-// —— 实际模型建议：首次打开弹窗时按需拉取一次现成路由，不轮询、不常驻大对象 ——
+// —— 实际模型选项：首次打开弹窗时按需拉取；优先选择已有模型，避免手动拼写 ——
 const modelOptions = ref<string[]>([])
+const modelOptionsLoading = ref(false)
 let modelOptionsLoaded = false
+let modelOptionsSeq = 0
 
-async function loadModelOptions() {
-  if (modelOptionsLoaded) return
-  modelOptionsLoaded = true
-  try {
-    const routes = await routeApi.list()
-    const names = new Set<string>()
-    for (const r of routes) {
-      if (r.model_pattern && !r.model_pattern.includes('*')) names.add(r.model_pattern)
-      if (r.override_model?.trim()) names.add(r.override_model.trim())
-    }
-    for (const a of items.value) if (a.model) names.add(a.model)
-    modelOptions.value = [...names].sort((a, b) => a.localeCompare(b))
-  } catch {
-    // 建议不可用不影响手动输入；下次打开弹窗可重试
-    modelOptionsLoaded = false
+/** 下拉展示项：已有选项 + 当前表单值（编辑旧别名或上下文预填时保证可见） */
+const modelSelectOptions = computed<string[]>(() => {
+  const set = new Set(modelOptions.value)
+  const current = dlg.form.model.trim()
+  if (current) set.add(current)
+  return [...set].sort((a, b) => a.localeCompare(b))
+})
+
+/** 简单通配匹配（与后端路由规则一致：* 匹配任意字符） */
+function patternMatches(pattern: string, model: string): boolean {
+  if (!pattern.includes('*')) return pattern === model
+  const parts = pattern.split('*')
+  if (!model.startsWith(parts[0])) return false
+  let pos = parts[0].length
+  for (let i = 1; i < parts.length - 1; i++) {
+    const part = parts[i]
+    if (!part) continue
+    const next = model.indexOf(part, pos)
+    if (next < 0) return false
+    pos = next + part.length
   }
+  const tail = parts[parts.length - 1]
+  return model.endsWith(tail) && model.length - tail.length >= pos
 }
 
-function suggestModels(
-  query: string,
-  cb: (items: Array<{ value: string }>) => void,
-): void {
-  const q = query.trim().toLowerCase()
-  const pool = new Set<string>([...modelOptions.value, ...items.value.map((i) => i.model)])
-  cb(
-    [...pool]
-      .filter((m) => m && (!q || m.toLowerCase().includes(q)))
-      .slice(0, 20)
-      .map((value) => ({ value })),
-  )
+async function loadModelOptions(force = false) {
+  if (modelOptionsLoaded && !force) return
+  const seq = ++modelOptionsSeq
+  modelOptionsLoading.value = true
+  try {
+    const [routesRes, upstreamsRes] = await Promise.allSettled([routeApi.list(), upstreamApi.list()])
+    if (seq !== modelOptionsSeq) return
+    const names = new Set<string>()
+    for (const a of items.value) if (a.model) names.add(a.model)
+    if (dlg.form.model.trim()) names.add(dlg.form.model.trim())
+    const routes = routesRes.status === 'fulfilled' ? routesRes.value : []
+    const upstreams = upstreamsRes.status === 'fulfilled' ? upstreamsRes.value : []
+    const upstreamMap = new Map(upstreams.map((u) => [u.id, u]))
+    for (const r of routes) {
+      if (!r.model_pattern.includes('*')) {
+        // 非通配路由：对外模型名就是可直接指向的模型
+        names.add(r.model_pattern)
+        continue
+      }
+      // 通配路由：仅加入真正命中该通配的名称（覆盖模型名 / 上游缓存模型）
+      const override = r.override_model?.trim()
+      if (override && patternMatches(r.model_pattern, override)) names.add(override)
+      for (const m of upstreamMap.get(r.upstream_id)?.models_cache ?? []) {
+        if (m && patternMatches(r.model_pattern, m)) names.add(m)
+      }
+    }
+    modelOptions.value = [...names].sort((a, b) => a.localeCompare(b))
+    modelOptionsLoaded = true
+  } catch {
+    // 选项不可用不影响手动输入；下次打开弹窗可重试
+    modelOptionsLoaded = false
+  } finally {
+    if (seq === modelOptionsSeq) modelOptionsLoading.value = false
+  }
 }
 
 // —— 脏表单守卫：表单值变化需二次确认才关闭 ——

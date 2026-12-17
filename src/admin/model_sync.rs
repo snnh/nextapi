@@ -381,20 +381,29 @@ async fn list_models_live(
     #[derive(sqlx::FromRow)]
     struct RouteMark {
         model_pattern: String,
+        override_model: Option<String>,
         upstream_id: Uuid,
         managed_by: Option<String>,
     }
     let routes: Vec<RouteMark> = sqlx::query_as::<_, RouteMark>(
-        "SELECT model_pattern, upstream_id, managed_by FROM model_routes",
+        "SELECT model_pattern, override_model, upstream_id, managed_by FROM model_routes",
     )
     .fetch_all(&state.db)
     .await?;
-    // 同一 pattern 允许存在于多个上游（手动路由无唯一约束），因此按 pattern 保留全部目标，
-    // 判定时优先匹配当前上游，其次任意托管/手动项。
+    // 同一实际模型允许存在于多个上游（手动路由无唯一约束），因此按「上游实际模型名」
+    // （override_model 优先，否则 model_pattern）保留全部目标，判定时优先匹配当前上游，
+    // 其次任意托管/手动项。这样改名路由（对外名 ≠ 上游模型名）也能正确标注状态。
     let mut mark: std::collections::HashMap<String, Vec<(Uuid, Option<String>)>> =
         std::collections::HashMap::new();
     for r in routes {
-        mark.entry(r.model_pattern)
+        let key = r
+            .override_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(r.model_pattern.as_str())
+            .to_string();
+        mark.entry(key)
             .or_default()
             .push((r.upstream_id, r.managed_by));
     }

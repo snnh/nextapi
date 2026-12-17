@@ -1,27 +1,32 @@
 <template>
   <div class="page models-page">
     <!-- 一级页签：四个子页并排直达；窄屏不再经过「列表 → 详情」两步 -->
-    <nav class="models-tabs" role="tablist" aria-label="模型接入子页">
-      <button
-        v-for="(it, i) in navItems"
-        :id="`models-tab-${it.key}`"
-        :key="it.key"
-        type="button"
-        role="tab"
-        class="models-tab"
-        :class="{ 'is-active': it.key === activeTab }"
-        :aria-selected="it.key === activeTab"
-        :aria-controls="visited.has(it.key) ? `models-panel-${it.key}` : undefined"
-        :tabindex="it.key === activeTab ? 0 : -1"
-        :aria-label="it.badge && it.badgeTitle ? `${it.label}，${it.badgeTitle}` : undefined"
-        @click="onNavSelect(it.key)"
-        @keydown="onTabKeydown($event, i)"
-      >
-        <el-icon class="models-tab-icon" aria-hidden="true"><component :is="it.icon" /></el-icon>
-        <span class="models-tab-label">{{ it.label }}</span>
-        <span v-if="it.badge" class="models-tab-badge" :title="it.badgeTitle">{{ it.badge }}</span>
-      </button>
-    </nav>
+    <div class="models-nav">
+      <nav class="models-tabs" role="tablist" aria-label="模型接入子页">
+        <button
+          v-for="(it, i) in navItems"
+          :id="`models-tab-${it.key}`"
+          :key="it.key"
+          type="button"
+          role="tab"
+          class="models-tab"
+          :class="{ 'is-active': it.key === activeTab }"
+          :aria-selected="it.key === activeTab"
+          :aria-controls="visited.has(it.key) ? `models-panel-${it.key}` : undefined"
+          :tabindex="it.key === activeTab ? 0 : -1"
+          :aria-label="it.badge && it.badgeTitle ? `${it.label}，${it.badgeTitle}` : it.label"
+          @click="onNavSelect(it.key)"
+          @keydown="onTabKeydown($event, i)"
+        >
+          <el-icon class="models-tab-icon" aria-hidden="true"><component :is="it.icon" /></el-icon>
+          <span class="models-tab-label">
+            <span class="label-full">{{ it.label }}</span>
+            <span class="label-short" aria-hidden="true">{{ it.short }}</span>
+          </span>
+          <span v-if="it.badge" class="models-tab-badge" :title="it.badgeTitle">{{ it.badge }}</span>
+        </button>
+      </nav>
+    </div>
 
     <div class="models-content">
       <!-- 已访问过的子页才挂载（v-show 保留筛选与滚动状态）；四个面板按需异步加载 -->
@@ -130,6 +135,8 @@ type TabKey = (typeof TAB_KEYS)[number]
 interface ModelsTabItem {
   key: TabKey
   label: string
+  /** 手机窄屏使用的短标签（避免四等分后溢出） */
+  short: string
   icon: Component
   badge?: number
   badgeTitle?: string
@@ -141,18 +148,20 @@ const CONTEXT_KEYS = ['model', 'upstream', 'mode', 'sub', 'edit', 'new'] as cons
 const { routeDirty, unpriced } = useModelBadges()
 
 const navItems = computed<ModelsTabItem[]>(() => [
-  { key: 'upstreams', label: '上游供应商', icon: Connection },
+  { key: 'upstreams', label: '上游供应商', short: '上游', icon: Connection },
   {
     key: 'routes',
     label: '模型路由',
+    short: '路由',
     icon: Operation,
     badge: routeDirty.value > 0 ? routeDirty.value : undefined,
     badgeTitle: routeDirty.value > 0 ? `${routeDirty.value} 条路由改动未保存` : undefined,
   },
-  { key: 'aliases', label: '模型别名', icon: Switch },
+  { key: 'aliases', label: '模型别名', short: '别名', icon: Switch },
   {
     key: 'pricing',
     label: '价格管理',
+    short: '价格',
     icon: Coin,
     badge: unpriced.value > 0 ? unpriced.value : undefined,
     badgeTitle: unpriced.value > 0 ? `${unpriced.value} 个模型未定价` : undefined,
@@ -303,17 +312,24 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* 一级页签：轻量胶囊条，四个子页并排；不再额外占用左侧一列 */
+/* 一级页签：全宽分段导航，贴在内容区顶部；滚动时吸顶，避免悬浮卡片感 */
+.models-nav {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: calc(var(--nx-space-2) * -1) 0 var(--nx-space-2);
+  padding: var(--nx-space-2) 0;
+  background: var(--nx-canvas);
+}
 .models-tabs {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
-  margin-bottom: var(--nx-space-4);
-  padding: 5px;
+  width: 100%;
+  padding: 4px;
+  border: 1px solid var(--nx-border-subtle);
   border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  background: var(--nx-inset);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -322,10 +338,13 @@ onMounted(() => {
 }
 .models-tab {
   display: inline-flex;
+  flex: 1 1 0;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px;
+  justify-content: center;
+  gap: 8px;
+  min-width: max-content;
+  height: 38px;
+  padding: 0 16px;
   border: 0;
   border-radius: var(--nx-radius-md);
   background: transparent;
@@ -337,16 +356,18 @@ onMounted(() => {
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--nx-dur-fast) var(--nx-ease),
-    color var(--nx-dur-fast) var(--nx-ease);
+    color var(--nx-dur-fast) var(--nx-ease),
+    box-shadow var(--nx-dur-fast) var(--nx-ease);
 }
 .models-tab:hover {
   background: var(--nx-hover);
   color: var(--nx-text);
 }
 .models-tab.is-active {
-  background: var(--nx-accent-soft);
+  background: var(--nx-surface);
   color: var(--nx-accent);
   font-weight: 600;
+  box-shadow: var(--nx-shadow-card);
 }
 .models-tab:focus-visible {
   outline: 2px solid var(--nx-focus-ring);
@@ -354,6 +375,9 @@ onMounted(() => {
 }
 .models-tab-icon {
   font-size: 16px;
+}
+.label-short {
+  display: none;
 }
 .models-tab-badge {
   display: inline-flex;
@@ -397,21 +421,15 @@ onMounted(() => {
 }
 
 @media (max-width: 839px) {
-  .models-tabs {
-    display: flex;
-    width: 100%;
+  .models-nav {
+    margin-top: 0;
+    padding: var(--nx-space-1) 0 var(--nx-space-2);
   }
   .models-tab {
-    flex: 1 1 auto;
-    justify-content: center;
     height: 40px;
-    min-width: max-content;
-    padding: 0 8px;
-    gap: 4px;
+    padding: 0 10px;
+    gap: 6px;
     font-size: var(--nx-font-small);
-  }
-  .models-tab-icon {
-    display: none;
   }
   .models-tab-badge {
     min-width: 16px;
@@ -421,6 +439,21 @@ onMounted(() => {
   /* 页名与说明在顶栏，子页正文不再重复两行说明 */
   .models-page :deep(.page-desc) {
     display: none;
+  }
+}
+@media (max-width: 599px) {
+  .models-tab {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .models-tab-icon {
+    display: none;
+  }
+  .label-full {
+    display: none;
+  }
+  .label-short {
+    display: inline;
   }
 }
 </style>

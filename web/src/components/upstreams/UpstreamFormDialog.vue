@@ -547,6 +547,46 @@
 
         <el-form-item label="模型列表">
           <div class="models-block">
+            <!-- 已添加到本上游的模型：可直接移除（自动托管模型会同时加入排除名单） -->
+            <div v-if="configuredModels.length || routesError" class="configured-block">
+              <div class="configured-head">
+                <span class="configured-title">已配置的模型</span>
+                <span class="hint">{{ configuredModels.length }} 个</span>
+                <span class="spacer" />
+                <el-button link size="small" :loading="routesLoading" @click="loadUpstreamRoutes()">
+                  刷新
+                </el-button>
+              </div>
+              <div v-if="routesError" class="configured-error">
+                <span class="hint">已配置模型加载失败：{{ routesError }}</span>
+              </div>
+              <div v-else class="configured-list">
+                <div v-for="g in configuredModels" :key="g.model" class="configured-row">
+                  <div class="configured-main">
+                    <span class="mono model-name">{{ g.model }}</span>
+                    <el-tag v-if="g.autoCount" size="small" type="primary" effect="plain">自动</el-tag>
+                    <el-tag v-if="g.manualCount" size="small" type="success" effect="plain">手动</el-tag>
+                    <span v-if="g.otherPatterns.length" class="hint configured-alias">
+                      对外名：{{ g.otherPatterns.join('、') }}
+                    </span>
+                  </div>
+                  <el-button
+                    link
+                    type="danger"
+                    size="small"
+                    class="model-action"
+                    :loading="removingModel === g.model"
+                    :disabled="!!removingModel && removingModel !== g.model"
+                    @click="removeConfiguredModel(g)"
+                  >
+                    移除
+                  </el-button>
+                </div>
+              </div>
+              <div class="hint configured-hint">
+                手动路由会立即移除；自动托管模型会同时加入排除名单并删除路由，避免下次同步重新创建。
+              </div>
+            </div>
             <div class="models-toolbar">
               <el-button size="small" :loading="modelsLoading" @click="fetchModels">拉取模型列表</el-button>
               <el-input
@@ -595,6 +635,17 @@
                   title="复制模型名"
                   @click.stop="copyText(it.name, '已复制模型名')"
                 />
+                <el-button
+                  v-if="it.status === 'excluded'"
+                  link
+                  type="primary"
+                  size="small"
+                  class="model-action"
+                  :loading="restoringModel === it.name"
+                  @click="restoreExcludedModel(it.name)"
+                >
+                  恢复
+                </el-button>
                 <el-tag size="small" :type="MODEL_TAG[it.status]" effect="plain">{{ MODEL_STATUS[it.status] }}</el-tag>
               </div>
             </el-checkbox-group>
@@ -622,12 +673,12 @@
                   :loading="syncing"
                   @click="addSelected"
                 >
-                  为选中模型生成路由（{{ selectedModels.length }}）
+                  添加选中模型（{{ selectedModels.length }}）
                 </el-button>
               </template>
             </div>
             <div v-if="modelItems.length && !usingCache" class="hint models-instant-hint">
-              「生成路由 / 立即同步」会立即写入，不受底部「保存」影响；「保存」只提交上方表单配置。
+              「添加模型 / 立即同步」会立即写入，不受底部「保存」影响；「保存」只提交上方表单配置。
             </div>
             <el-alert
               v-if="syncReport"
@@ -639,7 +690,7 @@
             <!-- 手动输入模型 ID：无 /models 能力或拉取失败的渠道的兜底入口 -->
             <div class="manual-add">
               <div class="manual-add-head">
-                <span class="manual-add-title">手动输入模型 ID</span>
+                <span class="manual-add-title">手动添加模型 ID</span>
                 <span class="hint">拉取失败或上游没有模型列表接口时，可直接输入；支持用逗号、空格或换行批量粘贴</span>
               </div>
               <div class="manual-add-row">
@@ -664,7 +715,7 @@
                   {{ m }}
                 </el-tag>
                 <el-button size="small" type="primary" :loading="syncing" @click="submitManual">
-                  为以上模型生成路由（{{ manualPending.length }}）
+                  添加以上模型（{{ manualPending.length }}）
                 </el-button>
               </div>
             </div>
@@ -889,7 +940,7 @@ import {
   DEVIN_DEFAULT_SYSTEM_INFO,
   DEVIN_SYSTEM_INFO_VARS,
 } from '@/utils/consts'
-import { upstreamApi } from '@/api'
+import { routeApi, upstreamApi } from '@/api'
 import { errMsg } from '@/api/http'
 import type {
   BalanceAdapterId,
@@ -907,6 +958,8 @@ import type {
   UpstreamOut,
   UnifiedDomain,
   WorkspaceDomain,
+  RouteItem,
+  RouteOut,
 } from '@/api/types'
 import OverridesEditor from './OverridesEditor.vue'
 import ProtocolPriorityEditor from './ProtocolPriorityEditor.vue'
@@ -1193,6 +1246,177 @@ const modelStatusFilter = ref<'all' | 'new' | 'routed' | 'other'>('all')
 const manualInput = ref('')
 const manualPending = ref<string[]>([])
 
+/** 全部路由：用于列出/移除本上游已配置的模型（含改名路由的实际模型映射） */
+const allRoutes = ref<RouteOut[]>([])
+const routesLoading = ref(false)
+const routesError = ref('')
+const removingModel = ref('')
+const restoringModel = ref('')
+
+interface ConfiguredModel {
+  /** 上游实际模型名（override_model 优先，否则为 model_pattern） */
+  model: string
+  /** 该模型对应的全部对外模型名 */
+  patterns: string[]
+  /** 与上游实际模型名不同的对外名称 */
+  otherPatterns: string[]
+  routeCount: number
+  autoCount: number
+  manualCount: number
+}
+
+const configuredModels = computed<ConfiguredModel[]>(() => {
+  const byModel = new Map<string, RouteOut[]>()
+  for (const r of allRoutes.value) {
+    if (r.upstream_id !== editingId.value) continue
+    const model = r.override_model?.trim() || r.model_pattern.trim()
+    if (!model) continue
+    const list = byModel.get(model)
+    if (list) list.push(r)
+    else byModel.set(model, [r])
+  }
+  return [...byModel.entries()]
+    .map(([model, routes]) => {
+      const patterns = [...new Set(routes.map((r) => r.model_pattern))]
+      return {
+        model,
+        patterns,
+        otherPatterns: patterns.filter((p) => p !== model),
+        routeCount: routes.length,
+        autoCount: routes.filter((r) => r.managed_by === 'auto').length,
+        manualCount: routes.filter((r) => r.managed_by !== 'auto').length,
+      }
+    })
+    .sort((a, b) => a.model.localeCompare(b.model))
+})
+
+/** 拉取路由表，刷新「已配置的模型」列表（模型路由可能在其他子页被修改） */
+async function loadUpstreamRoutes(id = editingId.value) {
+  if (!id) {
+    allRoutes.value = []
+    routesError.value = ''
+    return
+  }
+  routesLoading.value = true
+  routesError.value = ''
+  try {
+    const all = await routeApi.list()
+    if (editingId.value !== id) return
+    allRoutes.value = all
+  } catch (e) {
+    if (editingId.value !== id) return
+    routesError.value = errMsg(e)
+  } finally {
+    routesLoading.value = false
+  }
+}
+
+/** 路由输出 → 批量替换请求项（保留 managed_by 等全部字段，只删除目标行） */
+function routeOutToItem(r: RouteOut): RouteItem {
+  return {
+    model_pattern: r.model_pattern,
+    upstream_id: r.upstream_id,
+    override_model: r.override_model,
+    priority: r.priority,
+    weight: r.weight,
+    enabled: r.enabled,
+    retries: r.retries,
+    retry_status_codes: [...r.retry_status_codes],
+    lock_upstream: r.lock_upstream,
+    sort_order: r.sort_order,
+    managed_by: r.managed_by,
+  }
+}
+
+/** 移除本上游已配置的模型（删除该模型在本上游的全部路由；自动托管/自动模式同步写入排除名单） */
+async function removeConfiguredModel(g: ConfiguredModel) {
+  if (removingModel.value) return
+  const needExclude = g.autoCount > 0 || form.model_sync === 'auto'
+  const aliasText = g.otherPatterns.length ? `（对外名：${g.otherPatterns.join('、')}）` : ''
+  const extra = needExclude ? '同时会加入排除名单，避免自动同步时重新创建。' : ''
+  try {
+    await ElMessageBox.confirm(
+      `将移除本上游的模型「${g.model}」${aliasText}及对应 ${g.routeCount} 条路由，该模型不再通过此上游提供服务。${extra}确定继续？`,
+      '移除模型',
+      { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  const wasDirty = dirty.isDirty()
+  removingModel.value = g.model
+  modelsError.value = ''
+  try {
+    if (needExclude && !form.model_exclude.includes(g.model)) {
+      const nextExclude = [...form.model_exclude, g.model]
+      await upstreamApi.update(editingId.value, {
+        name: form.name.trim(),
+        base_url: form.base_url.trim(),
+        model_sync: form.model_sync,
+        model_exclude: nextExclude,
+      })
+      form.model_exclude = nextExclude
+    }
+    const all = await routeApi.list()
+    const remaining = all.filter(
+      (r) =>
+        !(
+          r.upstream_id === editingId.value &&
+          (r.override_model?.trim() || r.model_pattern.trim()) === g.model
+        ),
+    )
+    if (remaining.length !== all.length) {
+      await routeApi.replaceAll(remaining.map(routeOutToItem))
+    }
+    // 仅同步了排除名单时清除脏标记；若操作前已有其它未保存修改则保持提示
+    if (!wasDirty) dirty.snapshot()
+    ElMessage.success(needExclude ? '已移除模型并加入排除名单' : '已移除模型')
+    await Promise.all([fetchModels(), loadUpstreamRoutes()])
+    emit('saved')
+  } catch (e) {
+    modelsError.value = errMsg(e)
+  } finally {
+    removingModel.value = ''
+  }
+}
+
+/** 把自动同步排除的模型放回可用列表；自动模式会立即同步生成托管路由 */
+async function restoreExcludedModel(name: string) {
+  if (restoringModel.value) return
+  try {
+    await ElMessageBox.confirm(
+      `将把「${name}」从排除名单移出${form.model_sync === 'auto' ? '并立即同步（重新创建托管路由）' : ''}。确定继续？`,
+      '恢复模型',
+      { type: 'info', confirmButtonText: '恢复', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  const wasDirty = dirty.isDirty()
+  restoringModel.value = name
+  modelsError.value = ''
+  try {
+    const nextExclude = form.model_exclude.filter((m) => m !== name)
+    await upstreamApi.update(editingId.value, {
+      name: form.name.trim(),
+      base_url: form.base_url.trim(),
+      model_sync: form.model_sync,
+      model_exclude: nextExclude,
+    })
+    form.model_exclude = nextExclude
+    if (form.model_sync === 'auto') {
+      syncReport.value = await upstreamApi.syncModels(editingId.value)
+    }
+    if (!wasDirty) dirty.snapshot()
+    await Promise.all([fetchModels(), loadUpstreamRoutes()])
+    emit('saved')
+  } catch (e) {
+    modelsError.value = errMsg(e)
+  } finally {
+    restoringModel.value = ''
+  }
+}
+
 /** 搜索 + 状态筛选后的展示列表 */
 const filteredItems = computed(() => {
   let list = modelItems.value
@@ -1286,7 +1510,7 @@ async function submitManual() {
   try {
     syncReport.value = await upstreamApi.addModelRoutes(editingId.value, [...manualPending.value])
     manualPending.value = []
-    await fetchModels()
+    await Promise.all([fetchModels(), loadUpstreamRoutes()])
     emit('saved')
   } catch (e) {
     modelsError.value = errMsg(e)
@@ -1367,7 +1591,7 @@ async function syncNow() {
       model_exclude: [...form.model_exclude],
     })
     syncReport.value = await upstreamApi.syncModels(editingId.value)
-    await fetchModels()
+    await Promise.all([fetchModels(), loadUpstreamRoutes()])
     emit('saved')
   } catch (e) {
     modelsError.value = errMsg(e)
@@ -1382,7 +1606,7 @@ async function addSelected() {
   modelsError.value = ''
   try {
     syncReport.value = await upstreamApi.addModelRoutes(editingId.value, selectedModels.value)
-    await fetchModels()
+    await Promise.all([fetchModels(), loadUpstreamRoutes()])
     emit('saved')
   } catch (e) {
     modelsError.value = errMsg(e)
@@ -1715,6 +1939,7 @@ function open(upstream?: UpstreamOut) {
     ? JSON.parse(JSON.stringify(upstream.extra))
     : {}
   resetModels(upstream)
+  void loadUpstreamRoutes(upstream?.id ?? '')
   // 模型区交互态与提示复位
   modelSearch.value = ''
   modelStatusFilter.value = 'all'
@@ -2183,6 +2408,63 @@ defineExpose({ open })
 }
 .models-instant-hint {
   margin-top: 6px;
+}
+.configured-block {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-subtle);
+}
+.configured-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.configured-title {
+  font-size: var(--nx-font-small);
+  font-weight: 600;
+  color: var(--nx-text);
+}
+.configured-head .spacer {
+  flex: 1;
+}
+.configured-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.configured-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 0;
+}
+.configured-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.configured-alias {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.configured-hint {
+  margin-top: 6px;
+}
+.configured-error {
+  padding: 2px 0;
+}
+.model-action {
+  flex: none;
+  margin-left: 0;
 }
 .model-copy {
   flex-shrink: 0;

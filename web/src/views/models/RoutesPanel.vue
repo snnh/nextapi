@@ -546,18 +546,9 @@
           <div class="form-section-head">
             <div>
               <h3>基础</h3>
-              <p>对外模型名与要转发到的上游</p>
+              <p>先选择上游与上游模型，再决定对外模型名</p>
             </div>
           </div>
-
-          <el-form-item label="模型名 / 通配" prop="model_pattern">
-            <el-input
-              v-model="form.model_pattern"
-              placeholder="支持 * 通配，例如 gpt-4*"
-              clearable
-            />
-            <div class="form-hint">可填写完整模型名，也可用 * 匹配一组模型。</div>
-          </el-form-item>
 
           <el-form-item label="上游" prop="upstream_id">
             <el-select
@@ -565,6 +556,7 @@
               v-model="form.upstream_id"
               filterable
               placeholder="请选择上游"
+              @change="onUpstreamChange"
             >
               <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
             </el-select>
@@ -576,13 +568,55 @@
             </div>
           </el-form-item>
 
-          <el-form-item label="上游模型名（可选）" prop="override_model">
+          <el-form-item label="上游模型" prop="source_model">
+            <el-select
+              v-model="form.source_model"
+              class="w-full"
+              filterable
+              allow-create
+              default-first-option
+              :disabled="!form.upstream_id"
+              :loading="modelsLoading"
+              :placeholder="sourceModelPlaceholder"
+              no-data-text="暂无模型列表，可点下方「刷新模型列表」或直接输入"
+              @change="onSourceModelChange"
+            >
+              <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
+            </el-select>
+            <div class="form-hint">
+              先选择上游提供的模型；列表来自上游缓存与已有路由。
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="modelsLoading"
+                :disabled="!form.upstream_id"
+                @click="refreshUpstreamModels()"
+              >
+                刷新模型列表
+              </el-button>
+            </div>
+            <div v-if="modelsError" class="form-hint form-hint-error">
+              拉取上游模型失败：{{ modelsError }}（仍可手动输入模型名）
+            </div>
+          </el-form-item>
+
+          <el-form-item label="对外模型名" prop="model_pattern">
             <el-input
-              v-model="form.override_model"
-              placeholder="留空则使用请求中的模型名"
+              v-model="form.model_pattern"
+              placeholder="调用方使用的模型名，默认与上游模型相同"
               clearable
+              @input="onPatternInput"
             />
-            <div class="form-hint">需要把对外模型名映射为上游真实模型名时填写。</div>
+            <div class="form-hint">
+              <template v-if="renamePreview">
+                调用方请求 <span class="mono">{{ form.model_pattern.trim() || '…' }}</span>
+                → 上游 <span class="mono">{{ form.source_model.trim() }}</span>（自动写入上游模型覆盖）
+              </template>
+              <template v-else>
+                与上游模型同名时直接转发；需要改名时修改这里，会自动把所选上游模型写入上游模型覆盖。
+              </template>
+            </div>
           </el-form-item>
         </section>
 
@@ -1171,9 +1205,11 @@ const dialogIndex = ref(-1)
 const isEdit = ref(false)
 
 interface FormState {
+  /** 对外模型名（调用方请求时使用的名称；可与上游模型不同） */
   model_pattern: string
   upstream_id: string
-  override_model: string
+  /** 上游模型（实际模型名；保存时若与对外模型名不同则写入 override_model） */
+  source_model: string
   priority: number
   weight: number
   enabled: boolean
@@ -1187,7 +1223,7 @@ function defaultForm(): FormState {
   return {
     model_pattern: '',
     upstream_id: '',
-    override_model: '',
+    source_model: '',
     priority: 10,
     weight: 1,
     enabled: true,
@@ -1202,8 +1238,9 @@ const form = reactive<FormState>(defaultForm())
 const formRef = ref<FormInstance>()
 
 const rules: FormRules = {
-  model_pattern: [{ required: true, message: '请输入模型名或通配模式', trigger: 'blur' }],
   upstream_id: [{ required: true, message: '请选择上游', trigger: 'change' }],
+  source_model: [{ required: true, message: '请选择上游模型', trigger: 'change' }],
+  model_pattern: [{ required: true, message: '请输入对外模型名', trigger: 'blur' }],
   weight: [
     {
       validator: (_r, v: number, cb) => {
@@ -1307,8 +1344,90 @@ async function loadData() {
 
 onMounted(loadData)
 
+// —— 上游模型选项：先选模型本身，再决定对外模型名 ——
+const fetchedModels = ref<{ upstreamId: string; names: string[] }>({ upstreamId: '', names: [] })
+let modelsFetchSeq = 0
+const modelsLoading = ref(false)
+const modelsError = ref('')
+/** 对外模型名是否被用户手动改过；未改过时选择上游模型会自动同步对外名 */
+const patternTouched = ref(false)
+
+const selectedUpstream = computed(() => upstreams.value.find((u) => u.id === form.upstream_id))
+
+const modelOptions = computed<string[]>(() => {
+  const set = new Set<string>()
+  const id = form.upstream_id
+  if (id) {
+    for (const m of selectedUpstream.value?.models_cache ?? []) if (m) set.add(m)
+    for (const r of drafts.value) {
+      if (r.upstream_id !== id) continue
+      const m = r.override_model?.trim() || r.model_pattern.trim()
+      if (m) set.add(m)
+    }
+    if (fetchedModels.value.upstreamId === id) {
+      for (const m of fetchedModels.value.names) if (m) set.add(m)
+    }
+  }
+  const current = form.source_model.trim()
+  if (current) set.add(current)
+  return [...set].sort((a, b) => a.localeCompare(b))
+})
+
+const sourceModelPlaceholder = computed(() => {
+  if (!form.upstream_id) return '请先选择上游'
+  if (modelsLoading.value) return '正在拉取模型列表…'
+  return modelOptions.value.length ? '选择上游模型' : '暂无模型列表，可刷新或直接输入'
+})
+
+const renamePreview = computed(() => {
+  const pattern = form.model_pattern.trim()
+  const source = form.source_model.trim()
+  return !!pattern && !!source && pattern !== source
+})
+
+async function refreshUpstreamModels(id = form.upstream_id) {
+  if (!id) return
+  const seq = ++modelsFetchSeq
+  modelsLoading.value = true
+  modelsError.value = ''
+  try {
+    const resp = await upstreamApi.fetchModels(id)
+    if (seq !== modelsFetchSeq) return
+    fetchedModels.value = { upstreamId: id, names: resp.items.map((i) => i.name) }
+  } catch (e) {
+    if (seq !== modelsFetchSeq) return
+    modelsError.value = errMsg(e)
+  } finally {
+    if (seq === modelsFetchSeq) modelsLoading.value = false
+  }
+}
+
+function onUpstreamChange(id: string) {
+  modelsError.value = ''
+  modelsFetchSeq++
+  modelsLoading.value = false
+  if (!id) return
+  const up = upstreams.value.find((u) => u.id === id)
+  const hasCached = !!up?.models_cache?.length
+  const hasDraft = drafts.value.some(
+    (r) => r.upstream_id === id && (r.override_model?.trim() || r.model_pattern.trim()),
+  )
+  if (fetchedModels.value.upstreamId !== id) fetchedModels.value = { upstreamId: '', names: [] }
+  if (!hasCached && !hasDraft) void refreshUpstreamModels(id)
+}
+
+function onSourceModelChange(val: string) {
+  if (!patternTouched.value || !form.model_pattern.trim()) {
+    form.model_pattern = val
+    patternTouched.value = false
+  }
+}
+
+function onPatternInput() {
+  patternTouched.value = true
+}
+
 // —— 弹窗打开 / 回填 ——
-/** 打开新增弹窗；prefill 用于预填（如从模型详情带入模型名），预填后再记脏检查基线 */
 /** 从当前联动上下文预填新增路由：带上模型名与上游，少填两个字段 */
 function openCreateFromContext() {
   const prefill: Partial<FormState> = {}
@@ -1322,9 +1441,14 @@ function openCreateFromContext() {
 function openCreate(prefill?: Partial<FormState>) {
   isEdit.value = false
   dialogIndex.value = -1
-  Object.assign(form, defaultForm(), prefill ?? {})
+  const base = { ...defaultForm(), ...(prefill ?? {}) }
+  // 从模型上下文带入名称时默认「上游模型 = 对外模型」，用户可直接改上游模型或对外名
+  if (!base.source_model && base.model_pattern) base.source_model = base.model_pattern
+  Object.assign(form, base)
+  patternTouched.value = !!base.model_pattern
   dirtyGuard.snapshot()
   dialogVisible.value = true
+  if (form.upstream_id) onUpstreamChange(form.upstream_id)
 }
 
 function openEdit(index: number) {
@@ -1335,7 +1459,7 @@ function openEdit(index: number) {
   Object.assign(form, {
     model_pattern: row.model_pattern,
     upstream_id: row.upstream_id,
-    override_model: row.override_model ?? '',
+    source_model: row.override_model?.trim() || row.model_pattern,
     priority: row.priority ?? 10,
     weight: row.weight ?? 1,
     enabled: row.enabled ?? true,
@@ -1344,8 +1468,11 @@ function openEdit(index: number) {
     lock_upstream: row.lock_upstream ?? false,
     sort_order: row.sort_order ?? 0,
   })
+  // 编辑已有路由时不自动改对外名，避免换上游模型时误改对外名称
+  patternTouched.value = true
   dirtyGuard.snapshot()
   dialogVisible.value = true
+  if (form.upstream_id) onUpstreamChange(form.upstream_id)
 }
 
 function codesToText(codes?: number[] | null): string {
@@ -1387,10 +1514,13 @@ function upstreamNameOf(id: string): string {
 }
 
 function formToFields(f: FormState): RouteItem {
+  const pattern = f.model_pattern.trim()
+  const source = f.source_model.trim()
   return {
-    model_pattern: f.model_pattern.trim(),
+    model_pattern: pattern,
     upstream_id: f.upstream_id,
-    override_model: f.override_model.trim() || null,
+    // 对外名与上游模型不同时写入覆盖；相同则直接透传请求中的模型名
+    override_model: source && source !== pattern ? source : null,
     priority: f.priority,
     weight: f.weight,
     enabled: f.enabled,
@@ -1972,6 +2102,9 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   line-height: 1.5;
+}
+.form-hint-error {
+  color: var(--nx-danger);
 }
 .form-grid {
   display: grid;
