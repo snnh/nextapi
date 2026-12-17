@@ -34,46 +34,46 @@ NextAPI 是一个面向个人自用的 LLM 网关。后端使用 Rust（axum）+
 **桌面端**
 
 <p align="center">
-  <a href="docs/screenshots/usage.png"><img src="docs/screenshots/usage.png" width="31%" alt="用量与日志"><br><sub>用量与日志</sub></a>
-  <a href="docs/screenshots/request-logs.png"><img src="docs/screenshots/request-logs.png" width="31%" alt="请求日志"><br><sub>请求日志</sub></a>
-  <a href="docs/screenshots/keys.png"><img src="docs/screenshots/keys.png" width="31%" alt="密钥"><br><sub>密钥管理</sub></a>
+  <a href="docs/screenshots/usage.png"><img src="docs/screenshots/usage.png" width="31%" alt="用量与日志"></a>
+  <a href="docs/screenshots/request-logs.png"><img src="docs/screenshots/request-logs.png" width="31%" alt="请求日志"></a>
+  <a href="docs/screenshots/keys.png"><img src="docs/screenshots/keys.png" width="31%" alt="密钥"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/upstreams.png"><img src="docs/screenshots/upstreams.png" width="31%" alt="上游供应商"><br><sub>上游供应商</sub></a>
-  <a href="docs/screenshots/routes.png"><img src="docs/screenshots/routes.png" width="31%" alt="模型路由"><br><sub>模型路由</sub></a>
-  <a href="docs/screenshots/aliases.png"><img src="docs/screenshots/aliases.png" width="31%" alt="模型别名"><br><sub>模型别名</sub></a>
+  <a href="docs/screenshots/upstreams.png"><img src="docs/screenshots/upstreams.png" width="31%" alt="上游供应商"></a>
+  <a href="docs/screenshots/routes.png"><img src="docs/screenshots/routes.png" width="31%" alt="模型路由"></a>
+  <a href="docs/screenshots/aliases.png"><img src="docs/screenshots/aliases.png" width="31%" alt="模型别名"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/pricing.png"><img src="docs/screenshots/pricing.png" width="31%" alt="价格管理"><br><sub>价格管理</sub></a>
-  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="31%" alt="运行参数"><br><sub>系统设置 · 运行参数</sub></a>
-  <a href="docs/screenshots/appearance.png"><img src="docs/screenshots/appearance.png" width="31%" alt="外观设置"><br><sub>系统设置 · 外观</sub></a>
+  <a href="docs/screenshots/pricing.png"><img src="docs/screenshots/pricing.png" width="31%" alt="价格管理"></a>
+  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="31%" alt="运行参数"></a>
+  <a href="docs/screenshots/appearance.png"><img src="docs/screenshots/appearance.png" width="31%" alt="外观设置"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/audit.png"><img src="docs/screenshots/audit.png" width="31%" alt="审计日志"><br><sub>系统设置 · 审计日志</sub></a>
-  <a href="docs/screenshots/update.png"><img src="docs/screenshots/update.png" width="31%" alt="更新检查"><br><sub>系统设置 · 更新检查</sub></a>
-  <a href="docs/screenshots/dark-usage.png"><img src="docs/screenshots/dark-usage.png" width="31%" alt="深色主题"><br><sub>深色主题示例（海蓝）</sub></a>
+  <a href="docs/screenshots/audit.png"><img src="docs/screenshots/audit.png" width="31%" alt="审计日志"></a>
+  <a href="docs/screenshots/update.png"><img src="docs/screenshots/update.png" width="31%" alt="更新检查"></a>
+  <a href="docs/screenshots/dark-usage.png"><img src="docs/screenshots/dark-usage.png" width="31%" alt="深色主题"></a>
 </p>
 
 <details>
 <summary>查看移动端截图（10 张）</summary>
 <br>
 <p align="center">
-  <a href="docs/screenshots/mobile-usage.png"><img src="docs/screenshots/mobile-usage.png" width="180" alt="移动端用量"><br><sub>用量与日志</sub></a>
-  <a href="docs/screenshots/mobile-logs.png"><img src="docs/screenshots/mobile-logs.png" width="180" alt="移动端请求日志"><br><sub>请求日志</sub></a>
-  <a href="docs/screenshots/mobile-models.png"><img src="docs/screenshots/mobile-models.png" width="180" alt="移动端上游供应商"><br><sub>上游供应商</sub></a>
+  <a href="docs/screenshots/mobile-usage.png"><img src="docs/screenshots/mobile-usage.png" width="180" alt="移动端用量"></a>
+  <a href="docs/screenshots/mobile-logs.png"><img src="docs/screenshots/mobile-logs.png" width="180" alt="移动端请求日志"></a>
+  <a href="docs/screenshots/mobile-models.png"><img src="docs/screenshots/mobile-models.png" width="180" alt="移动端上游供应商"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/mobile-routes.png"><img src="docs/screenshots/mobile-routes.png" width="180" alt="移动端模型路由"><br><sub>模型路由</sub></a>
-  <a href="docs/screenshots/mobile-aliases.png"><img src="docs/screenshots/mobile-aliases.png" width="180" alt="移动端模型别名"><br><sub>模型别名</sub></a>
-  <a href="docs/screenshots/mobile-pricing.png"><img src="docs/screenshots/mobile-pricing.png" width="180" alt="移动端价格管理"><br><sub>价格管理</sub></a>
+  <a href="docs/screenshots/mobile-routes.png"><img src="docs/screenshots/mobile-routes.png" width="180" alt="移动端模型路由"></a>
+  <a href="docs/screenshots/mobile-aliases.png"><img src="docs/screenshots/mobile-aliases.png" width="180" alt="移动端模型别名"></a>
+  <a href="docs/screenshots/mobile-pricing.png"><img src="docs/screenshots/mobile-pricing.png" width="180" alt="移动端价格管理"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/mobile-keys.png"><img src="docs/screenshots/mobile-keys.png" width="180" alt="移动端密钥"><br><sub>密钥管理</sub></a>
-  <a href="docs/screenshots/mobile-settings-home.png"><img src="docs/screenshots/mobile-settings-home.png" width="180" alt="移动端设置首页"><br><sub>设置首页</sub></a>
-  <a href="docs/screenshots/mobile-appearance.png"><img src="docs/screenshots/mobile-appearance.png" width="180" alt="移动端外观设置"><br><sub>外观设置</sub></a>
+  <a href="docs/screenshots/mobile-keys.png"><img src="docs/screenshots/mobile-keys.png" width="180" alt="移动端密钥"></a>
+  <a href="docs/screenshots/mobile-settings-home.png"><img src="docs/screenshots/mobile-settings-home.png" width="180" alt="移动端设置首页"></a>
+  <a href="docs/screenshots/mobile-appearance.png"><img src="docs/screenshots/mobile-appearance.png" width="180" alt="移动端外观设置"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/mobile-settings-runtime.png"><img src="docs/screenshots/mobile-settings-runtime.png" width="180" alt="移动端运行参数"><br><sub>运行参数</sub></a>
+  <a href="docs/screenshots/mobile-settings-runtime.png"><img src="docs/screenshots/mobile-settings-runtime.png" width="180" alt="移动端运行参数"></a>
 </p>
 </details>
 
