@@ -226,6 +226,7 @@
             filterable
             allow-create
             default-first-option
+            clearable
             :loading="modelOptionsLoading"
             aria-label="实际模型"
             placeholder="选择要指向的模型"
@@ -233,19 +234,42 @@
             <el-option v-for="m in modelSelectOptions" :key="m" :label="m" :value="m" />
           </el-select>
           <div class="hint w-full">
-            <template v-if="!modelOptionsLoading && !modelOptions.length">
-              暂无可用模型，请先在「模型路由」添加路由，或直接输入模型名。
+            <template v-if="modelOptionsError">
+              模型列表加载失败：{{ modelOptionsError }}，仍可直接输入模型名。
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="modelOptionsLoading"
+                @click="loadModelOptions(true)"
+              >
+                重试
+              </el-button>
             </template>
-            <template v-else>先选择模型本身，再为它设置调用方使用的别名。</template>
-            <el-button
-              link
-              type="primary"
-              size="small"
-              :loading="modelOptionsLoading"
-              @click="loadModelOptions(true)"
-            >
-              刷新模型列表
-            </el-button>
+            <template v-else-if="!modelOptionsLoading && !modelOptions.length">
+              暂无可用模型，请先在「模型路由」添加路由，或直接输入模型名。
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="modelOptionsLoading"
+                @click="loadModelOptions(true)"
+              >
+                刷新模型列表
+              </el-button>
+            </template>
+            <template v-else>
+              先选择模型本身，再为它设置调用方使用的别名。
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="modelOptionsLoading"
+                @click="loadModelOptions(true)"
+              >
+                刷新模型列表
+              </el-button>
+            </template>
           </div>
         </el-form-item>
         <el-form-item label="别名" prop="alias">
@@ -371,6 +395,7 @@ watch(
 
 // —— 实际模型选项：首次打开弹窗时按需拉取；优先选择已有模型，避免手动拼写 ——
 const modelOptions = ref<string[]>([])
+const modelOptionsError = ref('')
 const modelOptionsLoading = ref(false)
 let modelOptionsLoaded = false
 let modelOptionsSeq = 0
@@ -404,14 +429,26 @@ async function loadModelOptions(force = false) {
   if (modelOptionsLoaded && !force) return
   const seq = ++modelOptionsSeq
   modelOptionsLoading.value = true
+  modelOptionsError.value = ''
   try {
     const [routesRes, upstreamsRes] = await Promise.allSettled([routeApi.list(), upstreamApi.list()])
     if (seq !== modelOptionsSeq) return
+    // allSettled 不会 reject：必须显式检查失败分支，避免把拉取失败误当成「没有模型」
+    if (routesRes.status === 'rejected') {
+      modelOptionsError.value = errMsg(routesRes.reason)
+      modelOptionsLoaded = false
+      return
+    }
+    if (upstreamsRes.status === 'rejected') {
+      modelOptionsError.value = errMsg(upstreamsRes.reason)
+      modelOptionsLoaded = false
+      return
+    }
     const names = new Set<string>()
     for (const a of items.value) if (a.model) names.add(a.model)
     if (dlg.form.model.trim()) names.add(dlg.form.model.trim())
-    const routes = routesRes.status === 'fulfilled' ? routesRes.value : []
-    const upstreams = upstreamsRes.status === 'fulfilled' ? upstreamsRes.value : []
+    const routes = routesRes.value
+    const upstreams = upstreamsRes.value
     const upstreamMap = new Map(upstreams.map((u) => [u.id, u]))
     for (const r of routes) {
       if (!r.model_pattern.includes('*')) {
@@ -428,8 +465,9 @@ async function loadModelOptions(force = false) {
     }
     modelOptions.value = [...names].sort((a, b) => a.localeCompare(b))
     modelOptionsLoaded = true
-  } catch {
+  } catch (e) {
     // 选项不可用不影响手动输入；下次打开弹窗可重试
+    modelOptionsError.value = errMsg(e)
     modelOptionsLoaded = false
   } finally {
     if (seq === modelOptionsSeq) modelOptionsLoading.value = false
@@ -517,12 +555,12 @@ function onCancel() {
   })
 }
 
-/** 表单内按 Enter 保存；排除下拉/自动补全选择与 textarea 换行等输入场景 */
+/** 表单内按 Enter 保存；排除下拉选择与 textarea 换行等输入场景 */
 function onFormKeyEnter(e: KeyboardEvent) {
   const target = e.target as HTMLElement | null
   if (!target) return
-  // 自动补全下拉打开时回车用于选中候选，不应直接提交
-  if (target.closest('.el-select, .el-autocomplete, .el-autocomplete-suggestion')) return
+  // 下拉打开时回车用于选中/创建候选项，不应直接提交
+  if (target.closest('.el-select')) return
   if (target.tagName === 'TEXTAREA') return
   save()
 }

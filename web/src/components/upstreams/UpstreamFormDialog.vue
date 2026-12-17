@@ -548,7 +548,7 @@
         <el-form-item label="模型列表">
           <div class="models-block">
             <!-- 已添加到本上游的模型：可直接移除（自动托管模型会同时加入排除名单） -->
-            <div v-if="configuredModels.length || routesError" class="configured-block">
+            <div v-if="configuredModels.length || routesError || configuredError" class="configured-block">
               <div class="configured-head">
                 <span class="configured-title">已配置的模型</span>
                 <span class="hint">{{ configuredModels.length }} 个</span>
@@ -559,6 +559,9 @@
               </div>
               <div v-if="routesError" class="configured-error">
                 <span class="hint">已配置模型加载失败：{{ routesError }}</span>
+              </div>
+              <div v-else-if="configuredError" class="configured-error">
+                <span class="hint">操作失败：{{ configuredError }}</span>
               </div>
               <div v-else class="configured-list">
                 <div v-for="g in configuredModels" :key="g.model" class="configured-row">
@@ -930,6 +933,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { CopyDocument, Search } from '@element-plus/icons-vue'
 import { copyText } from '@/utils/clipboard'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
+import { bumpRouteRevision, useModelBadges } from '@/composables/useModelBadges'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import {
   DEFAULT_PRIORITY,
@@ -1237,6 +1241,9 @@ const modelItems = ref<UpstreamModelItem[]>([])
 const selectedModels = ref<string[]>([])
 const modelsFetchedAt = ref('')
 const modelsError = ref('')
+const configuredError = ref('')
+/** 打开弹窗时服务端已落库的同步模式，避免用未保存表单值触发 syncModels */
+const persistedModelSync = ref<'manual' | 'auto'>('manual')
 const usingCache = ref(false)
 const syncReport = ref<ModelSyncReport | null>(null)
 /** 模型名搜索 / 状态筛选 */
@@ -1299,6 +1306,7 @@ async function loadUpstreamRoutes(id = editingId.value) {
   }
   routesLoading.value = true
   routesError.value = ''
+  configuredError.value = ''
   try {
     const all = await routeApi.list()
     if (editingId.value !== id) return
@@ -1328,15 +1336,29 @@ function routeOutToItem(r: RouteOut): RouteItem {
   }
 }
 
+/** 路由页有未保存草稿时禁止外部改线上路由，避免草稿保存时把本次删除/同步整表覆盖回去 */
+function ensureRouteDraftsClean(): boolean {
+  if (routeDirty.value > 0) {
+    ElMessage.warning('模型路由页有未保存的改动，请先保存或放弃后再操作')
+    return false
+  }
+  return true
+}
+
 /** 移除本上游已配置的模型（删除该模型在本上游的全部路由；自动托管/自动模式同步写入排除名单） */
 async function removeConfiguredModel(g: ConfiguredModel) {
-  if (removingModel.value) return
+  if (removingModel.value || !ensureRouteDraftsClean()) return
   const needExclude = g.autoCount > 0 || form.model_sync === 'auto'
   const aliasText = g.otherPatterns.length ? `（对外名：${g.otherPatterns.join('、')}）` : ''
   const extra = needExclude ? '同时会加入排除名单，避免自动同步时重新创建。' : ''
+  const dirtyNote = dirty.isDirty()
+    ? needExclude
+      ? '\n当前表单有未保存修改：本操作只保存排除名单（含其中未保存改动），名称 / Base URL / 同步策略等字段不会被保存。'
+      : '\n当前表单有未保存修改：本操作只删除此模型的路由，不会保存表单中的未保存修改。'
+    : ''
   try {
     await ElMessageBox.confirm(
-      `将移除本上游的模型「${g.model}」${aliasText}及对应 ${g.routeCount} 条路由，该模型不再通过此上游提供服务。${extra}确定继续？`,
+      `将移除本上游的模型「${g.model}」${aliasText}及对应 ${g.routeCount} 条路由，该模型不再通过此上游提供服务。${extra}${dirtyNote}确定继续？`,
       '移除模型',
       { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' },
     )
@@ -1345,16 +1367,12 @@ async function removeConfiguredModel(g: ConfiguredModel) {
   }
   const wasDirty = dirty.isDirty()
   removingModel.value = g.model
-  modelsError.value = ''
+  configuredError.value = ''
   try {
     if (needExclude && !form.model_exclude.includes(g.model)) {
       const nextExclude = [...form.model_exclude, g.model]
-      await upstreamApi.update(editingId.value, {
-        name: form.name.trim(),
-        base_url: form.base_url.trim(),
-        model_sync: form.model_sync,
-        model_exclude: nextExclude,
-      })
+      // 只落库排除名单，不把名称/Base URL/同步策略等未保存表单字段顺手保存
+      await upstreamApi.update(editingId.value, { model_exclude: nextExclude })
       form.model_exclude = nextExclude
     }
     const all = await routeApi.list()
@@ -1367,6 +1385,7 @@ async function removeConfiguredModel(g: ConfiguredModel) {
     )
     if (remaining.length !== all.length) {
       await routeApi.replaceAll(remaining.map(routeOutToItem))
+      bumpRouteRevision()
     }
     // 仅同步了排除名单时清除脏标记；若操作前已有其它未保存修改则保持提示
     if (!wasDirty) dirty.snapshot()
@@ -1374,18 +1393,23 @@ async function removeConfiguredModel(g: ConfiguredModel) {
     await Promise.all([fetchModels(), loadUpstreamRoutes()])
     emit('saved')
   } catch (e) {
-    modelsError.value = errMsg(e)
+    configuredError.value = errMsg(e)
   } finally {
     removingModel.value = ''
   }
 }
 
-/** 把自动同步排除的模型放回可用列表；自动模式会立即同步生成托管路由 */
+/** 把自动同步排除的模型放回可用列表；服务端为自动模式时立即同步生成托管路由 */
 async function restoreExcludedModel(name: string) {
   if (restoringModel.value) return
+  const willSync = persistedModelSync.value === 'auto'
+  if (willSync && !ensureRouteDraftsClean()) return
+  const dirtyNote = dirty.isDirty()
+    ? '\n当前表单有未保存修改：本操作只保存排除名单（含其中未保存改动），名称 / Base URL / 同步策略等字段不会被保存。'
+    : ''
   try {
     await ElMessageBox.confirm(
-      `将把「${name}」从排除名单移出${form.model_sync === 'auto' ? '并立即同步（重新创建托管路由）' : ''}。确定继续？`,
+      `将把「${name}」从排除名单移出${willSync ? '并立即同步（重新创建托管路由）' : ''}。${dirtyNote}确定继续？`,
       '恢复模型',
       { type: 'info', confirmButtonText: '恢复', cancelButtonText: '取消' },
     )
@@ -1394,24 +1418,20 @@ async function restoreExcludedModel(name: string) {
   }
   const wasDirty = dirty.isDirty()
   restoringModel.value = name
-  modelsError.value = ''
+  configuredError.value = ''
   try {
     const nextExclude = form.model_exclude.filter((m) => m !== name)
-    await upstreamApi.update(editingId.value, {
-      name: form.name.trim(),
-      base_url: form.base_url.trim(),
-      model_sync: form.model_sync,
-      model_exclude: nextExclude,
-    })
+    await upstreamApi.update(editingId.value, { model_exclude: nextExclude })
     form.model_exclude = nextExclude
-    if (form.model_sync === 'auto') {
+    if (willSync) {
       syncReport.value = await upstreamApi.syncModels(editingId.value)
+      bumpRouteRevision()
     }
     if (!wasDirty) dirty.snapshot()
     await Promise.all([fetchModels(), loadUpstreamRoutes()])
     emit('saved')
   } catch (e) {
-    modelsError.value = errMsg(e)
+    configuredError.value = errMsg(e)
   } finally {
     restoringModel.value = ''
   }
@@ -1567,7 +1587,7 @@ async function fetchModels() {
 }
 
 async function syncNow() {
-  if (syncing.value) return
+  if (syncing.value || !ensureRouteDraftsClean()) return
   // 立即同步会先把当前表单的同步策略/排除名单等落库，脏表单时提前明示
   if (dirty.isDirty()) {
     try {
@@ -1590,7 +1610,9 @@ async function syncNow() {
       model_sync: form.model_sync,
       model_exclude: [...form.model_exclude],
     })
+    persistedModelSync.value = form.model_sync === 'auto' ? 'auto' : 'manual'
     syncReport.value = await upstreamApi.syncModels(editingId.value)
+    bumpRouteRevision()
     await Promise.all([fetchModels(), loadUpstreamRoutes()])
     emit('saved')
   } catch (e) {
@@ -1601,11 +1623,12 @@ async function syncNow() {
 }
 
 async function addSelected() {
-  if (!selectedModels.value.length) return
+  if (!selectedModels.value.length || !ensureRouteDraftsClean()) return
   syncing.value = true
   modelsError.value = ''
   try {
     syncReport.value = await upstreamApi.addModelRoutes(editingId.value, selectedModels.value)
+    bumpRouteRevision()
     await Promise.all([fetchModels(), loadUpstreamRoutes()])
     emit('saved')
   } catch (e) {
@@ -1648,6 +1671,7 @@ const extraSnapshot = ref<UpstreamExtra>({})
 
 /** 脏表单防丢：Esc/X/取消关闭前二次确认（模型区勾选与手动输入也计入未保存意图） */
 const dirty = useDirtyGuard(() => ({ form, sel: selectedModels.value, pend: manualPending.value }))
+const { routeDirty } = useModelBadges()
 
 function onBeforeClose(done: () => void) {
   dirty.confirmClose(done)
@@ -1845,6 +1869,7 @@ const rules: FormRules = {
 function open(upstream?: UpstreamOut) {
   isEdit.value = !!upstream
   editingId.value = upstream?.id ?? ''
+  persistedModelSync.value = 'manual'
   advancedOpen.value = []
   const base = defaultForm()
   if (upstream) {
@@ -1869,6 +1894,7 @@ function open(upstream?: UpstreamOut) {
     base.capVision = caps?.vision === true ? 'on' : caps?.vision === false ? 'off' : 'unset'
     base.capMaxContext = caps?.max_context ?? undefined
     base.model_sync = upstream.model_sync ?? 'manual'
+    persistedModelSync.value = base.model_sync === 'auto' ? 'auto' : 'manual'
     base.model_exclude = [...(upstream.model_exclude ?? [])]
     const pbu = upstream.extra?.protocol_base_urls ?? {}
     base.protocolBaseUrls = Object.fromEntries(
@@ -2237,6 +2263,7 @@ async function submit(afterTest = false) {
       form.oauthExpiresAt = created.oauth_expires_at ?? ''
       if (!afterTest) ElMessage.success('上游已创建')
     }
+    persistedModelSync.value = body.model_sync === 'auto' ? 'auto' : 'manual'
     dirty.disarm()
     if (body.clear_balance_key) form.hasBalanceKey = false
     else if (body.balance_key) form.hasBalanceKey = true

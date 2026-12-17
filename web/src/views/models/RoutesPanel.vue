@@ -546,7 +546,7 @@
           <div class="nx-form-section-head">
             <div>
               <h3>基础</h3>
-              <p>先选择上游与上游模型，再决定对外模型名</p>
+              <p>先选择上游，再决定对外模型名；默认原样转发，需要改名时再指定上游模型</p>
             </div>
           </div>
 
@@ -573,18 +573,19 @@
               v-model="form.source_model"
               class="w-full"
               filterable
+              clearable
               allow-create
               default-first-option
               :disabled="!form.upstream_id"
               :loading="modelsLoading"
               :placeholder="sourceModelPlaceholder"
-              no-data-text="暂无模型列表，可点下方「刷新模型列表」或直接输入"
+              no-data-text="暂无模型列表，可点下方「刷新模型列表」或直接输入；留空则原样转发"
               @change="onSourceModelChange"
             >
               <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
             </el-select>
             <div class="nx-form-hint">
-              先选择上游提供的模型；列表来自上游缓存与已有路由。
+              留空表示按请求中的模型名原样转发；选择或输入上游模型且与「对外模型名」不同时改写上游模型。
               <el-button
                 link
                 type="primary"
@@ -604,7 +605,7 @@
           <el-form-item label="对外模型名" prop="model_pattern">
             <el-input
               v-model="form.model_pattern"
-              placeholder="调用方使用的模型名，默认与上游模型相同"
+              placeholder="调用方使用的模型名，支持 * 通配（如 gpt-4*）"
               clearable
               @input="onPatternInput"
             />
@@ -612,6 +613,9 @@
               <template v-if="renamePreview">
                 调用方请求 <span class="mono">{{ form.model_pattern.trim() || '…' }}</span>
                 → 上游 <span class="mono">{{ form.source_model.trim() }}</span>（自动写入上游模型覆盖）
+              </template>
+              <template v-else-if="!form.source_model.trim()">
+                当前不改写上游模型：请求模型名原样转发，支持 <span class="mono">*</span> 通配。
               </template>
               <template v-else>
                 与上游模型同名时直接转发；需要改名时修改这里，会自动把所选上游模型写入上游模型覆盖。
@@ -1239,7 +1243,6 @@ const formRef = ref<FormInstance>()
 
 const rules: FormRules = {
   upstream_id: [{ required: true, message: '请选择上游', trigger: 'change' }],
-  source_model: [{ required: true, message: '请选择上游模型', trigger: 'change' }],
   model_pattern: [{ required: true, message: '请输入对外模型名', trigger: 'blur' }],
   weight: [
     {
@@ -1262,7 +1265,7 @@ const draftDiff = computed(() => computeDiff())
 const diffTotal = computed(
   () => draftDiff.value.added + draftDiff.value.modified + draftDiff.value.deleted,
 )
-const { routeDirty } = useModelBadges()
+const { routeDirty, routeRevision } = useModelBadges()
 
 /** 未保存的路由草稿：离开页面 / 关闭标签前二次确认，避免静默丢失（含纯删除改动） */
 async function confirmLeaveDrafts(): Promise<boolean> {
@@ -1344,6 +1347,11 @@ async function loadData() {
 
 onMounted(loadData)
 
+// 上游弹窗移除/同步模型会改线上路由：草稿干净时自动刷新；有草稿时由上游弹窗提前拦截
+watch(routeRevision, () => {
+  if (diffTotal.value === 0) void loadData()
+})
+
 // —— 上游模型选项：先选模型本身，再决定对外模型名 ——
 const fetchedModels = ref<{ upstreamId: string; names: string[] }>({ upstreamId: '', names: [] })
 let modelsFetchSeq = 0
@@ -1358,7 +1366,7 @@ const modelOptions = computed<string[]>(() => {
   const set = new Set<string>()
   const id = form.upstream_id
   if (id) {
-    for (const m of selectedUpstream.value?.models_cache ?? []) if (m) set.add(m)
+    for (const m of selectedUpstream.value?.models_cache ?? []) if (typeof m === 'string' && m) set.add(m)
     for (const r of drafts.value) {
       if (r.upstream_id !== id) continue
       const m = r.override_model?.trim() || r.model_pattern.trim()
@@ -1376,7 +1384,9 @@ const modelOptions = computed<string[]>(() => {
 const sourceModelPlaceholder = computed(() => {
   if (!form.upstream_id) return '请先选择上游'
   if (modelsLoading.value) return '正在拉取模型列表…'
-  return modelOptions.value.length ? '选择上游模型' : '暂无模型列表，可刷新或直接输入'
+  return modelOptions.value.length
+    ? '选择上游模型（留空则原样转发）'
+    : '留空原样转发；暂无模型列表，可刷新或直接输入'
 })
 
 const renamePreview = computed(() => {
@@ -1402,21 +1412,47 @@ async function refreshUpstreamModels(id = form.upstream_id) {
   }
 }
 
-function onUpstreamChange(id: string) {
+/** 某个上游当前可选的上游模型名（缓存 + 已有路由 + 本次手动拉取） */
+function upstreamModelNames(id: string): Set<string> {
+  const names = new Set<string>()
+  const up = upstreams.value.find((u) => u.id === id)
+  for (const m of up?.models_cache ?? []) if (typeof m === 'string' && m) names.add(m)
+  for (const r of drafts.value) {
+    if (r.upstream_id !== id) continue
+    const m = r.override_model?.trim() || r.model_pattern.trim()
+    if (m) names.add(m)
+  }
+  if (fetchedModels.value.upstreamId === id) {
+    for (const m of fetchedModels.value.names) if (m) names.add(m)
+  }
+  return names
+}
+
+/**
+ * 切换上游：只清本地缓存状态，不自动向供应商发起实时拉取（由「刷新模型列表」显式触发）。
+ * preserveSource=true 用于打开弹窗回填，避免把上下文预填/已有覆盖模型误清掉。
+ */
+function onUpstreamChange(id: string, preserveSource = false) {
   modelsError.value = ''
   modelsFetchSeq++
   modelsLoading.value = false
-  if (!id) return
-  const up = upstreams.value.find((u) => u.id === id)
-  const hasCached = !!up?.models_cache?.length
-  const hasDraft = drafts.value.some(
-    (r) => r.upstream_id === id && (r.override_model?.trim() || r.model_pattern.trim()),
-  )
   if (fetchedModels.value.upstreamId !== id) fetchedModels.value = { upstreamId: '', names: [] }
-  if (!hasCached && !hasDraft) void refreshUpstreamModels(id)
+  if (!id) {
+    if (!preserveSource) form.source_model = ''
+    return
+  }
+  if (preserveSource) return
+  const source = form.source_model.trim()
+  if (!source) return
+  // 换上游后原上游模型名在新上游不存在时清掉，避免误保存旧模型覆盖
+  if (!upstreamModelNames(id).has(source)) {
+    form.source_model = ''
+    if (!patternTouched.value) form.model_pattern = ''
+  }
 }
 
 function onSourceModelChange(val: string) {
+  if (!val) return
   if (!patternTouched.value || !form.model_pattern.trim()) {
     form.model_pattern = val
     patternTouched.value = false
@@ -1442,13 +1478,11 @@ function openCreate(prefill?: Partial<FormState>) {
   isEdit.value = false
   dialogIndex.value = -1
   const base = { ...defaultForm(), ...(prefill ?? {}) }
-  // 从模型上下文带入名称时默认「上游模型 = 对外模型」，用户可直接改上游模型或对外名
-  if (!base.source_model && base.model_pattern) base.source_model = base.model_pattern
   Object.assign(form, base)
   patternTouched.value = !!base.model_pattern
   dirtyGuard.snapshot()
   dialogVisible.value = true
-  if (form.upstream_id) onUpstreamChange(form.upstream_id)
+  if (form.upstream_id) onUpstreamChange(form.upstream_id, true)
 }
 
 function openEdit(index: number) {
@@ -1459,7 +1493,7 @@ function openEdit(index: number) {
   Object.assign(form, {
     model_pattern: row.model_pattern,
     upstream_id: row.upstream_id,
-    source_model: row.override_model?.trim() || row.model_pattern,
+    source_model: row.override_model?.trim() || '',
     priority: row.priority ?? 10,
     weight: row.weight ?? 1,
     enabled: row.enabled ?? true,
@@ -1472,7 +1506,7 @@ function openEdit(index: number) {
   patternTouched.value = true
   dirtyGuard.snapshot()
   dialogVisible.value = true
-  if (form.upstream_id) onUpstreamChange(form.upstream_id)
+  if (form.upstream_id) onUpstreamChange(form.upstream_id, true)
 }
 
 function codesToText(codes?: number[] | null): string {

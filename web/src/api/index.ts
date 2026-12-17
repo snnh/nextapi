@@ -104,12 +104,43 @@ export const keyApi = {
 // ---------------------------------------------------------------------------
 // upstreams
 // ---------------------------------------------------------------------------
+/** 兼容历史对象形态（[{name}] / [{id}]），统一归一化为字符串数组 */
+function normalizeModelsCache(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const value =
+      typeof item === 'string'
+        ? item
+        : item && typeof item === 'object'
+          ? ((item as { name?: unknown }).name ?? (item as { id?: unknown }).id)
+          : ''
+    const name = typeof value === 'string' ? value.trim() : ''
+    if (name && !seen.has(name)) {
+      seen.add(name)
+      out.push(name)
+    }
+  }
+  return out
+}
+
+function normalizeUpstreamOut(u: UpstreamOut): UpstreamOut {
+  return { ...u, models_cache: normalizeModelsCache(u.models_cache) }
+}
+
 export const upstreamApi = {
-  list: () => http.get<{ items: UpstreamOut[] }>('/api/upstreams').then((r) => r.data.items),
-  create: (body: UpstreamIn) => http.post<UpstreamOut>('/api/upstreams', body).then((r) => r.data),
+  list: () =>
+    http
+      .get<{ items: UpstreamOut[] }>('/api/upstreams')
+      .then((r) => r.data.items.map(normalizeUpstreamOut)),
+  create: (body: UpstreamIn) =>
+    http.post<UpstreamOut>('/api/upstreams', body).then((r) => normalizeUpstreamOut(r.data)),
   /** 更新：后端按字段可选合并，启用开关等场景可只传差量 */
   update: (id: string, body: Partial<UpstreamIn>) =>
-    http.put<UpstreamOut>(`/api/upstreams/${id}`, body).then((r) => r.data),
+    http
+      .put<UpstreamOut>(`/api/upstreams/${id}`, body)
+      .then((r) => normalizeUpstreamOut(r.data)),
   remove: (id: string) => http.delete<OkResp>(`/api/upstreams/${id}`).then((r) => r.data),
   test: (id: string) => http.post<TestResp>(`/api/upstreams/${id}/test`).then((r) => r.data),
   /** 安全验证（管理员密码 + 可选 TOTP）通过后查看明文 API Key；仅本次展示 */
@@ -154,7 +185,7 @@ export const upstreamApi = {
         `/api/upstreams/${id}/devin/reauth`,
         body,
       )
-      .then((r) => r.data),
+      .then((r) => ({ ...r.data, upstream: normalizeUpstreamOut(r.data.upstream) })),
   /** 手动模式：为勾选模型创建手动路由 */
   addModelRoutes: (id: string, models: string[]) =>
     http.post<ModelSyncReport>(`/api/upstreams/${id}/models/routes`, { models }).then((r) => r.data),

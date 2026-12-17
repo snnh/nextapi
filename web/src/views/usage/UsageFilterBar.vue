@@ -16,7 +16,7 @@
       </el-button>
     </div>
 
-    <div v-show="!isMobile || open" id="usage-filter-panel">
+    <div v-if="!isMobile || open" id="usage-filter-panel">
       <!-- 时间：预设 + 实际区间；移动端展开时同一行放筛选操作（重置 / 收起） -->
       <div class="filter-row filter-row-time">
         <el-select v-model="rangePreset" class="filter-preset" aria-label="时间范围" @change="applyPreset">
@@ -45,6 +45,8 @@
           <el-button
             circle
             :icon="ArrowUp"
+            aria-expanded="true"
+            aria-controls="usage-filter-panel"
             aria-label="收起筛选"
             title="收起筛选"
             @click="open = false"

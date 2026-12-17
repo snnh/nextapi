@@ -1603,7 +1603,7 @@ onMounted(async () => {
 }
 .preview-layout .section-card {
   position: sticky;
-  top: 16px;
+  top: calc(var(--nx-models-nav-h, 0px) + var(--nx-space-4));
 }
 .preview-advanced {
   margin: 8px 0 16px;

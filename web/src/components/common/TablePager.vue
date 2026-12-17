@@ -105,5 +105,8 @@ const size = computed({
   .pager-size {
     width: 108px;
   }
+  .pager-size :deep(.el-select__wrapper) {
+    min-height: var(--nx-touch);
+  }
 }
 </style>

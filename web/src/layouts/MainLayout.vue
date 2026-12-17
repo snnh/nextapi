@@ -337,7 +337,7 @@ async function onCommand(cmd: string) {
 }
 .brand strong {
   display: block;
-  font-size: 15px;
+  font-size: calc(15px * var(--nx-font-scale));
   letter-spacing: 0.2px;
   color: var(--nx-sidebar-strong);
 }
@@ -440,12 +440,12 @@ async function onCommand(cmd: string) {
   border-bottom: 1px solid var(--nx-border);
   display: flex;
   align-items: center;
-  height: var(--nx-header-h);
-  padding: 0;
+  height: calc(var(--nx-header-h) + var(--nx-safe-top));
+  padding: var(--nx-safe-top) 0 0;
   transition: background-color var(--nx-dur-base) var(--nx-ease),
     border-color var(--nx-dur-base) var(--nx-ease);
 }
-/* 顶栏内容与 .page 同宽同边距：1440 上限 + 32 / 中屏 24 / 手机 12（手机比正文 16 略收，给顶栏按钮留位置） */
+/* 顶栏内容与 .page 同宽同边距：1440 上限 + 32 / 中屏 24 / 手机 16 */
 .header-inner {
   display: flex;
   align-items: center;
@@ -455,7 +455,7 @@ async function onCommand(cmd: string) {
   max-width: 1440px;
   min-width: 0;
   margin: 0 auto;
-  padding: 0 var(--nx-page-pad);
+  padding: 0 calc(var(--nx-page-pad) + var(--nx-safe-right)) 0 calc(var(--nx-page-pad) + var(--nx-safe-left));
 }
 .header-left {
   display: flex;
@@ -575,7 +575,8 @@ async function onCommand(cmd: string) {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   height: calc(var(--nx-navbar-h) + var(--nx-safe-bottom));
-  padding: 4px 8px calc(4px + var(--nx-safe-bottom));
+  padding: 4px calc(8px + var(--nx-safe-right)) calc(4px + var(--nx-safe-bottom))
+    calc(8px + var(--nx-safe-left));
   border-top: 1px solid var(--nx-border-subtle);
   background: var(--nx-surface);
   box-shadow: var(--nx-shadow-bar);
@@ -606,7 +607,7 @@ async function onCommand(cmd: string) {
   color: var(--nx-accent-hover);
   background: var(--nx-accent-soft);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1px var(--nx-accent-200);
 }
 .bottom-item:focus-visible {
   outline: 2px solid var(--nx-focus-ring);
@@ -629,20 +630,13 @@ async function onCommand(cmd: string) {
 }
 
 @media (max-width: 599px) {
-  .header-help {
-    min-width: var(--nx-touch);
-    min-height: var(--nx-touch);
-  }
   .user {
-    min-height: var(--nx-touch);
     padding: 0 4px;
   }
   .header-left {
     gap: 0;
   }
   .header-back {
-    width: var(--nx-touch);
-    height: var(--nx-touch);
     margin-right: 2px;
   }
   .header-right {

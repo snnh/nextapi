@@ -6,6 +6,7 @@
       (function () {
         try {
           var mode = localStorage.getItem('nextapi.theme') || 'light';
+          if (mode !== 'light' && mode !== 'dark' && mode !== 'system') mode = 'light';
           var dark =
             mode === 'dark' ||
             (mode === 'system' &&
@@ -15,9 +16,18 @@
           root.classList.toggle('dark', !!dark);
           root.dataset.theme = dark ? 'dark' : 'light';
           root.dataset.themeMode = mode;
-          // 界面密度：同样在首屏前应用，避免布局跳动
+          // 界面密度：默认 standard 不写属性；仅接受合法值，非法值回落默认
           var density = localStorage.getItem('nextapi.density') || 'standard';
+          if (!/^(compact|standard|relaxed)$/.test(density)) density = 'standard';
           if (density !== 'standard') root.setAttribute('data-density', density);
+          // 主题色：默认 green 不写属性；非法值回落到品牌绿
+          var accent = localStorage.getItem('nextapi.accent') || 'green';
+          if (!/^(green|blue|violet|amber|rose|teal)$/.test(accent)) accent = 'green';
+          if (accent !== 'green') root.dataset.accent = accent;
+          // 显示大小：默认 standard 不写属性；只缩放字号，首屏前应用避免跳变
+          var displaySize = localStorage.getItem('nextapi.displaySize') || 'standard';
+          if (!/^(small|standard|large|xlarge)$/.test(displaySize)) displaySize = 'standard';
+          if (displaySize !== 'standard') root.dataset.displaySize = displaySize;
         } catch (e) {}
       })();
     </script>

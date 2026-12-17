@@ -385,27 +385,33 @@ async fn list_models_live(
         upstream_id: Uuid,
         managed_by: Option<String>,
     }
+    // 只统计启用中的路由：禁用路由不会被请求命中，不能算「已路由」
     let routes: Vec<RouteMark> = sqlx::query_as::<_, RouteMark>(
-        "SELECT model_pattern, override_model, upstream_id, managed_by FROM model_routes",
+        "SELECT model_pattern, override_model, upstream_id, managed_by \
+         FROM model_routes WHERE enabled",
     )
     .fetch_all(&state.db)
     .await?;
-    // 同一实际模型允许存在于多个上游（手动路由无唯一约束），因此按「上游实际模型名」
-    // （override_model 优先，否则 model_pattern）保留全部目标，判定时优先匹配当前上游，
-    // 其次任意托管/手动项。这样改名路由（对外名 ≠ 上游模型名）也能正确标注状态。
-    let mut mark: std::collections::HashMap<String, Vec<(Uuid, Option<String>)>> =
+    // 同一实际模型允许存在于多个上游（手动路由无唯一约束），因此保留全部目标，判定时优先
+    // 匹配当前上游，其次任意上游。改名路由按 override_model 精确等于上游模型名匹配；
+    // 未改名的透传路由用 pattern_matches 匹配上游模型名（通配 pattern 也能正确标注）。
+    let mut renamed: std::collections::HashMap<String, Vec<(Uuid, Option<String>)>> =
         std::collections::HashMap::new();
+    let mut passthrough: Vec<(String, Uuid, Option<String>)> = Vec::new();
     for r in routes {
-        let key = r
+        if let Some(ov) = r
             .override_model
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(r.model_pattern.as_str())
-            .to_string();
-        mark.entry(key)
-            .or_default()
-            .push((r.upstream_id, r.managed_by));
+        {
+            renamed
+                .entry(ov.to_string())
+                .or_default()
+                .push((r.upstream_id, r.managed_by));
+        } else {
+            passthrough.push((r.model_pattern, r.upstream_id, r.managed_by));
+        }
     }
 
     let items: Vec<serde_json::Value> = models
@@ -414,18 +420,36 @@ async fn list_models_live(
             let status = if exclude.contains(m.as_str()) {
                 "excluded"
             } else {
-                match mark.get(m) {
-                    Some(list) => match list.iter().find(|(uid, _)| *uid == id) {
-                        Some((_, mb)) => {
-                            if mb.as_deref() == Some("auto") {
-                                "routed_auto"
-                            } else {
-                                "routed_manual"
-                            }
+                let mut current: Vec<Option<String>> = Vec::new();
+                let mut other = false;
+                if let Some(list) = renamed.get(m) {
+                    for (uid, mb) in list {
+                        if *uid == id {
+                            current.push(mb.clone());
+                        } else {
+                            other = true;
                         }
-                        None => "routed_other",
-                    },
-                    None => "new",
+                    }
+                }
+                for (pattern, uid, mb) in &passthrough {
+                    if crate::routing::pattern_matches(pattern, m) {
+                        if *uid == id {
+                            current.push(mb.clone());
+                        } else {
+                            other = true;
+                        }
+                    }
+                }
+                if !current.is_empty() {
+                    if current.iter().any(|mb| mb.as_deref() != Some("auto")) {
+                        "routed_manual"
+                    } else {
+                        "routed_auto"
+                    }
+                } else if other {
+                    "routed_other"
+                } else {
+                    "new"
                 }
             };
             serde_json::json!({ "name": m, "status": status })

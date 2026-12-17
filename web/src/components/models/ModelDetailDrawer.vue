@@ -292,11 +292,14 @@ const priceRows = computed(() => {
 const gatewayBaseUrl = computed(() => gatewayBase())
 const curlExample = computed(() => {
   const model = props.row?.model ?? '<MODEL>'
+  // 模型名由管理员配置，可能包含单引号/双引号：先 JSON 序列化再按 shell 单引号规则转义
+  const payload = JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }] })
+  const shellPayload = `'${payload.replace(/'/g, `'\\''`)}'`
   return [
     `curl ${gatewayBaseUrl.value}/chat/completions \\`,
     `  -H "Authorization: Bearer <API_KEY>" \\`,
     `  -H "Content-Type: application/json" \\`,
-    `  -d '{"model":"${model}","messages":[{"role":"user","content":"hi"}]}'`,
+    `  -d ${shellPayload}`,
   ].join('\n')
 })
 

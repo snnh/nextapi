@@ -66,7 +66,7 @@ defineSlots<{ default?: () => unknown }>()
   border-radius: 50%;
 }
 .help-tip-icon {
-  font-size: 14px;
+  font-size: max(13px, var(--nx-font-body));
   color: var(--nx-text-3);
 }
 @media (max-width: 839px) {

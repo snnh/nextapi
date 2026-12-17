@@ -81,6 +81,8 @@ html {
   max-width: 1440px;
   margin: 0 auto;
   padding: var(--nx-page-pad);
+  padding-left: calc(var(--nx-page-pad) + var(--nx-safe-left));
+  padding-right: calc(var(--nx-page-pad) + var(--nx-safe-right));
 }
 
 /* 页面说明行：标题由顶栏负责，内容区只放说明与页级摘要/操作 */
@@ -245,7 +247,7 @@ html {
   border-radius: var(--nx-radius-lg);
   background: var(--nx-surface);
   box-shadow: var(--nx-shadow-card);
-  scroll-margin-top: 56px;
+  scroll-margin-top: var(--nx-header-h);
 }
 .nx-form-section-head {
   margin-bottom: var(--nx-space-3);
@@ -683,9 +685,6 @@ html {
   }
   .meta-item {
     white-space: normal;
-  }
-  .el-card {
-    --el-card-padding: 16px;
   }
 }
 

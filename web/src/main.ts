@@ -121,11 +121,15 @@ import router from './router'
 import { registerIcons } from './icons'
 import { initTheme } from './composables/useTheme'
 import { initDensity } from './composables/useDensity'
+import { initAccentColor } from './composables/useAccentColor'
+import { initDisplaySize } from './composables/useDisplaySize'
 import './styles/index.css'
 import './styles/theme.css'
 
 initTheme()
 initDensity()
+initAccentColor()
+initDisplaySize()
 
 const app = createApp(App)
 app.use(createPinia())

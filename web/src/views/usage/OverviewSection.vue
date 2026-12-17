@@ -310,6 +310,7 @@ import {
 } from '@/utils/format'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useTheme } from '@/composables/useTheme'
+import { useAccentColor } from '@/composables/useAccentColor'
 import { readChartTheme } from '@/utils/chartTheme'
 import { usePersistedColumns } from '@/composables/usePersistedColumns'
 import { prefersReducedMotion } from '@/utils/scroll'
@@ -354,6 +355,7 @@ const METRIC_OPTIONS: { value: Metric; label: string }[] = [
 ]
 const { isMobile, isCompact, isTablet } = useBreakpoint()
 const { resolved: themeResolved } = useTheme()
+const { accent: accentColor } = useAccentColor()
 
 /** 并排布局：>1400 且有维度明细（与 CSS 的 min-width: 1401px 对齐） */
 const splitLayout = computed(() => !!dimension.value && !isTablet.value)
@@ -946,8 +948,9 @@ const TOOLTIP_BASE = { trigger: 'axis' as const, borderRadius: 10, padding: [8, 
 const chartOption = computed<EChartsOption>(() => {
   const pts = sortedPoints.value
   const labels = pts.map((p) => fmtBucket(p.bucket))
-  // 主题切换时重算系列色（canvas 不解析 CSS 变量，必须取实际色值）
+  // 主题 / 主题色切换时重算系列色（canvas 不解析 CSS 变量，必须取实际色值）
   void themeResolved.value
+  void accentColor.value
   // 指标语义色：与统计卡同一份 token（--nx-chart-metric-*），同一指标全局同色
   const metricColor = readChartTheme().metric
 

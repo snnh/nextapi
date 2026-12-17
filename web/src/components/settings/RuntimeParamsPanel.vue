@@ -217,7 +217,8 @@
 
     <!-- 吸底保存栏 -->
     <div v-if="groups.length" class="savebar">
-      <span class="dirty-count" role="status">
+      <span class="dirty-count">
+        <span class="sr-only" role="status">{{ dirtyCount ? `变更 ${dirtyCount} 项` : '无变更' }}</span>
         <button
           v-if="dirtyCount"
           type="button"
@@ -1238,6 +1239,17 @@ html[data-density='relaxed'] .setting-row {
 .dirty-count {
   color: var(--nx-text-3);
   font-size: var(--nx-font-small);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 /* 可点击的「变更 N 项」：跳到第一处未保存项 */
 .dirty-jump {

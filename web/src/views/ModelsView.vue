@@ -6,7 +6,6 @@
         :items="navItems"
         :model-value="activeTab"
         id-prefix="models"
-        panel-prefix="models-panel"
         aria-label="模型接入子页"
         @update:model-value="onNavSelect"
       />
@@ -126,6 +125,7 @@ interface ModelsTabItem {
   icon: Component
   badge?: number
   badgeTitle?: string
+  controls?: string
 }
 
 /** 跨子页联动的查询参数：模型 / 上游 / 路由视图 / 计价子页 / 一次性动作 */
@@ -133,26 +133,31 @@ const CONTEXT_KEYS = ['model', 'upstream', 'mode', 'sub', 'edit', 'new'] as cons
 
 const { routeDirty, unpriced } = useModelBadges()
 
-const navItems = computed<ModelsTabItem[]>(() => [
-  { key: 'upstreams', label: '上游供应商', short: '上游', icon: Connection },
-  {
-    key: 'routes',
-    label: '模型路由',
-    short: '路由',
-    icon: Operation,
-    badge: routeDirty.value > 0 ? routeDirty.value : undefined,
-    badgeTitle: routeDirty.value > 0 ? `${routeDirty.value} 条路由改动未保存` : undefined,
-  },
-  { key: 'aliases', label: '模型别名', short: '别名', icon: Switch },
-  {
-    key: 'pricing',
-    label: '价格管理',
-    short: '价格',
-    icon: Coin,
-    badge: unpriced.value > 0 ? unpriced.value : undefined,
-    badgeTitle: unpriced.value > 0 ? `${unpriced.value} 个模型未定价` : undefined,
-  },
-])
+const navItems = computed<ModelsTabItem[]>(() => {
+  const panelOf = (key: TabKey) => (visited.has(key) ? `models-panel-${key}` : undefined)
+  return [
+    { key: 'upstreams', label: '上游供应商', short: '上游', icon: Connection, controls: panelOf('upstreams') },
+    {
+      key: 'routes',
+      label: '模型路由',
+      short: '路由',
+      icon: Operation,
+      controls: panelOf('routes'),
+      badge: routeDirty.value > 0 ? routeDirty.value : undefined,
+      badgeTitle: routeDirty.value > 0 ? `${routeDirty.value} 条路由改动未保存` : undefined,
+    },
+    { key: 'aliases', label: '模型别名', short: '别名', icon: Switch, controls: panelOf('aliases') },
+    {
+      key: 'pricing',
+      label: '价格管理',
+      short: '价格',
+      icon: Coin,
+      controls: panelOf('pricing'),
+      badge: unpriced.value > 0 ? unpriced.value : undefined,
+      badgeTitle: unpriced.value > 0 ? `${unpriced.value} 个模型未定价` : undefined,
+    },
+  ]
+})
 
 const route = useRoute()
 const router = useRouter()
@@ -225,9 +230,8 @@ function scrollContentTop() {
   document.getElementById('main')?.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
-/** 手动点页签：清掉联动上下文，避免从别处带来的模型/上游条件继续生效 */
+/** 手动点页签：清掉联动上下文，避免从别处带来的模型/上游条件继续生效（重复点当前页签也清理） */
 function onNavSelect(key: string) {
-  if (key === activeTab.value) return
   switchTab(key, true)
 }
 
@@ -284,6 +288,11 @@ onMounted(() => {
 
 <style scoped>
 /* 一级页签：全宽分段导航，贴在内容区顶部；滚动时吸顶，避免悬浮卡片感 */
+.models-page {
+  /* 吸顶页签实际高度：桌面 64 / 平板 62 / 手机 50；计价预览卡等 sticky 元素据此避让 */
+  --nx-models-nav-h: 64px;
+}
+
 .models-nav {
   position: sticky;
   top: 0;
@@ -311,6 +320,9 @@ onMounted(() => {
 }
 
 @media (max-width: 839px) {
+  .models-page {
+    --nx-models-nav-h: 62px;
+  }
   .models-nav {
     margin-top: 0;
     padding: var(--nx-space-1) 0 var(--nx-space-2);
@@ -323,6 +335,7 @@ onMounted(() => {
 @media (max-width: 599px) {
   /* 手机：顶部导航/操作行收紧，操作按钮占满可用宽度，避免上半区过空 */
   .models-page {
+    --nx-models-nav-h: 50px;
     padding-top: var(--nx-space-2);
   }
   .models-page .models-nav {

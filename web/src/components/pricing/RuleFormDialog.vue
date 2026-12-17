@@ -465,7 +465,7 @@ defineExpose({ open })
 }
 /* 全局 .nx-form-* 提供分区套件；这里只保留规则表单的少量布局差异 */
 .rule-form .nx-form-nav {
-  margin: 0;
+  margin: 0 0 var(--nx-space-2);
 }
 .rule-form .nx-form-nav :deep(.el-button) {
   border: 1px solid transparent;

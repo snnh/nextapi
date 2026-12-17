@@ -26,8 +26,8 @@
   --nx-border: #e3e6eb;
   --nx-border-subtle: #eef0f3;
   --nx-border-strong: #c9ced6;
-  /* 交互控件边界（≥3:1 对比度）；装饰性描边继续使用 --nx-border* */
-  --nx-border-control: #8a8f98;
+  /* 交互控件边界（在 white / canvas / inset 底上均 ≥3:1）；装饰性描边继续使用 --nx-border* */
+  --nx-border-control: #7b818b;
 
   /* ---------- 文本 ---------- */
   --nx-text: #1a1a1a;
@@ -59,6 +59,14 @@
   --nx-on-accent: #ffffff;
   --nx-focus-ring: #24834a;
   --nx-focus-ring-soft: rgba(36, 131, 74, 0.18);
+
+  /* 主题色设置色块：始终展示各预设的浅色主色，不随当前主题色变化 */
+  --nx-accent-swatch-green: #24834a;
+  --nx-accent-swatch-blue: #1d4ed8;
+  --nx-accent-swatch-violet: #6d28d9;
+  --nx-accent-swatch-amber: #a54b08;
+  --nx-accent-swatch-rose: #be185d;
+  --nx-accent-swatch-teal: #0f766e;
 
   /* ---------- 语义状态色（中低饱和） ---------- */
   --nx-success: #237a45;
@@ -153,22 +161,28 @@
   --nx-page-pad: 32px;
   --nx-touch: 40px;
   --nx-navbar-h: 58px;
+  --nx-safe-top: env(safe-area-inset-top, 0px);
+  --nx-safe-right: env(safe-area-inset-right, 0px);
   --nx-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --nx-safe-left: env(safe-area-inset-left, 0px);
 
   /* ---------- 滚动条 ---------- */
   --nx-scrollbar-thumb: #c9ced6;
   --nx-scrollbar-thumb-hover: #a7adb5;
 
-  /* ---------- 字体 ---------- */
-  --nx-font-caption: 12px;
-  --nx-font-small: 13px;
-  --nx-font-body: 14px;
-  --nx-font-title: 16px;
-  --nx-font-lg: 20px;
-  --nx-font-stat: 24px;
-  --nx-font-stat-lg: 28px;
+  /* ---------- 字体 ----------
+     显示大小（html[data-display-size]）通过 --nx-font-scale 缩放字号；
+     间距与控件高度仍由界面密度（html[data-density]）控制 */
+  --nx-font-scale: 1;
+  --nx-font-caption: calc(12px * var(--nx-font-scale));
+  --nx-font-small: calc(13px * var(--nx-font-scale));
+  --nx-font-body: calc(14px * var(--nx-font-scale));
+  --nx-font-title: calc(16px * var(--nx-font-scale));
+  --nx-font-lg: calc(20px * var(--nx-font-scale));
+  --nx-font-stat: calc(24px * var(--nx-font-scale));
+  --nx-font-stat-lg: calc(28px * var(--nx-font-scale));
   /* 顶栏页面标题（h1）：与正文 h2 区分层级 */
-  --nx-font-page-title: 18px;
+  --nx-font-page-title: calc(18px * var(--nx-font-scale));
 
   /* ---------- 间距 ---------- */
   --nx-space-1: 4px;
@@ -300,12 +314,235 @@ html.dark {
   --el-font-size-small: var(--nx-font-small);
   --el-font-size-base: var(--nx-font-body);
   --el-font-size-medium: var(--nx-font-title);
-  --el-font-size-large: 18px;
+  --el-font-size-large: calc(18px * var(--nx-font-scale));
   --el-font-size-extra-large: var(--nx-font-lg);
 
   --el-transition-duration: var(--nx-dur-base);
   --el-transition-duration-fast: var(--nx-dur-fast);
 }
+
+/* ==========================================================================
+   主题色预设（html[data-accent]）
+   - 默认（green，不写属性或写 green）使用 :root / html.dark 的品牌绿
+   - 其余预设成对覆盖浅色 / 深色 token 与 Element Plus 主色派生档位
+   - 颜色仅通过 --nx-* / --el-* 输出，组件不感知具体预设
+   ========================================================================== */
+
+/* 海蓝（#1d4ed8） */
+html[data-accent='blue'] {
+  --nx-brand: #5378e1;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: #f1f4fd;
+  --nx-accent-100: #e2e8fa;
+  --nx-accent-200: #c0cdf4;
+  --nx-accent-300: #8ea6ec;
+  --nx-accent-400: #5378e1;
+  --nx-accent-500: #3460dc;
+  --nx-accent-600: #1d4ed8;
+  --nx-accent-700: #1b48c8;
+  --nx-accent-800: #1943b9;
+  --nx-accent-900: #173da9;
+  --nx-accent-950: #13328c;
+
+  --nx-accent: #1d4ed8;
+  --nx-accent-hover: #1b48c8;
+  --nx-accent-active: #1943b9;
+  --nx-accent-solid: #1d4ed8;
+  --nx-accent-solid-hover: #1b48c8;
+  --nx-accent-solid-active: #1943b9;
+  --nx-accent-soft: #ebeffb;
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #1d4ed8;
+  --nx-focus-ring-soft: rgba(29, 78, 216, 0.18);
+
+  --nx-sidebar-active-bg: #ebeffb;
+  --nx-sidebar-active-text: #1b48c8;
+  --nx-sidebar-accent: #1d4ed8;
+
+  --nx-chart-1: #3460dc;
+
+  --el-color-primary-rgb: 29, 78, 216;
+  --el-color-primary-light-3: #7391e7;
+  --el-color-primary-light-5: #a0b5ef;
+  --el-color-primary-light-7: #c9d5f6;
+  --el-color-primary-light-8: #dde4f9;
+  --el-color-primary-light-9: #eff3fc;
+  --el-color-primary-dark-2: #1b48c8;
+}
+
+/* 靛紫（#6d28d9） */
+html[data-accent='violet'] {
+  --nx-brand: #905ce2;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: #f6f2fd;
+  --nx-accent-100: #ece3fa;
+  --nx-accent-200: #d6c3f4;
+  --nx-accent-300: #b694ec;
+  --nx-accent-400: #905ce2;
+  --nx-accent-500: #7c3edd;
+  --nx-accent-600: #6d28d9;
+  --nx-accent-700: #6524cb;
+  --nx-accent-800: #5e21bc;
+  --nx-accent-900: #561fad;
+  --nx-accent-950: #481a91;
+
+  --nx-accent: #6d28d9;
+  --nx-accent-hover: #6524cb;
+  --nx-accent-active: #5e21bc;
+  --nx-accent-solid: #6d28d9;
+  --nx-accent-solid-hover: #6524cb;
+  --nx-accent-solid-active: #5e21bc;
+  --nx-accent-soft: #f2ecfc;
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #6d28d9;
+  --nx-focus-ring-soft: rgba(109, 40, 217, 0.18);
+
+  --nx-sidebar-active-bg: #f2ecfc;
+  --nx-sidebar-active-text: #6524cb;
+  --nx-sidebar-accent: #6d28d9;
+
+  --nx-chart-1: #7c3edd;
+
+  --el-color-primary-rgb: 109, 40, 217;
+  --el-color-primary-light-3: #a47ae7;
+  --el-color-primary-light-5: #c2a5ef;
+  --el-color-primary-light-7: #dccbf6;
+  --el-color-primary-light-8: #e9dff9;
+  --el-color-primary-light-9: #f5f0fc;
+  --el-color-primary-dark-2: #6524cb;
+}
+
+/* 琥珀（#a54b08） */
+html[data-accent='amber'] {
+  --nx-brand: #bb7643;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: #faf4f0;
+  --nx-accent-100: #f3e8df;
+  --nx-accent-200: #e6cdba;
+  --nx-accent-300: #d2a584;
+  --nx-accent-400: #bb7643;
+  --nx-accent-500: #ae5d21;
+  --nx-accent-600: #a54b08;
+  --nx-accent-700: #944307;
+  --nx-accent-800: #833c06;
+  --nx-accent-900: #723406;
+  --nx-accent-950: #522504;
+
+  --nx-accent: #a54b08;
+  --nx-accent-hover: #944307;
+  --nx-accent-active: #833c06;
+  --nx-accent-solid: #a54b08;
+  --nx-accent-solid-hover: #944307;
+  --nx-accent-solid-active: #833c06;
+  --nx-accent-soft: #f7efe9;
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #a54b08;
+  --nx-focus-ring-soft: rgba(165, 75, 8, 0.18);
+
+  --nx-sidebar-active-bg: #f7efe9;
+  --nx-sidebar-active-text: #944307;
+  --nx-sidebar-accent: #a54b08;
+
+  --nx-chart-1: #ae5d21;
+
+  --el-color-primary-rgb: 165, 75, 8;
+  --el-color-primary-light-3: #c78f66;
+  --el-color-primary-light-5: #d9b397;
+  --el-color-primary-light-7: #e9d4c4;
+  --el-color-primary-light-8: #f2e4da;
+  --el-color-primary-light-9: #f9f2ee;
+  --el-color-primary-dark-2: #944307;
+}
+
+/* 玫红（#be185d） */
+html[data-accent='rose'] {
+  --nx-brand: #ce4f84;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: #fbf1f5;
+  --nx-accent-100: #f7e1ea;
+  --nx-accent-200: #edbed2;
+  --nx-accent-300: #de8cae;
+  --nx-accent-400: #ce4f84;
+  --nx-accent-500: #c42f6d;
+  --nx-accent-600: #be185d;
+  --nx-accent-700: #ae1655;
+  --nx-accent-800: #9e144d;
+  --nx-accent-900: #8e1246;
+  --nx-accent-950: #710e37;
+
+  --nx-accent: #be185d;
+  --nx-accent-hover: #ae1655;
+  --nx-accent-active: #9e144d;
+  --nx-accent-solid: #be185d;
+  --nx-accent-solid-hover: #ae1655;
+  --nx-accent-solid-active: #9e144d;
+  --nx-accent-soft: #f9eaf0;
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #be185d;
+  --nx-focus-ring-soft: rgba(190, 24, 93, 0.18);
+
+  --nx-sidebar-active-bg: #f9eaf0;
+  --nx-sidebar-active-text: #ae1655;
+  --nx-sidebar-accent: #be185d;
+
+  --nx-chart-1: #c42f6d;
+
+  --el-color-primary-rgb: 190, 24, 93;
+  --el-color-primary-light-3: #d7709b;
+  --el-color-primary-light-5: #e49ebb;
+  --el-color-primary-light-7: #efc8d8;
+  --el-color-primary-light-8: #f5dce7;
+  --el-color-primary-light-9: #faeff4;
+  --el-color-primary-dark-2: #ae1655;
+}
+
+/* 青碧（#0f766e） */
+html[data-accent='teal'] {
+  --nx-brand: #499791;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: #f1f7f6;
+  --nx-accent-100: #e0edec;
+  --nx-accent-200: #bcd9d6;
+  --nx-accent-300: #87bab6;
+  --nx-accent-400: #499791;
+  --nx-accent-500: #27847c;
+  --nx-accent-600: #0f766e;
+  --nx-accent-700: #0d665f;
+  --nx-accent-800: #0b5650;
+  --nx-accent-900: #094642;
+  --nx-accent-950: #052926;
+
+  --nx-accent: #0f766e;
+  --nx-accent-hover: #0d665f;
+  --nx-accent-active: #0b5650;
+  --nx-accent-solid: #0f766e;
+  --nx-accent-solid-hover: #0d665f;
+  --nx-accent-solid-active: #0b5650;
+  --nx-accent-soft: #e9f3f2;
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #0f766e;
+  --nx-focus-ring-soft: rgba(15, 118, 110, 0.18);
+
+  --nx-sidebar-active-bg: #e9f3f2;
+  --nx-sidebar-active-text: #0d665f;
+  --nx-sidebar-accent: #0f766e;
+
+  --nx-chart-1: #27847c;
+
+  --el-color-primary-rgb: 15, 118, 110;
+  --el-color-primary-light-3: #6aaaa5;
+  --el-color-primary-light-5: #9ac5c2;
+  --el-color-primary-light-7: #c5dedc;
+  --el-color-primary-light-8: #dbeae9;
+  --el-color-primary-light-9: #eef5f5;
+  --el-color-primary-dark-2: #0d665f;
+}
+
 
 /* ==========================================================================
    Dark theme
@@ -479,6 +716,230 @@ html.dark {
   --el-color-info-dark-2: var(--nx-info-strong);
 }
 
+/* ==========================================================================
+   主题色预设 · 深色覆盖（必须放在 html.dark 之后，保证覆盖基础深色 token）
+   ========================================================================== */
+
+/* 海蓝 · 深色 */
+html.dark[data-accent='blue'] {
+  --nx-brand: #7490dc;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: rgba(116, 144, 220, 0.06);
+  --nx-accent-100: rgba(116, 144, 220, 0.1);
+  --nx-accent-200: rgba(116, 144, 220, 0.2);
+  --nx-accent-300: #9db0e7;
+  --nx-accent-400: #7490dc;
+  --nx-accent-500: #5774c7;
+  --nx-accent-600: #1c4acd;
+  --nx-accent-700: #1b48c8;
+  --nx-accent-800: #1943b9;
+  --nx-accent-900: #173da9;
+  --nx-accent-950: #13328c;
+
+  --nx-accent: #8fa4e0;
+  --nx-accent-hover: #afbee9;
+  --nx-accent-active: #748ed8;
+  --nx-accent-solid: #1d4ed8;
+  --nx-accent-solid-hover: #1b48c8;
+  --nx-accent-solid-active: #1943b9;
+  --nx-accent-soft: rgba(116, 144, 220, 0.14);
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #8fa4e0;
+  --nx-focus-ring-soft: rgba(143, 164, 224, 0.24);
+
+  --nx-sidebar-active-bg: rgba(116, 144, 220, 0.14);
+  --nx-sidebar-active-text: #8fa4e0;
+  --nx-sidebar-accent: #7490dc;
+
+  --nx-chart-1: #7490dc;
+
+  --el-color-primary-rgb: 29, 78, 216;
+  --el-color-primary: var(--nx-accent);
+  --el-color-primary-light-3: #5c80e3;
+  --el-color-primary-light-5: #1a3a93;
+  --el-color-primary-light-7: #182e6c;
+  --el-color-primary-light-8: #172859;
+  --el-color-primary-light-9: rgba(116, 144, 220, 0.14);
+  --el-color-primary-dark-2: #afbee9;
+}
+
+/* 靛紫 · 深色 */
+html.dark[data-accent='violet'] {
+  --nx-brand: #9d74dc;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: rgba(157, 116, 220, 0.06);
+  --nx-accent-100: rgba(157, 116, 220, 0.1);
+  --nx-accent-200: rgba(157, 116, 220, 0.2);
+  --nx-accent-300: #baa0e4;
+  --nx-accent-400: #9d74dc;
+  --nx-accent-500: #8257c7;
+  --nx-accent-600: #6725cf;
+  --nx-accent-700: #6524cb;
+  --nx-accent-800: #5e21bc;
+  --nx-accent-900: #561fad;
+  --nx-accent-950: #481a91;
+
+  --nx-accent: #af92dd;
+  --nx-accent-hover: #c6b1e7;
+  --nx-accent-active: #9b77d5;
+  --nx-accent-solid: #6d28d9;
+  --nx-accent-solid-hover: #6524cb;
+  --nx-accent-solid-active: #5e21bc;
+  --nx-accent-soft: rgba(157, 116, 220, 0.14);
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #af92dd;
+  --nx-focus-ring-soft: rgba(175, 146, 221, 0.24);
+
+  --nx-sidebar-active-bg: rgba(157, 116, 220, 0.14);
+  --nx-sidebar-active-text: #af92dd;
+  --nx-sidebar-accent: #9d74dc;
+
+  --nx-chart-1: #9d74dc;
+
+  --el-color-primary-rgb: 109, 40, 217;
+  --el-color-primary: var(--nx-accent);
+  --el-color-primary-light-3: #9664e4;
+  --el-color-primary-light-5: #4e2194;
+  --el-color-primary-light-7: #3c1d6d;
+  --el-color-primary-light-8: #331b59;
+  --el-color-primary-light-9: rgba(157, 116, 220, 0.14);
+  --el-color-primary-dark-2: #c6b1e7;
+}
+
+/* 琥珀 · 深色 */
+html.dark[data-accent='amber'] {
+  --nx-brand: #dca174;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: rgba(220, 161, 116, 0.06);
+  --nx-accent-100: rgba(220, 161, 116, 0.1);
+  --nx-accent-200: rgba(220, 161, 116, 0.2);
+  --nx-accent-300: #e7bc9d;
+  --nx-accent-400: #dca174;
+  --nx-accent-500: #c78757;
+  --nx-accent-600: #9d4708;
+  --nx-accent-700: #944307;
+  --nx-accent-800: #833c06;
+  --nx-accent-900: #723406;
+  --nx-accent-950: #522504;
+
+  --nx-accent: #e1b28e;
+  --nx-accent-hover: #ebc8ad;
+  --nx-accent-active: #d89e74;
+  --nx-accent-solid: #a54b08;
+  --nx-accent-solid-hover: #944307;
+  --nx-accent-solid-active: #833c06;
+  --nx-accent-soft: rgba(220, 161, 116, 0.14);
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #e1b28e;
+  --nx-focus-ring-soft: rgba(225, 178, 142, 0.24);
+
+  --nx-sidebar-active-bg: rgba(220, 161, 116, 0.14);
+  --nx-sidebar-active-text: #e1b28e;
+  --nx-sidebar-accent: #dca174;
+
+  --nx-chart-1: #dca174;
+
+  --el-color-primary-rgb: 165, 75, 8;
+  --el-color-primary: var(--nx-accent);
+  --el-color-primary-light-3: #be7d4d;
+  --el-color-primary-light-5: #72380c;
+  --el-color-primary-light-7: #552d0f;
+  --el-color-primary-light-8: #472710;
+  --el-color-primary-light-9: rgba(220, 161, 116, 0.14);
+  --el-color-primary-dark-2: #ebc8ad;
+}
+
+/* 玫红 · 深色 */
+html.dark[data-accent='rose'] {
+  --nx-brand: #dc74a0;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: rgba(220, 116, 160, 0.06);
+  --nx-accent-100: rgba(220, 116, 160, 0.1);
+  --nx-accent-200: rgba(220, 116, 160, 0.2);
+  --nx-accent-300: #e79dbc;
+  --nx-accent-400: #dc74a0;
+  --nx-accent-500: #c75785;
+  --nx-accent-600: #b41758;
+  --nx-accent-700: #ae1655;
+  --nx-accent-800: #9e144d;
+  --nx-accent-900: #8e1246;
+  --nx-accent-950: #710e37;
+
+  --nx-accent: #e18eb1;
+  --nx-accent-hover: #eaaec7;
+  --nx-accent-active: #d8749d;
+  --nx-accent-solid: #be185d;
+  --nx-accent-solid-hover: #ae1655;
+  --nx-accent-solid-active: #9e144d;
+  --nx-accent-soft: rgba(220, 116, 160, 0.14);
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #e18eb1;
+  --nx-focus-ring-soft: rgba(225, 142, 177, 0.24);
+
+  --nx-sidebar-active-bg: rgba(220, 116, 160, 0.14);
+  --nx-sidebar-active-text: #e18eb1;
+  --nx-sidebar-accent: #dc74a0;
+
+  --nx-chart-1: #dc74a0;
+
+  --el-color-primary-rgb: 190, 24, 93;
+  --el-color-primary: var(--nx-accent);
+  --el-color-primary-light-3: #d0598a;
+  --el-color-primary-light-5: #821743;
+  --el-color-primary-light-7: #601635;
+  --el-color-primary-light-8: #50152e;
+  --el-color-primary-light-9: rgba(220, 116, 160, 0.14);
+  --el-color-primary-dark-2: #eaaec7;
+}
+
+/* 青碧 · 深色 */
+html.dark[data-accent='teal'] {
+  --nx-brand: #74dcd4;
+  --nx-on-brand: #0b1220;
+
+  --nx-accent-50: rgba(116, 220, 212, 0.06);
+  --nx-accent-100: rgba(116, 220, 212, 0.1);
+  --nx-accent-200: rgba(116, 220, 212, 0.2);
+  --nx-accent-300: #9de7e1;
+  --nx-accent-400: #74dcd4;
+  --nx-accent-500: #57c7be;
+  --nx-accent-600: #0e7169;
+  --nx-accent-700: #0d665f;
+  --nx-accent-800: #0b5650;
+  --nx-accent-900: #094642;
+  --nx-accent-950: #052926;
+
+  --nx-accent: #8ee1db;
+  --nx-accent-hover: #aeeae5;
+  --nx-accent-active: #74d8d0;
+  --nx-accent-solid: #0f766e;
+  --nx-accent-solid-hover: #0d665f;
+  --nx-accent-solid-active: #0b5650;
+  --nx-accent-soft: rgba(116, 220, 212, 0.14);
+  --nx-on-accent: #ffffff;
+  --nx-focus-ring: #8ee1db;
+  --nx-focus-ring-soft: rgba(142, 225, 219, 0.24);
+
+  --nx-sidebar-active-bg: rgba(116, 220, 212, 0.14);
+  --nx-sidebar-active-text: #8ee1db;
+  --nx-sidebar-accent: #74dcd4;
+
+  --nx-chart-1: #74dcd4;
+
+  --el-color-primary-rgb: 15, 118, 110;
+  --el-color-primary: var(--nx-accent);
+  --el-color-primary-light-3: #529c97;
+  --el-color-primary-light-5: #11544e;
+  --el-color-primary-light-7: #12403c;
+  --el-color-primary-light-8: #123634;
+  --el-color-primary-light-9: rgba(116, 220, 212, 0.14);
+  --el-color-primary-dark-2: #aeeae5;
+}
+
 html.dark .el-card {
   --el-card-bg-color: var(--nx-card-bg);
   --el-fill-color-blank: var(--nx-card-bg);
@@ -629,6 +1090,12 @@ html.dark .el-card {
   border-radius: var(--nx-card-radius);
   color: var(--nx-text);
   box-shadow: var(--nx-card-shadow);
+}
+/* 手机卡片内边距固定 16px（放在 .el-card 之后才能覆盖密度默认值） */
+@media (max-width: 599px) {
+  .el-card {
+    --el-card-padding: 16px;
+  }
 }
 /* 表格 */
 .el-table {
@@ -877,19 +1344,19 @@ button:focus-visible,
 /* ==========================================================================
    界面密度（html[data-density]）
    - 只缩放间距/字号/控件高度，不动颜色与圆角
-   - 默认（无属性）= 标准；紧凑为首次访问默认值，由 index.html 引导脚本设置
+   - 默认（无属性）= 标准，由 index.html 引导脚本与 useDensity 保持一致
    - 移动端 40px 触控高度优先级更高（见下方 @media）
    ========================================================================== */
 
 html[data-density='compact'] {
-  --nx-font-caption: 11px;
-  --nx-font-small: 12px;
-  --nx-font-body: 13px;
-  --nx-font-title: 15px;
-  --nx-font-lg: 19px;
-  --nx-font-stat: 22px;
-  --nx-font-stat-lg: 24px;
-  --nx-font-page-title: 17px;
+  --nx-font-caption: calc(11px * var(--nx-font-scale));
+  --nx-font-small: calc(12px * var(--nx-font-scale));
+  --nx-font-body: calc(13px * var(--nx-font-scale));
+  --nx-font-title: calc(15px * var(--nx-font-scale));
+  --nx-font-lg: calc(19px * var(--nx-font-scale));
+  --nx-font-stat: calc(22px * var(--nx-font-scale));
+  --nx-font-stat-lg: calc(24px * var(--nx-font-scale));
+  --nx-font-page-title: calc(17px * var(--nx-font-scale));
   --nx-space-1: 3px;
   --nx-space-2: 6px;
   --nx-space-3: 10px;
@@ -902,14 +1369,14 @@ html[data-density='compact'] {
 }
 
 html[data-density='relaxed'] {
-  --nx-font-caption: 13px;
-  --nx-font-small: 14px;
-  --nx-font-body: 15px;
-  --nx-font-title: 17px;
-  --nx-font-lg: 21px;
-  --nx-font-stat: 26px;
-  --nx-font-stat-lg: 30px;
-  --nx-font-page-title: 19px;
+  --nx-font-caption: calc(13px * var(--nx-font-scale));
+  --nx-font-small: calc(14px * var(--nx-font-scale));
+  --nx-font-body: calc(15px * var(--nx-font-scale));
+  --nx-font-title: calc(17px * var(--nx-font-scale));
+  --nx-font-lg: calc(21px * var(--nx-font-scale));
+  --nx-font-stat: calc(26px * var(--nx-font-scale));
+  --nx-font-stat-lg: calc(30px * var(--nx-font-scale));
+  --nx-font-page-title: calc(19px * var(--nx-font-scale));
   --nx-space-1: 5px;
   --nx-space-2: 10px;
   --nx-space-3: 14px;
@@ -930,6 +1397,21 @@ html[data-density='compact'] .el-table th.el-table__cell {
 html[data-density='relaxed'] .el-table td.el-table__cell,
 html[data-density='relaxed'] .el-table th.el-table__cell {
   padding: 12px 0;
+}
+
+/* ==========================================================================
+   显示大小（html[data-display-size]）
+   - 只缩放字号，不改间距、控件高度与表格行高
+   - 默认（standard）不写属性：--nx-font-scale 回落到 :root 的 1
+   ========================================================================== */
+html[data-display-size='small'] {
+  --nx-font-scale: 0.9;
+}
+html[data-display-size='large'] {
+  --nx-font-scale: 1.1;
+}
+html[data-display-size='xlarge'] {
+  --nx-font-scale: 1.2;
 }
 
 /* 手机 / 折叠屏：所有密度统一提升到 40px 触控高度（放在密度块之后覆盖） */

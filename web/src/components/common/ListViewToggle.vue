@@ -44,7 +44,7 @@ function select(mode: ListViewMode) {
   gap: 2px;
   height: var(--el-component-size);
   padding: 3px;
-  border: 1px solid var(--nx-border-subtle);
+  border: 1px solid var(--nx-border-control);
   border-radius: var(--nx-radius-md);
   background: var(--nx-inset);
 }

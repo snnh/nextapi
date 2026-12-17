@@ -64,7 +64,7 @@ defineSlots<{ default?: () => unknown }>()
 .context-icon {
   flex: none;
   color: var(--nx-accent-hover);
-  font-size: 14px;
+  font-size: var(--nx-font-body);
 }
 .context-lead {
   flex: none;
@@ -108,7 +108,7 @@ defineSlots<{ default?: () => unknown }>()
   border-radius: 50%;
   background: transparent;
   color: inherit;
-  font-size: 12px;
+  font-size: max(12px, var(--nx-font-caption));
   cursor: pointer;
   opacity: 0.72;
   transition: background-color var(--nx-dur-fast) var(--nx-ease),

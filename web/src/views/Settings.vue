@@ -10,7 +10,7 @@
           <span>环境锁定 <b>{{ envCount }}</b></span>
         </div>
       </div>
-      <div class="page-head-actions">
+      <div v-if="activeTab !== 'appearance'" class="page-head-actions">
         <el-button :icon="Refresh" :loading="settingsLoading" @click="refreshSettings">刷新设置</el-button>
       </div>
     </div>
@@ -79,7 +79,7 @@
       </EmptyState>
 
       <p class="settings-home-hint">
-        运行参数保存后立即生效；标注「下次启动」的项需重启服务。
+        运行参数保存后立即生效；外观修改实时生效；标注「下次启动」的项需重启服务。
       </p>
     </div>
 
@@ -116,7 +116,11 @@
       <div class="settings-content">
         <div class="settings-detail-head" :class="{ 'is-wide': isWide }">
           <!-- 手机：返回在顶栏；这里只在运行参数有未保存修改时提示。平板保留返回 + 刷新 -->
-          <div v-if="!isWide" class="settings-detail-bar" :class="{ 'is-mobile': isMobile }">
+          <div
+            v-if="!isWide && !(isMobile && activeTab === 'appearance')"
+            class="settings-detail-bar"
+            :class="{ 'is-mobile': isMobile }"
+          >
             <el-button v-if="!isMobile" class="settings-back" link :icon="ArrowLeft" @click="goHome">
               全部设置
             </el-button>
@@ -130,6 +134,7 @@
               未保存 {{ runtimeDirty }}
             </el-tag>
             <el-button
+              v-if="activeTab !== 'appearance'"
               :icon="Refresh"
               :loading="settingsLoading"
               :circle="!isMobile"
@@ -178,6 +183,9 @@
         <div v-if="visited.has('audit')" v-show="activeTab === 'audit'">
           <AuditPanel />
         </div>
+        <div v-if="visited.has('appearance')" v-show="activeTab === 'appearance'">
+          <AppearancePanel />
+        </div>
         <div v-if="visited.has('security')" v-show="activeTab === 'security'">
           <TotpPanel />
         </div>
@@ -204,10 +212,11 @@ import {
   watch,
 } from 'vue'
 import type { Component } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import {
   ArrowLeft,
+  Brush,
   Connection,
   Document,
   Lock,
@@ -271,9 +280,14 @@ const SystemInfoPanel = defineAsyncComponent({
   loadingComponent: PanelLoading,
   delay: ASYNC_PANEL_DELAY,
 })
+const AppearancePanel = defineAsyncComponent({
+  loader: () => import('@/components/settings/AppearancePanel.vue'),
+  loadingComponent: PanelLoading,
+  delay: ASYNC_PANEL_DELAY,
+})
 
 /** 设置分类名，用于侧栏/列表与 ?tab= 深链恢复 */
-const TAB_NAMES = ['runtime', 'proxy', 'update', 'audit', 'security', 'system'] as const
+const TAB_NAMES = ['runtime', 'proxy', 'update', 'audit', 'appearance', 'security', 'system'] as const
 type TabName = (typeof TAB_NAMES)[number]
 
 interface SettingsTab {
@@ -318,6 +332,14 @@ const SETTINGS_TABS: readonly SettingsTab[] = [
     group: 'ops',
     summary: '管理端操作记录',
     keywords: '审计 操作 登录 记录 日志',
+  },
+  {
+    name: 'appearance',
+    label: '外观',
+    icon: Brush,
+    group: 'system',
+    summary: '主题模式、主题色、显示大小与界面密度',
+    keywords: '外观 主题 主题色 颜色 皮肤 显示大小 字号 字体 大小 密度 紧凑 标准 宽松 深色 暗色 浅色 跟随系统',
   },
   {
     name: 'security',
@@ -431,6 +453,9 @@ function categoryStatus(t: SettingsTab): Pick<SettingsNavItem, 'status' | 'tone'
     return updateEnabled.value
       ? { status: '自动检查开', tone: 'success' }
       : { status: '自动检查关', tone: 'neutral' }
+  }
+  if (t.name === 'appearance') {
+    return { status: '仅本机', tone: 'neutral' }
   }
   if (t.name === 'security') {
     if (totpEnabled.value === null) return {}
@@ -620,6 +645,20 @@ async function goHome() {
   scrollMainTop()
 }
 
+/**
+ * 同一路由仅 query 变化（浏览器前进后退、顶栏「外观设置」等）时，
+ * 也要走运行参数未保存确认；设置页内部切分类已先 switchTab，activeTab 已更新，不重复弹窗。
+ */
+onBeforeRouteUpdate(async (to) => {
+  const raw = to.query.tab
+  const target =
+    typeof raw === 'string' && (TAB_NAMES as readonly string[]).includes(raw)
+      ? (raw as TabName)
+      : null
+  if (target && target !== activeTab.value) return onBeforeLeave()
+  return true
+})
+
 /** 离开设置页时同样保护未保存修改（SPA 路由跳转） */
 onBeforeRouteLeave(async () => {
   if (!runtimeHasUnsaved()) return true
@@ -651,6 +690,10 @@ watch(
       if (v !== activeTab.value) {
         activeTab.value = v
         visited.add(v)
+        if (!isWide.value) {
+          contentReady.value = true
+          scrollMainTop()
+        }
       }
       if (!isWide.value) navListOpen.value = false
       return

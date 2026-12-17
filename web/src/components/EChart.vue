@@ -15,6 +15,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers'
 import type { EChartsOption } from 'echarts'
 import { useTheme } from '@/composables/useTheme'
+import { useAccentColor } from '@/composables/useAccentColor'
 import { readChartTheme, type ChartTheme } from '@/utils/chartTheme'
 
 echarts.use([
@@ -43,6 +44,7 @@ const el = ref<HTMLDivElement>()
 let chart: EChartsInstance | null = null
 let observer: ResizeObserver | null = null
 const { resolved } = useTheme()
+const { accent } = useAccentColor()
 
 type PlainObject = Record<string, unknown>
 
@@ -125,10 +127,8 @@ onMounted(() => {
 })
 
 // option 由父组件 computed 整体替换；浅监听即可，避免每次刷新深度遍历大数组。
-watch(() => props.option, () => render())
-
-// 浅色/深色切换：重取 token 并重绘（不销毁实例）
-watch(resolved, () => {
+// 与主题/主题色合并为同一 watcher：同一次 flush 中多个来源变化只重绘一次。
+watch([() => props.option, resolved, accent], () => {
   render()
   applyLoading()
 })
