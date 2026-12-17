@@ -17,21 +17,21 @@
       @submit.prevent
       @keyup.enter="onFormKeyEnter"
     >
-      <nav class="form-nav" aria-label="表单分区">
+      <nav class="nx-form-nav" aria-label="表单分区">
         <el-button size="small" @click="scrollToSection('rule-basic')">基础</el-button>
         <el-button size="small" @click="scrollToSection('rule-price')">维度与分段</el-button>
         <el-button size="small" @click="scrollToSection('rule-period')">生效与排序</el-button>
         <el-button size="small" @click="scrollToSection('rule-reference')">参考工具</el-button>
       </nav>
 
-      <section id="rule-basic" class="form-section">
-        <div class="form-section-head">
+      <section id="rule-basic" class="nx-form-section">
+        <div class="nx-form-section-head">
           <div>
             <h3>基础</h3>
             <p>选择上游与模型，并确认计价口径</p>
           </div>
         </div>
-        <div class="form-grid">
+        <div class="nx-form-grid">
           <el-form-item label="上游" prop="upstream_id">
             <el-select class="w-full" v-model="form.upstream_id" filterable placeholder="请选择上游">
               <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
@@ -56,7 +56,7 @@
 
           <el-form-item label="基础单价" prop="base_price">
             <el-input-number class="w-full" v-model="form.base_price" :min="0" :precision="10" :controls="false" />
-            <p class="form-hint">按计价单位设置（如每 1M token / 每张 / 每秒）</p>
+            <p class="nx-form-hint">按计价单位设置（如每 1M token / 每张 / 每秒）</p>
           </el-form-item>
 
           <el-form-item label="上下文基准" prop="context_basis">
@@ -64,13 +64,13 @@
               <el-option value="prompt_tokens" label="按 prompt_tokens（仅输入 token）" />
               <el-option value="total_tokens" label="按 total_tokens（输入 + 输出）" />
             </el-select>
-            <p class="form-hint">分段「min/max_prompt_tokens」按此基准判定</p>
+            <p class="nx-form-hint">分段「min/max_prompt_tokens」按此基准判定</p>
           </el-form-item>
         </div>
       </section>
 
-      <section id="rule-price" class="form-section">
-        <div class="form-section-head">
+      <section id="rule-price" class="nx-form-section">
+        <div class="nx-form-section-head">
           <div>
             <h3>维度与分段</h3>
             <p>按图片/视频维度，或按上下文长度、时段设置阶梯价</p>
@@ -79,7 +79,7 @@
 
         <el-form-item v-if="isMediaUnit(form.unit)" label="维度" prop="dimensions">
           <div class="dim-editor">
-            <p class="form-hint">
+            <p class="nx-form-hint">
               图片/视频按维度（dimensions）计价。维度键建议：
               <el-tag v-for="k in DIMENSION_KEY_HINTS" :key="k" size="small" effect="plain" class="dim-khint">
                 {{ k }}
@@ -105,14 +105,14 @@
         </el-form-item>
       </section>
 
-      <section id="rule-period" class="form-section">
-        <div class="form-section-head">
+      <section id="rule-period" class="nx-form-section">
+        <div class="nx-form-section-head">
           <div>
             <h3>生效与排序</h3>
             <p>控制规则生效时间、命中优先级与启用状态</p>
           </div>
         </div>
-        <div class="form-grid">
+        <div class="nx-form-grid">
           <el-form-item label="有效期开始" prop="effective_from">
             <el-date-picker
               class="w-full"
@@ -137,7 +137,7 @@
 
           <el-form-item label="优先级">
             <el-input-number class="w-full" v-model="form.priority" :min="0" />
-            <p class="form-hint">数值大优先</p>
+            <p class="nx-form-hint">数值大优先</p>
           </el-form-item>
 
           <el-form-item label="排序">
@@ -145,16 +145,16 @@
           </el-form-item>
 
           <el-form-item label="启用">
-            <div class="switch-line">
+            <div class="nx-switch-line">
               <el-switch v-model="form.enabled" />
-              <span class="form-hint">关闭后该规则不参与计价</span>
+              <span class="nx-form-hint">关闭后该规则不参与计价</span>
             </div>
           </el-form-item>
         </div>
       </section>
 
-      <section id="rule-reference" class="form-section">
-        <div class="form-section-head">
+      <section id="rule-reference" class="nx-form-section">
+        <div class="nx-form-section-head">
           <div>
             <h3>参考工具</h3>
             <p>从其他上游复制同类定价，或用倍率快速换算单价</p>
@@ -461,66 +461,22 @@ defineExpose({ open })
 .rule-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--nx-space-3);
 }
-
-/* 分区导航：吸顶横向胶囊，窄屏可横向滑动 */
-.form-nav {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px;
-  margin: -4px 0 0;
-  overflow-x: auto;
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-subtle);
-  scrollbar-width: none;
+/* 全局 .nx-form-* 提供分区套件；这里只保留规则表单的少量布局差异 */
+.rule-form .nx-form-nav {
+  margin: 0;
 }
-.form-nav::-webkit-scrollbar {
-  display: none;
-}
-.form-nav :deep(.el-button) {
-  flex: none;
-  margin-left: 0;
+.rule-form .nx-form-nav :deep(.el-button) {
   border: 1px solid transparent;
-  border-radius: 999px;
   background: transparent;
   color: var(--nx-text-2);
 }
-.form-nav :deep(.el-button:hover) {
+.rule-form .nx-form-nav :deep(.el-button:hover) {
   border-color: var(--nx-border-subtle);
   background: var(--nx-surface);
   color: var(--nx-text);
 }
-
-.form-section {
-  padding: 16px;
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: 18px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
-  scroll-margin-top: 56px;
-}
-.form-section-head {
-  margin-bottom: 12px;
-}
-.form-section-head h3 {
-  margin: 0;
-  color: var(--nx-text);
-  font-size: var(--nx-font-title);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.form-section-head p {
-  margin: 2px 0 0;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-  line-height: 1.5;
-}
-
 .rule-form :deep(.el-form-item) {
   margin-bottom: 14px;
 }
@@ -533,32 +489,14 @@ defineExpose({ open })
 .rule-form :deep(.el-form-item__content) {
   flex-wrap: wrap;
 }
-.form-grid {
-  display: grid;
+/* 规则表单在 720px 以上才并两列（全局断点是 600），保持原布局节奏 */
+.rule-form .nx-form-grid {
   grid-template-columns: 1fr;
-  gap: 0 16px;
 }
 @media (min-width: 720px) {
-  .form-grid {
+  .rule-form .nx-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-.form-hint {
-  width: 100%;
-  margin: 6px 0 0;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-  line-height: 1.5;
-}
-.switch-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  min-height: 32px;
-}
-.switch-line .form-hint {
-  margin: 0;
 }
 
 .dim-editor {
@@ -617,20 +555,16 @@ defineExpose({ open })
 }
 
 @media (max-width: 359px) {
-  .form-nav {
+  .rule-form .nx-form-nav {
     gap: 2px;
     padding: 4px;
   }
-  .form-nav :deep(.el-button) {
+  .rule-form .nx-form-nav :deep(.el-button) {
     padding: 5px 8px;
     font-size: var(--nx-font-caption);
   }
 }
 @media (max-width: 599px) {
-  .form-section {
-    padding: 14px;
-    border-radius: 16px;
-  }
   .dim-row {
     flex-wrap: wrap;
   }

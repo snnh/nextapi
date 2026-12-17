@@ -31,7 +31,7 @@
       <!-- 卡片视图：窄屏默认；宽屏可切换，时间、管理员与对象信息更集中 -->
       <div v-if="showCards" v-loading="loading" class="audit-cards">
         <EmptyState v-if="!rows.length && !loading" announce title="暂无审计日志" description="调整筛选条件或稍后再试" />
-        <article v-for="row in rows" :key="row.id" class="audit-card">
+        <article v-for="row in rows" :key="row.id" class="audit-card card-subtle">
           <div class="audit-card-head">
             <el-tag size="small" type="primary" effect="plain" class="mono">{{ row.action }}</el-tag>
             <span class="audit-card-time">{{ fmtTime(row.created_at) }}</span>
@@ -223,34 +223,32 @@ onMounted(load)
 }
 .summary-pre {
   margin: 0;
+  padding: var(--nx-space-3);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--nx-font-small);
   line-height: 1.6;
-  background: var(--el-fill-color-light);
-  padding: 12px;
-  border-radius: var(--nx-radius);
   max-height: 60vh;
   overflow: auto;
 }
 
-/* 手机：审计卡片 */
+/* 手机：审计卡片（外框走全局 .card-subtle，内层浅底卡不叠阴影） */
 .audit-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--nx-space-2);
 }
 .audit-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  min-width: 0;
 }
 .audit-card-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--nx-space-2);
 }
 .audit-card-time {
   margin-left: auto;
@@ -263,19 +261,19 @@ onMounted(load)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
-  margin-top: 6px;
+  gap: var(--nx-space-1) var(--nx-space-2);
+  margin-top: var(--nx-space-1);
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   line-height: 1.5;
 }
 .audit-card-foot {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: var(--nx-space-2);
+  padding-top: var(--nx-space-2);
   border-top: 1px solid var(--nx-border-subtle);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 599px) {
   /* 手机：两个过滤条件各占一行，查询/重置并排 */
   .audit-panel .toolbar .filter-input {
     flex: 1 0 100%;

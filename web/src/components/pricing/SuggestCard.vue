@@ -138,10 +138,10 @@ function adopt(rule: PriceRuleRow) {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 10px;
+  margin-bottom: var(--nx-space-2);
   font-size: var(--nx-font-small);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 .suggest-error {
   display: flex;
@@ -157,9 +157,9 @@ function adopt(rule: PriceRuleRow) {
   gap: 8px;
 }
 .suggest-group {
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius);
-  padding: 8px 10px;
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  padding: var(--nx-space-2) var(--nx-space-3);
   background: var(--nx-surface);
 }
 .suggest-upstream {
@@ -173,7 +173,7 @@ function adopt(rule: PriceRuleRow) {
   font-weight: 600;
 }
 .suggest-u-name.is-other {
-  color: var(--el-color-warning-dark-2);
+  color: var(--nx-warning-strong);
 }
 .suggest-rule {
   display: flex;
@@ -194,14 +194,14 @@ function adopt(rule: PriceRuleRow) {
 }
 .suggest-price {
   font-size: var(--nx-font-caption);
-  color: var(--el-color-primary);
+  color: var(--nx-accent);
 }
 .suggest-segs {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .suggest-no-seg {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 </style>

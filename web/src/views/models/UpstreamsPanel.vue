@@ -182,12 +182,11 @@
                   </el-dropdown-item>
                   <el-dropdown-item v-if="quotaSupported(row)" command="quota">余额/额度</el-dropdown-item>
                   <el-dropdown-item v-if="isDevin(row)" command="reauth">重新授权</el-dropdown-item>
-                  <el-dropdown-item command="routes">配置模型路由</el-dropdown-item>
                   <el-dropdown-item
                     command="delete"
                     divided
                     :disabled="deletingSet.has(row.id)"
-                    style="color: var(--nx-danger)"
+                    class="text-danger"
                   >
                     {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
                   </el-dropdown-item>
@@ -348,7 +347,7 @@
                     command="delete"
                     divided
                     :disabled="deletingSet.has(row.id)"
-                    style="color: var(--nx-danger)"
+                    class="text-danger"
                   >
                     {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
                   </el-dropdown-item>
@@ -383,7 +382,7 @@
                       command="delete"
                       divided
                       :disabled="deletingSet.has(row.id)"
-                      style="color: var(--nx-danger)"
+                      class="text-danger"
                     >
                       {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
                     </el-dropdown-item>
@@ -460,7 +459,7 @@
 
       <!-- 安全验证表单 -->
       <el-form v-else label-width="110px" @submit.prevent @keyup.enter="submitReveal">
-        <div class="hint" style="margin-bottom: 14px">
+        <div class="hint mb-4">
           查看「{{ revealRow?.name }}」的完整 API Key 属于敏感操作，需管理员二次验证；明文仅本次展示。
         </div>
         <el-form-item label="管理员密码">
@@ -483,7 +482,7 @@
             clearable
           />
         </el-form-item>
-        <div v-if="revealNeedTotp" class="hint" style="padding-left: 110px">
+        <div v-if="revealNeedTotp" class="hint reveal-totp-hint">
           该账号已启用 TOTP，需同时填写认证器动态码。
         </div>
       </el-form>
@@ -1177,10 +1176,10 @@ function closeRevealSecret() {
   gap: 10px;
 }
 .up-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .up-card-head {
   display: flex;
@@ -1232,11 +1231,28 @@ function closeRevealSecret() {
   flex-wrap: wrap;
 }
 .status-button {
+  display: inline-flex;
+  align-items: center;
   padding: 0;
   border: 0;
+  border-radius: var(--nx-radius-sm);
   background: none;
   cursor: pointer;
   line-height: 1;
+}
+.status-button:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 2px;
+}
+
+/* 查看 API Key 弹窗里的 TOTP 说明：与输入框左缘对齐，手机标签顶置后不再缩进 */
+.reveal-totp-hint {
+  padding-left: 110px;
+}
+@media (max-width: 599px) {
+  .reveal-totp-hint {
+    padding-left: 0;
+  }
 }
 .credential {
   display: inline-flex;
@@ -1270,6 +1286,10 @@ function closeRevealSecret() {
 }
 
 @media (max-width: 839px) {
+  /* 手机触控：可点目标 ≥ 40px（--nx-touch） */
+  .status-button {
+    min-height: var(--nx-touch);
+  }
   .table-head {
     align-items: stretch;
   }
@@ -1295,10 +1315,10 @@ function closeRevealSecret() {
   font-variant-numeric: tabular-nums;
 }
 .quota-summary.stale {
-  color: var(--el-text-color-placeholder);
+  color: var(--nx-text-placeholder);
 }
 .quota-empty {
-  color: var(--el-text-color-placeholder);
+  color: var(--nx-text-placeholder);
 }
 
 @media (min-width: 1100px) {

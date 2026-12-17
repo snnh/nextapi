@@ -336,15 +336,19 @@
             </span>
           </div>
           <div class="log-card-meta hint">
-            <div class="log-card-meta-row">
-              <span :title="fmtTime(row.ts)">{{ fmtLogTime(row.ts) }}</span>
-              <span v-if="row.request_id" class="mono" :title="row.request_id">#{{ row.request_id.slice(-8) }}</span>
+            <div class="meta-list log-card-meta-row">
+              <span class="meta-item" :title="fmtTime(row.ts)">{{ fmtLogTime(row.ts) }}</span>
+              <span v-if="row.request_id" class="mono meta-item" :title="row.request_id">
+                #{{ row.request_id.slice(-8) }}
+              </span>
             </div>
-            <div class="log-card-meta-row">
-              <span>{{ row.upstream_name || '未知上游' }}</span>
-              <span>{{ fmtDur(row.latency_ms) }}</span>
-              <span v-if="row.stream">流式</span>
-              <el-tag v-if="row.degraded" size="small" type="warning" effect="plain">降级</el-tag>
+            <div class="meta-list log-card-meta-row">
+              <span class="meta-item">{{ row.upstream_name || '未知上游' }}</span>
+              <span class="meta-item">{{ fmtDur(row.latency_ms) }}</span>
+              <span v-if="row.stream" class="meta-item">流式</span>
+              <el-tag v-if="row.degraded" size="small" type="warning" effect="plain" class="tag-gap">
+                降级
+              </el-tag>
             </div>
           </div>
           <div v-if="row.error" class="log-card-error" :title="row.error">{{ row.error }}</div>
@@ -513,11 +517,11 @@
 
     <!-- 清理旧日志弹窗 -->
     <el-dialog v-model="cleanupVisible" title="清理旧日志" class="dlg" :close-on-click-modal="false">
-      <div class="cleanup-desc hint">
+      <div class="card-subtle hint cleanup-desc">
         日志按 30 天一个分区存储。清理只能整分区删除，不会动未到期的分区，系统也不会自动清理。
         建议先预览要删的分区，确认后再删除。
       </div>
-      <div class="f-item" style="margin-bottom: 6px">
+      <div class="f-item mb-2">
         <span class="f-label">截止时间</span>
         <el-date-picker
           class="w-260"
@@ -528,7 +532,7 @@
           :disabled-date="disableFutureDate"
           />
       </div>
-      <div class="hint" style="margin-bottom: 10px">
+      <div class="hint mb-3">
         实际截止时间会按分区边界向前对齐；独立配额计数不受影响。
       </div>
 
@@ -1268,7 +1272,7 @@ defineExpose({ refresh })
 }
 .quick-more-divider {
   height: 1px;
-  margin: 2px 0;
+  margin: var(--nx-space-1) 0;
   background: var(--nx-border-subtle);
 }
 .quick-more {
@@ -1292,7 +1296,7 @@ defineExpose({ refresh })
   display: flex;
   justify-content: flex-end;
   gap: var(--nx-space-2);
-  margin-top: 2px;
+  margin-top: var(--nx-space-1);
 }
 .quick-more-actions .el-button {
   margin-left: 0;
@@ -1306,16 +1310,20 @@ defineExpose({ refresh })
     position: sticky;
     flex-wrap: nowrap;
     gap: var(--nx-space-2);
-    padding: 6px 0;
+    /* 按钮已是 40px 触控高度，纵向留 4px 即可保持吸顶条总高不涨 */
+    padding: var(--nx-space-1) 0;
   }
   .log-quick-filters .el-button {
     flex: none;
     margin-left: 0;
-    /* EP 默认按钮高 32px：工具栏是高频触控区，统一抬到 36px */
-    height: 36px;
+    /* 工具栏是高频触控区：手机统一 40px 触控高度（--nx-touch），不再压回 36px */
+    height: auto;
+    min-height: var(--nx-touch);
   }
   .log-quick-filters .el-button.is-circle {
-    width: 36px;
+    width: var(--nx-touch);
+    height: var(--nx-touch);
+    min-height: var(--nx-touch);
   }
   /* 摘要已说明当前条件，标签让位给操作按钮（320px 下不再挤掉按钮） */
   .quick-label {
@@ -1339,7 +1347,7 @@ defineExpose({ refresh })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 6px;
+  margin-bottom: var(--nx-space-2);
 }
 .log-col-picker :deep(.el-checkbox) {
   display: flex;
@@ -1350,29 +1358,30 @@ defineExpose({ refresh })
 .log-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: var(--nx-space-3);
+  padding: var(--nx-space-3);
 }
 
 .log-skeleton-row {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--nx-space-4);
 }
 
 .log-skeleton-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--nx-border-subtle);
+  gap: var(--nx-space-2);
+  padding: var(--nx-space-3);
+  border: 1px solid var(--nx-card-border);
   border-radius: var(--nx-radius-md);
+  background: var(--nx-card-bg);
 }
 .time-cell,
 .model-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--nx-space-1);
   min-width: 0;
 }
 .time-main,
@@ -1382,17 +1391,17 @@ defineExpose({ refresh })
   white-space: nowrap;
 }
 .time-rid {
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
 }
 .proto-line {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--nx-space-1);
   flex-wrap: wrap;
 }
 .status-sub {
-  margin-top: 2px;
+  margin-top: var(--nx-space-1);
   line-height: 1.3;
   white-space: normal;
 }
@@ -1401,35 +1410,37 @@ defineExpose({ refresh })
 .log-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--nx-space-2);
   min-height: 80px;
 }
+/* 日志卡片：与全站内容卡同一配方（1px 边框 + 极轻阴影 + 16px 圆角） */
 .log-card {
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: var(--nx-radius-md);
-  padding: 10px 12px;
-  background: var(--el-bg-color);
+  padding: var(--nx-space-3);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 .log-card-head,
 .log-card-meta,
 .log-card-foot {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--nx-space-2);
   min-width: 0;
 }
 .log-card-head {
-  margin-bottom: 4px;
+  margin-bottom: var(--nx-space-1);
 }
 .log-card-model {
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .log-card-cost {
-  color: var(--el-text-color-regular);
+  color: var(--nx-text-2);
   font-size: var(--nx-font-caption);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1437,17 +1448,15 @@ defineExpose({ refresh })
 .log-card-meta {
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--nx-space-1);
   font-size: var(--nx-font-caption);
 }
+/* 元信息行用全局 .meta-list / .meta-item 点分排布，这里只保留换行间距 */
 .log-card-meta-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: var(--nx-space-1) 0;
 }
 .log-card-foot {
-  margin-top: 6px;
+  margin-top: var(--nx-space-2);
   font-size: var(--nx-font-caption);
 }
 
@@ -1456,10 +1465,10 @@ defineExpose({ refresh })
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-bottom: 12px;
+  gap: var(--nx-space-1) var(--nx-space-2);
+  margin-bottom: var(--nx-space-3);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 
 .convert-tag {
@@ -1468,25 +1477,25 @@ defineExpose({ refresh })
 
 .token-cell {
   display: flex;
-  gap: 8px;
+  gap: var(--nx-space-2);
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 
 .cost-cell {
   font-size: var(--nx-font-caption);
   line-height: 1.5;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 
 
 .json-cards {
-  margin-top: 4px;
+  margin-top: var(--nx-space-1);
   border-top: 0;
   border-bottom: 0;
 }
 .json-cards :deep(.el-collapse-item__header) {
-  padding: 8px 0;
+  padding: var(--nx-space-2) 0;
   border-bottom: 1px solid var(--nx-border-subtle);
   background: transparent;
   color: var(--nx-text-2);
@@ -1497,24 +1506,24 @@ defineExpose({ refresh })
   background: transparent;
 }
 .json-cards :deep(.el-collapse-item__content) {
-  padding-bottom: 10px;
+  padding-bottom: var(--nx-space-3);
 }
 
 /* 详情抽屉：顶部 request_id 卡 + 分区卡片 */
 .detail-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--nx-space-3);
 }
 .detail-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: 16px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  gap: var(--nx-space-2);
+  padding: var(--nx-space-2) var(--nx-space-4);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
   flex-wrap: wrap;
 }
 .detail-head .rid {
@@ -1525,18 +1534,18 @@ defineExpose({ refresh })
   word-break: break-all;
 }
 .detail-card {
-  padding: 14px 16px;
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: 18px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  padding: var(--nx-space-4);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 .detail-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: var(--nx-space-2);
+  margin-bottom: var(--nx-space-2);
 }
 .detail-card-head h3 {
   margin: 0;
@@ -1551,7 +1560,7 @@ defineExpose({ refresh })
   background: transparent;
 }
 .detail-desc :deep(.el-descriptions__cell) {
-  padding: 8px 0;
+  padding: var(--nx-space-2) 0;
   border-bottom: 1px solid var(--nx-border-subtle);
   vertical-align: top;
 }
@@ -1569,7 +1578,7 @@ defineExpose({ refresh })
 .status-cell {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--nx-space-1);
 }
 .status-cell .has-error {
   cursor: help;
@@ -1592,23 +1601,24 @@ defineExpose({ refresh })
 
 /* 详情错误块（区别于「无数据」空态；列表错误态用全局样式） */
 .error-block {
-  margin-top: 14px;
-  padding: 10px 12px;
-  background: var(--el-color-danger-light-9);
-  color: var(--el-color-danger);
+  margin-top: var(--nx-space-3);
+  padding: var(--nx-space-3);
+  border: 1px solid var(--nx-danger-border);
   border-radius: var(--nx-radius);
-  font-family: 'SFMono-Regular', Consolas, Menlo, monospace;
+  background: var(--nx-danger-soft);
+  color: var(--nx-danger);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: var(--nx-font-small);
+  line-height: 1.6;
   word-break: break-all;
 }
 
 .cleanup-summary {
-  margin-bottom: 10px;
+  margin-bottom: var(--nx-space-3);
 }
+/* 说明块复用全局 .card-subtle 配方，这里只负责与下方字段的间距 */
 .cleanup-desc {
-  margin-bottom: 14px;
-  padding: 10px 12px;
-  background: var(--el-fill-color-light);
-  border-radius: var(--nx-radius);
+  margin-bottom: var(--nx-space-3);
 }
 
 /* 日志行/卡片整行进入详情；内部按钮阻止冒泡 */
@@ -1637,7 +1647,7 @@ defineExpose({ refresh })
   outline-offset: 2px;
 }
 .log-card-error {
-  margin-top: 6px;
+  margin-top: var(--nx-space-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

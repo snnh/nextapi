@@ -1,7 +1,7 @@
 <template>
   <div class="proxy-panel">
     <!-- 说明默认收起：一行摘要 + 展开全文（原文只在需要排查时看） -->
-    <div class="proxy-note">
+    <div class="proxy-note card-subtle">
       <div class="proxy-note-head">
         <el-icon class="proxy-note-icon"><InfoFilled /></el-icon>
         <span class="proxy-note-summary">
@@ -62,7 +62,7 @@
             <el-button type="primary" :icon="Plus" @click="openCreate">新建代理</el-button>
           </template>
         </EmptyState>
-        <article v-for="row in filtered" :key="row.id" class="proxy-card">
+        <article v-for="row in filtered" :key="row.id" class="proxy-card card-subtle">
           <div class="proxy-card-head">
             <div class="proxy-card-name">{{ row.name }}</div>
             <el-tag :type="kindType(row.kind)" size="small" effect="plain">{{ row.kind }}</el-tag>
@@ -638,18 +638,15 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 说明条走全局 .card-subtle（内层浅底卡），这里只补块间距 */
 .proxy-note {
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: var(--nx-radius-md);
-  background: var(--nx-subtle);
+  margin-bottom: var(--nx-space-3);
 }
 .proxy-note-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--nx-space-1) var(--nx-space-2);
   font-size: var(--nx-font-small);
 }
 .proxy-note-icon {
@@ -659,17 +656,17 @@ onMounted(load)
   color: var(--nx-text-2);
 }
 .proxy-note-body {
-  margin-top: 8px;
+  margin-top: var(--nx-space-2);
   color: var(--nx-text-3);
   font-size: var(--nx-font-small);
   line-height: 1.65;
 }
 .proxy-panel .mono {
+  padding: 1px var(--nx-space-2);
+  border-radius: var(--nx-radius-sm);
+  background: var(--nx-inset);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--nx-font-caption);
-  background: var(--el-fill-color-light);
-  border-radius: var(--nx-radius-sm);
-  padding: 1px 6px;
 }
 .tip-item {
   font-size: var(--nx-font-caption);
@@ -680,38 +677,35 @@ onMounted(load)
   width: 100%;
 }
 .pwd-block .el-checkbox {
-  margin-top: 6px;
+  margin-top: var(--nx-space-1);
 }
 .tags-editor {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--nx-space-2);
   width: 100%;
 }
 .tag-input {
   width: 220px;
 }
 .hint {
-  margin-top: 6px;
+  margin-top: var(--nx-space-1);
 }
 
-/* 手机：代理卡片 */
+/* 手机：代理卡片（外框走全局 .card-subtle，内层浅底卡不叠阴影） */
 .proxy-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--nx-space-2);
 }
 .proxy-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  min-width: 0;
 }
 .proxy-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--nx-space-2);
 }
 .proxy-card-name {
   flex: 1;
@@ -724,7 +718,7 @@ onMounted(load)
   white-space: nowrap;
 }
 .proxy-panel .proxy-card-addr {
-  margin-top: 6px;
+  margin-top: var(--nx-space-1);
   padding: 0;
   background: none;
   color: var(--nx-text-2);
@@ -734,8 +728,8 @@ onMounted(load)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
-  margin-top: 6px;
+  gap: var(--nx-space-1) var(--nx-space-2);
+  margin-top: var(--nx-space-1);
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
 }
@@ -746,9 +740,9 @@ onMounted(load)
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 10px;
+  gap: var(--nx-space-2);
+  margin-top: var(--nx-space-3);
+  padding-top: var(--nx-space-3);
   border-top: 1px solid var(--nx-border-subtle);
 }
 .proxy-card-foot .spacer {
@@ -774,6 +768,6 @@ onMounted(load)
   }
 }
 .proxy-note-jump {
-  margin-top: 6px;
+  margin-top: var(--nx-space-1);
 }
 </style>

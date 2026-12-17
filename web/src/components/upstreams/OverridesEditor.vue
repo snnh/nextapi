@@ -1,6 +1,6 @@
 <template>
   <div class="overrides-editor">
-    <div class="hint" style="margin-bottom: 12px">
+    <div class="hint mb-3">
       请求头 / 请求体覆盖（add = 追加，set = 覆盖）。空组不会提交。value 若为合法 JSON（对象 / 数组 / 数字 / 布尔）会自动解析，其余按字符串处理；
       想保留字符串形式的数字 / 布尔（如 <span class="mono">"true"</span>），请加英文双引号。每行右侧标签实时显示解析后的类型。
     </div>
@@ -168,16 +168,16 @@ function removeRow(g: GroupKey, i: number) {
 
 <style scoped>
 .ov-group {
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius);
-  padding: 10px;
-  margin-bottom: 10px;
-  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  padding: var(--nx-space-3);
+  margin-bottom: var(--nx-space-3);
+  background: var(--nx-card-subtle-bg);
 }
 .ov-group-head {
   font-size: var(--nx-font-small);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
   margin-bottom: 8px;
 }
 .ov-row {
@@ -200,14 +200,14 @@ function removeRow(g: GroupKey, i: number) {
   font-family: 'SFMono-Regular', Consolas, Menlo, monospace;
 }
 .ov-warn {
-  color: var(--el-color-warning-dark-2);
+  color: var(--nx-warning-strong);
   font-size: var(--nx-font-caption);
   margin: -4px 0 8px;
 }
 .ov-key-dup :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--el-color-danger) inset;
+  box-shadow: 0 0 0 1px var(--nx-danger) inset;
 }
 .ov-key-empty :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--el-color-warning) inset;
+  box-shadow: 0 0 0 1px var(--nx-warning-border) inset;
 }
 </style>

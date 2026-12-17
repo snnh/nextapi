@@ -179,7 +179,7 @@ const cards = computed<CardItem[]>(() => {
       value: fmtInt(s?.requests),
       sub: '',
       tip: STAT_LABEL_TIPS.requests,
-      color: 'var(--nx-chart-1)',
+      color: 'var(--nx-chart-metric-requests)',
       spark: buildSpark(v.requests),
     },
     {
@@ -188,7 +188,7 @@ const cards = computed<CardItem[]>(() => {
       value: fmtPct(s?.success_rate),
       sub: '',
       tip: STAT_LABEL_TIPS.success,
-      color: 'var(--nx-chart-7)',
+      color: 'var(--nx-chart-metric-success)',
       spark: buildSpark(v.success),
     },
     {
@@ -198,7 +198,7 @@ const cards = computed<CardItem[]>(() => {
       sub: '',
       subChunks: tokenSubChunks(s),
       tip: STAT_LABEL_TIPS.tokens,
-      color: 'var(--nx-chart-3)',
+      color: 'var(--nx-chart-metric-tokens)',
       spark: buildSpark(v.tokens),
     },
     {
@@ -207,7 +207,7 @@ const cards = computed<CardItem[]>(() => {
       value: fmtMoney(s?.cost_display),
       sub: s && s.cost_na_count > 0 ? `${s.cost_na_count} 条未计价` : '',
       tip: STAT_LABEL_TIPS.cost,
-      color: 'var(--nx-chart-2)',
+      color: 'var(--nx-chart-metric-cost)',
       spark: buildSpark(v.cost),
     },
   ]
@@ -219,8 +219,8 @@ const cards = computed<CardItem[]>(() => {
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 12px;
+  gap: var(--nx-space-4);
+  margin-bottom: var(--nx-space-3);
 }
 
 .stat-card {
@@ -236,17 +236,17 @@ const cards = computed<CardItem[]>(() => {
 
 .stat-label {
   font-size: var(--nx-font-small);
-  color: var(--el-text-color-secondary);
-  margin-bottom: 8px;
+  color: var(--nx-text-3);
+  margin-bottom: var(--nx-space-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .stat-value {
-  font-size: 28px;
+  font-size: var(--nx-font-stat-lg);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -257,9 +257,10 @@ const cards = computed<CardItem[]>(() => {
 .stat-sub {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 10px;
-  margin-top: 6px;
-  min-height: 18px;
+  column-gap: var(--nx-space-3);
+  row-gap: var(--nx-space-1);
+  margin-top: var(--nx-space-2);
+  min-height: calc(var(--nx-font-caption) * 1.5);
 }
 
 .stat-sub-chunk {
@@ -304,12 +305,12 @@ const cards = computed<CardItem[]>(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 28px;
-  padding: 10px 16px;
-  margin-bottom: 16px;
-  border: 1px solid var(--nx-border);
+  gap: var(--nx-space-2) var(--nx-space-6);
+  padding: var(--nx-space-2) var(--nx-space-4);
+  margin-bottom: var(--nx-space-4);
+  border: 1px solid var(--nx-card-border);
   border-radius: var(--nx-radius-md);
-  background: var(--nx-surface);
+  background: var(--nx-card-bg);
   font-size: var(--nx-font-small);
   line-height: 1.6;
 }
@@ -318,7 +319,7 @@ const cards = computed<CardItem[]>(() => {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--nx-space-1) var(--nx-space-2);
   min-width: 0;
 }
 
@@ -339,7 +340,7 @@ const cards = computed<CardItem[]>(() => {
 .latency-values {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: var(--nx-space-1) var(--nx-space-3);
   font-weight: 400;
   color: var(--nx-text-2);
 }
@@ -357,7 +358,7 @@ const cards = computed<CardItem[]>(() => {
 
 @media (max-width: 599px) {
   .stat-grid {
-    gap: 12px;
+    gap: var(--nx-space-3);
   }
   .stat-value {
     font-size: var(--nx-font-stat);
@@ -365,14 +366,15 @@ const cards = computed<CardItem[]>(() => {
   .stat-secondary {
     align-items: flex-start;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--nx-space-2);
+    padding: var(--nx-space-3) var(--nx-space-4);
   }
 }
 
 /* 320px：两张卡并排时金额会省略，缩小一档字号保留完整数值 */
-@media (max-width: 380px) {
+@media (max-width: 390px) {
   .stat-value {
-    font-size: 19px;
+    font-size: var(--nx-font-lg);
   }
 }
 .stat-label :deep(.help-tip) {

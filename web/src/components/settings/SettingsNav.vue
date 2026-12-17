@@ -76,7 +76,7 @@ const groups = computed(() => {
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--nx-space-4);
   min-width: 0;
 }
 
@@ -84,21 +84,22 @@ const groups = computed(() => {
   min-width: 0;
 }
 
+/* 分类列表 = 内容卡：1px 边界 + 极轻投影 + 16px 圆角 */
 .set-group-list {
   overflow: hidden;
-  border: 0;
-  border-radius: 24px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-card-radius);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 
 .set-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--nx-space-3);
   width: 100%;
   min-height: 64px;
-  padding: 10px 14px;
+  padding: var(--nx-space-3);
   border: 0;
   background: transparent;
   color: inherit;
@@ -135,8 +136,8 @@ const groups = computed(() => {
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  font-size: 18px;
+  border-radius: var(--nx-radius-md);
+  font-size: var(--nx-font-lg);
 }
 
 .tone-neutral {
@@ -187,14 +188,14 @@ const groups = computed(() => {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: var(--nx-space-1);
   max-width: 45%;
 }
 
 .set-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--nx-space-1);
   overflow: hidden;
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
@@ -237,17 +238,17 @@ const groups = computed(() => {
 /* 宽屏侧栏：分组收进一张粘性卡片，行更紧凑 */
 .settings-nav.is-wide {
   position: sticky;
-  top: 16px;
-  gap: 8px;
-  padding: 10px;
-  border: 0;
-  border-radius: 24px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  top: var(--nx-space-4);
+  gap: var(--nx-space-2);
+  padding: var(--nx-space-2);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-card-radius);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 
 .is-wide .set-group + .set-group {
-  padding-top: 8px;
+  padding-top: var(--nx-space-2);
   border-top: 1px solid var(--nx-border-subtle);
 }
 
@@ -259,8 +260,8 @@ const groups = computed(() => {
 
 .is-wide .set-row {
   min-height: 58px;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: var(--nx-space-2);
+  padding: var(--nx-space-2);
   border-radius: var(--nx-radius-md);
 }
 
@@ -275,12 +276,12 @@ const groups = computed(() => {
 .is-wide .set-icon {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
-  font-size: 16px;
+  border-radius: var(--nx-radius-md);
+  font-size: var(--nx-font-title);
 }
 
 .is-wide .set-desc {
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
 }
 
 .is-wide .set-arrow {
@@ -303,18 +304,18 @@ const groups = computed(() => {
 
 @media (max-width: 599px) {
   .settings-nav {
-    gap: 14px;
+    gap: var(--nx-space-3);
   }
   .set-row {
     min-height: 68px;
-    padding: 11px 14px;
+    padding: var(--nx-space-3);
   }
   .set-icon {
-    width: 38px;
-    height: 38px;
+    width: var(--nx-touch);
+    height: var(--nx-touch);
   }
   .set-title {
-    font-size: 15px;
+    font-size: var(--nx-font-title);
   }
 }
 </style>

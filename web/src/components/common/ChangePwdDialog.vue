@@ -164,19 +164,19 @@ defineExpose({ open })
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--nx-space-2);
 }
 .pwd-bar {
   flex: 1;
   max-width: 160px;
 }
 .pwd-label {
-  font-size: var(--nx-font-caption);
   color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
 }
 .dialog-error {
-  margin: 0 0 14px;
-  padding: 8px 12px;
+  margin: 0 0 var(--nx-space-3);
+  padding: var(--nx-space-2) var(--nx-space-3);
   border: 1px solid var(--nx-danger-border);
   border-radius: var(--nx-radius);
   background: var(--nx-danger-soft);

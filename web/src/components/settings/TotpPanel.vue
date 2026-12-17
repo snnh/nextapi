@@ -44,7 +44,7 @@
             </el-form-item>
           </el-form>
         </template>
-        <div v-else class="setup-box">
+        <div v-else class="setup-box card-subtle">
           <div class="qr-row">
             <img v-if="qrDataUrl" :src="qrDataUrl" class="qr" alt="TOTP 二维码" />
             <div class="secret-col">
@@ -261,12 +261,12 @@ onMounted(load)
   max-width: 640px;
 }
 .tip {
-  margin-bottom: 16px;
+  margin-bottom: var(--nx-space-4);
 }
 .tip code {
-  background: var(--nx-inset);
-  padding: 1px 4px;
+  padding: 1px var(--nx-space-1);
   border-radius: var(--nx-radius-sm);
+  background: var(--nx-inset);
 }
 .loading-box {
   height: 120px;
@@ -274,32 +274,32 @@ onMounted(load)
 .status-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: var(--nx-space-2);
+  margin-bottom: var(--nx-space-4);
 }
 .status-text {
   color: var(--nx-text-2);
   font-size: var(--nx-font-small);
 }
+/* 外框由全局 .card-subtle 提供（内层浅底卡，无阴影） */
 .setup-box {
-  border: 1px solid var(--el-border-color);
-  border-radius: var(--nx-radius);
-  padding: 16px;
+  min-width: 0;
 }
 .qr-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px;
+  gap: var(--nx-space-5);
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--nx-space-4);
 }
 .qr {
   width: 180px;
   height: 180px;
-  padding: 6px;
-  border: 1px solid var(--el-border-color);
+  padding: var(--nx-space-1);
+  border: 1px solid var(--nx-border);
   border-radius: var(--nx-radius-sm);
-  /* 深色模式下二维码需要白色静区，避免与画布混在一起 */
+  /* 深色模式下二维码需要白色静区，避免与画布混在一起（设计系统豁免项） */
   background: #fff;
 }
 .secret-col {
@@ -307,11 +307,11 @@ onMounted(load)
   min-width: 240px;
 }
 .secret-label {
-  font-size: var(--nx-font-small);
+  margin-bottom: var(--nx-space-1);
   color: var(--nx-text-2);
-  margin-bottom: 6px;
+  font-size: var(--nx-font-small);
 }
 .secret-input {
-  font-family: monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 </style>

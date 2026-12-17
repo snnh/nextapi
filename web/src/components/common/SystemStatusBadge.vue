@@ -193,16 +193,18 @@ onBeforeUnmount(() => {
 .status-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
+  gap: var(--nx-space-1);
+  padding: var(--nx-space-1) var(--nx-space-2);
   border: 1px solid transparent;
   border-radius: var(--nx-radius-md);
+  background: none;
+  color: inherit;
   font: inherit;
   font-size: var(--nx-font-caption);
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  background: none;
+  transition: background-color var(--nx-dur-fast) var(--nx-ease);
 }
 .status-badge:hover {
   background: var(--nx-hover);
@@ -238,7 +240,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  gap: var(--nx-space-2);
+  margin-bottom: var(--nx-space-2);
 }
 .pop-title {
   font-size: var(--nx-font-body);
@@ -248,12 +251,12 @@ onBeforeUnmount(() => {
 .rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--nx-space-2);
 }
 .row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--nx-space-3);
   font-size: var(--nx-font-small);
 }
 .row .k {
@@ -270,11 +273,11 @@ onBeforeUnmount(() => {
 .row.errors .v {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--nx-space-1);
 }
 .err {
   display: flex;
-  gap: 6px;
+  gap: var(--nx-space-2);
   font-size: var(--nx-font-caption);
   line-height: 1.5;
 }
@@ -292,19 +295,20 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 10px;
-  padding-top: 8px;
+  gap: var(--nx-space-2);
+  margin-top: var(--nx-space-3);
+  padding-top: var(--nx-space-2);
   border-top: 1px solid var(--nx-border-subtle);
 }
 .foot-actions {
   display: flex;
-  gap: 4px;
+  gap: var(--nx-space-1);
 }
 @media (max-width: 839px) {
-  /* 窄屏只留状态点：去掉胶囊底，做成 32px 图标按钮，避免看起来像开关 */
+  /* 窄屏只留状态点：做成 40px 图标按钮，避免看起来像开关 */
   .status-badge {
-    width: 40px;
-    height: 40px;
+    width: var(--nx-touch);
+    height: var(--nx-touch);
     padding: 0;
     justify-content: center;
     border-radius: var(--nx-radius-md);
@@ -325,6 +329,11 @@ onBeforeUnmount(() => {
   /* 窄屏只留状态点，把宽度让给密度/主题/用户菜单 */
   .status-badge .label {
     display: none;
+  }
+  /* 浮层内容 teleported 到 body，不在 .page 内，触控高度在此单独兜底 */
+  .pop-head .el-button,
+  .foot-actions .el-button {
+    min-height: var(--nx-touch);
   }
 }
 </style>

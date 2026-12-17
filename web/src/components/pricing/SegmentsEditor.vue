@@ -1,6 +1,6 @@
 <template>
   <div ref="editorRoot" class="segments-editor">
-    <div class="hint" style="margin-bottom: 12px">
+    <div class="hint mb-3">
       {{ hintText }}
     </div>
 
@@ -102,11 +102,12 @@
     </div>
     <div v-else class="hint">暂未添加分段。纯兜底段可不配任何条件（仅填写单价）。</div>
 
-    <el-button size="small" :icon="Plus" style="margin-top: 10px" @click="add">添加分段</el-button>
+    <el-button size="small" :icon="Plus" class="seg-add" @click="add">添加分段</el-button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { scrollBehavior } from '@/utils/scroll'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Close, Delete, Plus } from '@element-plus/icons-vue'
 import { WEEKDAYS } from '@/utils/consts'
@@ -232,7 +233,7 @@ async function scrollToSeg(idx: number) {
   if (collapsed.has(seg)) collapsed.delete(seg)
   await nextTick()
   const card = editorRoot.value?.querySelectorAll('.seg-card')[idx] as HTMLElement | undefined
-  card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  card?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
 }
 
 defineExpose({ scrollToSeg })
@@ -245,10 +246,10 @@ defineExpose({ scrollToSeg })
   gap: 10px;
 }
 .seg-card {
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius);
-  padding: 12px;
-  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  padding: var(--nx-space-3);
+  background: var(--nx-card-subtle-bg);
 }
 .seg-card.seg-media {
   background: var(--nx-warning-soft);
@@ -280,10 +281,18 @@ defineExpose({ scrollToSeg })
   outline: 2px solid var(--nx-focus-ring);
   outline-offset: 1px;
 }
+@media (max-width: 839px) {
+  /* 手机触控：收起/展开按钮命中区 ≥ 40px（--nx-touch） */
+  .seg-toggle {
+    align-items: center;
+    min-height: var(--nx-touch);
+    padding: 0 var(--nx-space-2);
+  }
+}
 .seg-caret {
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
-  transition: transform 0.2s;
+  transition: transform var(--nx-dur-base) var(--nx-ease);
 }
 .seg-caret.is-collapsed {
   transform: rotate(-90deg);
@@ -291,8 +300,11 @@ defineExpose({ scrollToSeg })
 .seg-title {
   font-size: var(--nx-font-small);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
   white-space: nowrap;
+}
+.seg-add {
+  margin-top: var(--nx-space-3);
 }
 .seg-name {
   flex: 1;
@@ -318,13 +330,13 @@ defineExpose({ scrollToSeg })
 }
 .seg-label {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   width: 76px;
   flex-shrink: 0;
 }
 /* 必填视觉标记（分段单价） */
 .seg-req {
-  color: var(--el-color-danger);
+  color: var(--nx-danger);
   margin-right: 3px;
 }
 .seg-week {
@@ -354,13 +366,13 @@ defineExpose({ scrollToSeg })
   gap: 6px;
 }
 .seg-window-arrow {
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .seg-token {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-regular);
+  color: var(--nx-text-2);
 }
 </style>

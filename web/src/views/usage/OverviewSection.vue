@@ -60,7 +60,7 @@
         <template #header>
           <div class="chart-head">
             <span>{{ chartTitle }}</span>
-            <!-- 手机：按钮组过窄且触控区不足，改用下拉（≥36px 触控高度）；桌面保留瞬时切换的按钮组 -->
+            <!-- 手机：按钮组过窄且触控区不足，改用下拉（≥40px 触控高度）；桌面保留瞬时切换的按钮组 -->
             <div class="metric-switch">
               <el-select
                 v-if="isMobile"
@@ -312,6 +312,7 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useTheme } from '@/composables/useTheme'
 import { readChartTheme } from '@/utils/chartTheme'
 import { usePersistedColumns } from '@/composables/usePersistedColumns'
+import { prefersReducedMotion } from '@/utils/scroll'
 import { useUsageFilters } from '@/composables/useUsageFilters'
 import { useUsageOptions } from '@/composables/useUsageOptions'
 
@@ -939,19 +940,16 @@ function axisTooltip(params: unknown): string {
 
 const grid = { left: 10, right: 24, top: 40, bottom: 10, containLabel: true }
 
+/** tooltip 外形统一（圆角 10、内边距 8/12）；配色由 EChart 统一注入主题色 */
+const TOOLTIP_BASE = { trigger: 'axis' as const, borderRadius: 10, padding: [8, 12] }
+
 const chartOption = computed<EChartsOption>(() => {
   const pts = sortedPoints.value
   const labels = pts.map((p) => fmtBucket(p.bucket))
   // 主题切换时重算系列色（canvas 不解析 CSS 变量，必须取实际色值）
   void themeResolved.value
-  const palette = readChartTheme().palette
-  const metricColor: Record<Metric, string> = {
-    requests: palette[0],
-    tokens: palette[2],
-    cache: palette[6],
-    hit: palette[1],
-    cost: palette[3],
-  }
+  // 指标语义色：与统计卡同一份 token（--nx-chart-metric-*），同一指标全局同色
+  const metricColor = readChartTheme().metric
 
   // 单指标语义：每个 metric 只画自身序列；单轴即可，双轴仅未来出现双单位序列时才引入。
   const axisLabel = {
@@ -996,7 +994,8 @@ const chartOption = computed<EChartsOption>(() => {
     }
     const color = metricColor[metric.value]
     return {
-      tooltip: { trigger: 'axis', formatter: axisTooltip },
+      animation: !prefersReducedMotion(),
+      tooltip: { ...TOOLTIP_BASE, formatter: axisTooltip },
       legend: { data: [seriesName], top: 8 },
       grid,
       xAxis: {
@@ -1060,7 +1059,8 @@ const chartOption = computed<EChartsOption>(() => {
   })
 
   return {
-    tooltip: { trigger: 'axis', formatter: axisTooltip },
+    animation: !prefersReducedMotion(),
+    tooltip: { ...TOOLTIP_BASE, formatter: axisTooltip },
     legend: {
       type: 'scroll',
       data: topDims.map((d) => d.label),
@@ -1209,7 +1209,7 @@ defineExpose({ refresh: loadData })
   margin-bottom: var(--nx-space-3);
 }
 .view-options .hint {
-  margin-right: 2px;
+  margin-right: var(--nx-space-1);
 }
 .stale-alert {
   margin-bottom: var(--nx-space-3);
@@ -1242,14 +1242,14 @@ defineExpose({ refresh: loadData })
   }
 }
 .granularity-hint {
-  margin-top: 12px;
+  margin-top: var(--nx-space-3);
 }
 
 .chart-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--nx-space-3);
   flex-wrap: wrap;
 }
 
@@ -1257,11 +1257,11 @@ defineExpose({ refresh: loadData })
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--nx-space-2);
 }
 
 .metric-note {
-  margin-top: 10px;
+  margin-top: var(--nx-space-3);
 }
 
 
@@ -1275,7 +1275,7 @@ defineExpose({ refresh: loadData })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--nx-space-3);
   flex-wrap: wrap;
 }
 
@@ -1305,11 +1305,11 @@ defineExpose({ refresh: loadData })
 /* 未计价条目：成本后的轻量计数标记 */
 .cost-na {
   display: inline-block;
-  margin-left: 2px;
-  padding: 0 4px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 16px;
+  margin-left: var(--nx-space-1);
+  padding: 0 var(--nx-space-1);
+  border-radius: var(--nx-radius-sm);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
   color: var(--nx-text-3);
   background: var(--nx-subtle);
   cursor: help;
@@ -1319,43 +1319,51 @@ defineExpose({ refresh: loadData })
 .rank-col-picker {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--nx-space-2);
 }
 
 .rank-col-picker__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--nx-space-2);
+  color: var(--nx-text);
+  font-size: var(--nx-font-small);
   font-weight: 600;
 }
 
 .rank-col-picker__list {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0 8px;
+  gap: 0 var(--nx-space-2);
 }
 
 .rank-col-picker__list :deep(.el-checkbox) {
   margin-right: 0;
-  height: 28px;
+  height: var(--el-component-size-small);
+}
+
+/* 手机：列选择项也是触控目标，统一 40px 行高（--nx-touch） */
+@media (max-width: 839px) {
+  .rank-col-picker__list :deep(.el-checkbox) {
+    height: var(--nx-touch);
+  }
 }
 
 .rank-col-picker .hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--nx-font-caption);
 }
 
 .rank-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--nx-space-2);
   flex-wrap: wrap;
 }
 
 @media (max-width: 839px) {
-  /* 手机：指标切换改下拉并保证 ≥36px 触控高度（原 5px 8px 的按钮组点不中） */
+  /* 手机：指标切换改下拉并保证 ≥40px 触控高度（原 5px 8px 的按钮组点不中） */
   .metric-switch {
     width: 100%;
   }
@@ -1363,15 +1371,15 @@ defineExpose({ refresh: loadData })
     width: 100%;
   }
   .metric-select :deep(.el-select__wrapper) {
-    min-height: 36px;
+    min-height: var(--nx-touch);
   }
-  /* 万一仍渲染按钮组（如断点切换瞬间），内边距也提到 36px 触控高度 */
+  /* 万一仍渲染按钮组（如断点切换瞬间），内边距也提到 40px 触控高度 */
   .metric-switch :deep(.el-radio-button__inner) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 36px;
-    padding: 0 12px;
+    min-height: var(--nx-touch);
+    padding: 0 var(--nx-space-3);
   }
 }
 

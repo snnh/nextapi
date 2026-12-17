@@ -699,10 +699,10 @@ onMounted(load)
   gap: 10px;
 }
 .alias-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .alias-card-head {
   display: flex;

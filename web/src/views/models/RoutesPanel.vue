@@ -536,14 +536,14 @@
         scroll-to-error
         @submit.prevent
       >
-        <nav class="form-nav" aria-label="表单分区">
+        <nav class="nx-form-nav" aria-label="表单分区">
           <el-button link size="small" @click="scrollToSection('route-basic')">基础</el-button>
           <el-button link size="small" @click="scrollToSection('route-params')">路由参数</el-button>
           <el-button link size="small" @click="scrollToSection('route-retry')">重试 / 熔断</el-button>
         </nav>
 
-        <section id="route-basic" class="form-section">
-          <div class="form-section-head">
+        <section id="route-basic" class="nx-form-section">
+          <div class="nx-form-section-head">
             <div>
               <h3>基础</h3>
               <p>先选择上游与上游模型，再决定对外模型名</p>
@@ -560,7 +560,7 @@
             >
               <el-option v-for="u in upstreams" :key="u.id" :value="u.id" :label="u.name" />
             </el-select>
-            <div v-if="!upstreams.length" class="form-hint">
+            <div v-if="!upstreams.length" class="nx-form-hint">
               还没有可用上游，
               <el-button link type="primary" size="small" @click="goAddUpstreamFromDialog">
                 先去添加上游
@@ -583,7 +583,7 @@
             >
               <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
             </el-select>
-            <div class="form-hint">
+            <div class="nx-form-hint">
               先选择上游提供的模型；列表来自上游缓存与已有路由。
               <el-button
                 link
@@ -596,7 +596,7 @@
                 刷新模型列表
               </el-button>
             </div>
-            <div v-if="modelsError" class="form-hint form-hint-error">
+            <div v-if="modelsError" class="nx-form-hint nx-form-hint-error">
               拉取上游模型失败：{{ modelsError }}（仍可手动输入模型名）
             </div>
           </el-form-item>
@@ -608,7 +608,7 @@
               clearable
               @input="onPatternInput"
             />
-            <div class="form-hint">
+            <div class="nx-form-hint">
               <template v-if="renamePreview">
                 调用方请求 <span class="mono">{{ form.model_pattern.trim() || '…' }}</span>
                 → 上游 <span class="mono">{{ form.source_model.trim() }}</span>（自动写入上游模型覆盖）
@@ -620,66 +620,66 @@
           </el-form-item>
         </section>
 
-        <section id="route-params" class="form-section">
-          <div class="form-section-head">
+        <section id="route-params" class="nx-form-section">
+          <div class="nx-form-section-head">
             <div>
               <h3>路由参数</h3>
               <p>多个上游时按优先级与权重分配请求</p>
             </div>
           </div>
-          <div class="form-grid">
+          <div class="nx-form-grid">
             <el-form-item label="优先级" prop="priority">
               <el-input-number class="w-full" v-model="form.priority" :min="0" :step="1" :precision="0" />
-              <div class="form-hint">数字越小越先使用</div>
+              <div class="nx-form-hint">数字越小越先使用</div>
             </el-form-item>
 
             <el-form-item label="权重" prop="weight">
               <el-input-number class="w-full" v-model="form.weight" :min="1" :step="1" :precision="0" />
-              <div class="form-hint">同优先级内按权重分流</div>
+              <div class="nx-form-hint">同优先级内按权重分流</div>
             </el-form-item>
 
             <el-form-item label="启用" prop="enabled">
-              <div class="switch-line">
+              <div class="nx-switch-line">
                 <el-switch v-model="form.enabled" />
-                <span class="form-hint">关闭后请求不会再分配到该路由</span>
+                <span class="nx-form-hint">关闭后请求不会再分配到该路由</span>
               </div>
             </el-form-item>
 
             <el-form-item label="排序" prop="sort_order">
               <el-input-number class="w-full" v-model="form.sort_order" :min="0" :step="1" :precision="0" />
-              <div class="form-hint">用于同优先级内的故障转移顺序</div>
+              <div class="nx-form-hint">用于同优先级内的故障转移顺序</div>
             </el-form-item>
           </div>
         </section>
 
-        <section id="route-retry" class="form-section">
-          <div class="form-section-head">
+        <section id="route-retry" class="nx-form-section">
+          <div class="nx-form-section-head">
             <div>
               <h3>重试 / 熔断</h3>
               <p>失败后的重试与锁定上游行为</p>
             </div>
           </div>
-          <div class="form-grid">
+          <div class="nx-form-grid">
             <el-form-item label="重试次数" prop="retries">
               <el-input-number class="w-full" v-model="form.retries" :min="0" :step="1" :precision="0" />
-              <div class="form-hint">请求失败后最多重试几次</div>
+              <div class="nx-form-hint">请求失败后最多重试几次</div>
             </el-form-item>
 
             <el-form-item label="锁定上游" prop="lock_upstream">
-              <div class="switch-line">
+              <div class="nx-switch-line">
                 <el-switch v-model="form.lock_upstream" />
-                <span class="form-hint">失败时不再重试，也不切换上游</span>
+                <span class="nx-form-hint">失败时不再重试，也不切换上游</span>
               </div>
             </el-form-item>
 
-            <el-form-item class="form-grid-full" label="重试状态码" prop="retry_status_codes">
+            <el-form-item class="nx-form-grid-full" label="重试状态码" prop="retry_status_codes">
               <el-input
                 v-model="form.retry_status_codes"
                 placeholder="逗号分隔，留空使用默认值"
                 clearable
                 @blur="warnIgnoredStatusCodes"
               />
-              <div class="form-hint">留空使用默认值 429、500、502、503、504。</div>
+              <div class="nx-form-hint">留空使用默认值 429、500、502、503、504。</div>
             </el-form-item>
           </div>
         </section>
@@ -1738,7 +1738,7 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   margin-left: 8px;
 }
 .text-warn {
-  color: var(--el-color-warning-dark-2);
+  color: var(--nx-warning-strong);
 }
 .cell-inline {
   display: flex;
@@ -1755,10 +1755,10 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   gap: 10px;
 }
 .route-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .route-card-head {
   display: flex;
@@ -1837,11 +1837,13 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--nx-radius-round);
   background: transparent;
   color: var(--nx-text-3);
-  font-size: 14px;
+  font-size: var(--nx-font-body);
   cursor: pointer;
+  transition: background-color var(--nx-dur-fast) var(--nx-ease),
+    color var(--nx-dur-fast) var(--nx-ease);
 }
 .routes-help-btn:hover {
   background: var(--nx-hover);
@@ -1932,20 +1934,6 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   outline: 2px solid var(--nx-focus-ring);
   outline-offset: 1px;
 }
-.cell-link-btn {
-  max-width: 100%;
-  height: auto;
-  padding: 0;
-  font-weight: 400;
-  justify-content: flex-start;
-}
-.cell-link-btn :deep(span) {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .card-upstream-link,
 .route-card-link {
   padding: 0;
@@ -1991,6 +1979,21 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
 }
 
 @media (max-width: 839px) {
+  /* 手机触控：可点目标 ≥ 40px（--nx-touch） */
+  .routes-help-btn {
+    width: var(--nx-touch);
+    height: var(--nx-touch);
+  }
+  .tag-link {
+    align-items: center;
+    min-height: var(--nx-touch);
+  }
+  .card-upstream-link,
+  .route-card-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--nx-touch);
+  }
   /* 手机：卡片头里视图切换与计数同排，搜索独占一行，筛选与展示方式同排 */
   .routes-card-head {
     align-items: stretch;
@@ -2030,59 +2033,19 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
   flex-direction: column;
   gap: 12px;
 }
-.form-nav {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px;
-  margin: -4px 0 0;
-  overflow-x: auto;
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-subtle);
-  scrollbar-width: none;
+/* 全局 .nx-form-* 已提供分区套件；这里只保留路由表单的少量布局差异 */
+.route-form .nx-form-nav {
+  margin: 0;
 }
-.form-nav::-webkit-scrollbar {
-  display: none;
-}
-.form-nav :deep(.el-button) {
-  flex: none;
-  margin-left: 0;
+.route-form .nx-form-nav :deep(.el-button) {
   border: 1px solid transparent;
-  border-radius: 999px;
   background: transparent;
   color: var(--nx-text-2);
 }
-.form-nav :deep(.el-button:hover) {
+.route-form .nx-form-nav :deep(.el-button:hover) {
   border-color: var(--nx-border-subtle);
   background: var(--nx-surface);
   color: var(--nx-text);
-}
-.form-section {
-  padding: 16px;
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: 18px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
-  scroll-margin-top: 56px;
-}
-.form-section-head {
-  margin-bottom: 12px;
-}
-.form-section-head h3 {
-  margin: 0;
-  color: var(--nx-text);
-  font-size: var(--nx-font-title);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.form-section-head p {
-  margin: 2px 0 0;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-  line-height: 1.5;
 }
 .route-form :deep(.el-form-item) {
   margin-bottom: 14px;
@@ -2095,46 +2058,5 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
 }
 .route-form :deep(.el-form-item__content) {
   flex-wrap: wrap;
-}
-.form-hint {
-  width: 100%;
-  margin-top: 4px;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-  line-height: 1.5;
-}
-.form-hint-error {
-  color: var(--nx-danger);
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
-}
-.form-grid-full {
-  grid-column: 1 / -1;
-}
-.switch-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-height: var(--el-component-size);
-}
-.switch-line .form-hint {
-  width: auto;
-  margin-top: 0;
-}
-@media (max-width: 599px) {
-  .form-section {
-    padding: 14px;
-    border-radius: 16px;
-  }
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-  .form-grid-full {
-    grid-column: auto;
-  }
 }
 </style>

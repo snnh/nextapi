@@ -52,7 +52,7 @@
         </el-button>
       </div>
       <el-table :data="row.routes" size="small">
-        <el-table-column label="上游" min-width="150" show-overflow-tooltip>
+        <el-table-column label="上游" :min-width="isMobile ? 120 : 150" show-overflow-tooltip>
           <template #default="{ row: r }">
             <span class="cell-inline">
               <el-button
@@ -73,24 +73,29 @@
                 {{ healthOf(r) === 'error' ? '异常' : '停用' }}
               </el-tag>
             </span>
+            <!-- 手机收起上游模型名 / 优先级 / 权重三列，次要信息折到第一列副行 -->
+            <div v-if="isMobile" class="sub-line">
+              <template v-if="r.override_model">{{ r.override_model }} · </template>
+              优先级 {{ r.priority }} · 权重 {{ r.weight }}
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="上游模型名" min-width="150" show-overflow-tooltip>
+        <el-table-column v-if="!isMobile" label="上游模型名" min-width="150" show-overflow-tooltip>
           <template #default="{ row: r }">
             <span v-if="r.override_model">{{ r.override_model }}</span>
             <span v-else class="muted">与对外模型名相同</span>
           </template>
         </el-table-column>
-        <el-table-column prop="priority" label="优先级" width="80" align="center" />
-        <el-table-column prop="weight" label="权重" width="70" align="center" />
-        <el-table-column label="状态" width="86" align="center">
+        <el-table-column v-if="!isMobile" prop="priority" label="优先级" width="80" align="center" />
+        <el-table-column v-if="!isMobile" prop="weight" label="权重" width="70" align="center" />
+        <el-table-column label="状态" :width="isMobile ? 68 : 86" align="center">
           <template #default="{ row: r }">
             <el-tag effect="plain" :type="r.enabled ? 'success' : 'info'" size="small">
               {{ r.enabled ? '启用' : '禁用' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="76" align="center">
+        <el-table-column label="操作" :width="isMobile ? 60 : 76" align="center">
           <template #default="{ row: r }">
             <el-button link type="primary" @click="emit('edit-route', r)">编辑</el-button>
           </template>
@@ -119,12 +124,12 @@
         </el-button>
       </div>
       <el-table v-if="row.aliases.length" :data="row.aliases" size="small">
-        <el-table-column label="别名" min-width="160">
+        <el-table-column label="别名" :min-width="isMobile ? 130 : 160">
           <template #default="{ row: a }">
             <CopyText :text="a.alias" :truncate="24" />
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90" align="center">
+        <el-table-column label="状态" :width="isMobile ? 76 : 90" align="center">
           <template #default="{ row: a }">
             <el-tag effect="plain" :type="a.enabled ? 'success' : 'info'" size="small">
               {{ a.enabled ? '启用' : '停用' }}
@@ -154,15 +159,16 @@
         </el-button>
       </div>
       <el-table :data="priceRows" size="small">
-        <el-table-column label="上游" min-width="140" show-overflow-tooltip>
+        <el-table-column v-if="!isMobile" label="上游" min-width="140" show-overflow-tooltip>
           <template #default="{ row: p }">{{ p.upstreamName }}</template>
         </el-table-column>
-        <el-table-column label="上游模型名" min-width="150" show-overflow-tooltip>
+        <el-table-column label="上游模型名" :min-width="isMobile ? 118 : 150" show-overflow-tooltip>
           <template #default="{ row: p }">
-            <CopyText :text="p.modelId" :truncate="22" />
+            <CopyText :text="p.modelId" :truncate="isMobile ? 26 : 22" />
+            <div v-if="isMobile" class="sub-line">{{ p.upstreamName }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="计价" width="100" align="center">
+        <el-table-column label="计价" :width="isMobile ? 80 : 100" align="center">
           <template #default="{ row: p }">
             <el-tag v-if="p.state === 'unknown'" size="small" type="info" effect="plain">
               通配待定
@@ -172,7 +178,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="76" align="center">
+        <el-table-column label="操作" :width="isMobile ? 62 : 76" align="center">
           <template #default="{ row: p }">
             <el-button
               link
@@ -194,7 +200,7 @@
       <div class="hint">
         将 <span class="mono">&lt;API_KEY&gt;</span> 替换为「密钥」页创建的完整密钥。
       </div>
-      <pre class="code">{{ curlExample }}</pre>
+      <pre class="mono code-block curl-example">{{ curlExample }}</pre>
       <el-button size="small" :icon="CopyDocument" @click="copyCurl">复制示例</el-button>
     </template>
   </el-drawer>
@@ -314,7 +320,7 @@ function copyCurl() {
   margin: 18px 0 8px;
   font-size: var(--nx-font-body);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 .group-action {
   font-weight: 400;
@@ -332,27 +338,21 @@ function copyCurl() {
   white-space: nowrap;
 }
 .hint {
-  margin-top: 6px;
-  color: var(--el-text-color-secondary);
+  margin-top: var(--nx-space-2);
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   line-height: 1.7;
 }
-.code {
-  margin: 8px 0;
-  padding: 10px 12px;
-  background: var(--el-fill-color-light);
-  border: 1px solid var(--el-border-color-light);
-  border-radius: var(--nx-radius);
+.curl-example {
+  margin: var(--nx-space-2) 0;
   font-size: var(--nx-font-caption);
-  line-height: 1.6;
-  white-space: pre-wrap;
   word-break: break-all;
 }
 .text-error {
-  color: var(--el-color-danger);
+  color: var(--nx-danger);
 }
 .text-warn {
-  color: var(--el-color-warning-dark-2);
+  color: var(--nx-warning-strong);
 }
 .cell-inline {
   display: inline-flex;

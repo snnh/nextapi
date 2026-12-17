@@ -72,22 +72,30 @@ const size = computed({
 .table-pager {
   display: flex;
   justify-content: flex-end;
-  margin-top: 16px;
+  margin-top: var(--nx-space-4);
 }
 @media (max-width: 839px) {
   .table-pager {
     flex-direction: column;
     align-items: stretch;
     justify-content: center;
-    gap: 8px;
+    gap: var(--nx-space-2);
     overflow-x: auto;
     padding-bottom: 2px;
+  }
+  /* 手机分页触控目标统一 ≥40px */
+  .table-pager :deep(.el-pager li),
+  .table-pager :deep(.btn-prev),
+  .table-pager :deep(.btn-next) {
+    min-width: var(--nx-touch);
+    height: var(--nx-touch);
+    line-height: var(--nx-touch);
   }
   .pager-mobile-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--nx-space-2);
   }
   .pager-total {
     color: var(--nx-text-3);

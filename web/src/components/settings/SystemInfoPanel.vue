@@ -1,6 +1,6 @@
 <template>
   <div class="system-panel" v-loading="pageLoading">
-    <el-card shadow="never" class="card">
+    <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-title"><span>网关信息</span></div>
       </template>
@@ -12,7 +12,7 @@
       </el-descriptions>
     </el-card>
 
-    <el-card shadow="never" class="card">
+    <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-title">
           <span>反向代理诊断</span>
@@ -21,7 +21,7 @@
           </el-button>
         </div>
       </template>
-      <div class="hint" style="margin-bottom: 10px">
+      <div class="hint mb-3">
         检测本次浏览器请求链路上后端实际收到的 Host、协议、客户端 IP 与可信代理判定；
         API 客户端（curl/SDK）的链路可能不同。
       </div>
@@ -35,14 +35,14 @@
         </el-descriptions-item>
         <el-descriptions-item label="客户端 IP">
           <span class="mono">{{ diag.client.client_ip || '未知' }}</span>
-          <span class="hint" style="margin-left: 6px">（来源 {{ diag.client.source }}）</span>
+          <span class="hint ml-2">（来源 {{ diag.client.source }}）</span>
         </el-descriptions-item>
         <el-descriptions-item label="TCP 对端">
           <span class="mono">{{ diag.client.peer_addr || '-' }}</span>
           <el-tag effect="plain"
             :type="diag.client.peer_trusted ? 'success' : 'warning'"
             size="small"
-            style="margin-left: 6px"
+            class="ml-2"
           >
             {{ diag.client.peer_trusted ? '可信代理' : '不可信' }}
           </el-tag>
@@ -75,7 +75,7 @@
       </div>
     </el-card>
 
-    <el-card shadow="never" class="card">
+    <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-title">
           <span>运行状态</span>
@@ -88,7 +88,7 @@
           <el-tag effect="plain" :type="status.database.ok ? 'success' : 'danger'" size="small">
             {{ status.database.ok ? '正常' : '异常' }}
           </el-tag>
-          <span class="hint" style="margin-left: 6px">{{ status.database.latency_ms }}ms</span>
+          <span class="hint ml-2">{{ status.database.latency_ms }}ms</span>
         </el-descriptions-item>
         <el-descriptions-item label="配置来源">{{ settingsSourceText }}</el-descriptions-item>
         <el-descriptions-item label="日志队列">
@@ -127,11 +127,11 @@
       </template>
     </el-card>
 
-    <el-card shadow="never" class="card">
+    <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-title"><span>当前配置（YAML 文件视图）</span></div>
       </template>
-      <div class="hint" style="margin-bottom: 12px">
+      <div class="hint mb-3">
         <span class="mono">***</span> = 已设置；导出文件中的 <span class="mono">***</span> 回传即保持原值。
       </div>
       <div class="config-actions">
@@ -157,11 +157,11 @@
       </el-collapse>
     </el-card>
 
-    <el-card shadow="never" class="card">
+    <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-title"><span>修改密码</span></div>
       </template>
-      <p class="hint pwd-hint">直接修改当前账号的登录密码（新密码至少 8 位），无需再到右上角头像菜单操作。</p>
+      <p class="hint mb-3">直接修改当前账号的登录密码（新密码至少 8 位），无需再到右上角头像菜单操作。</p>
       <el-button type="primary" @click="pwdDlg?.open()">修改密码</el-button>
     </el-card>
 
@@ -175,7 +175,7 @@
         :rows="12"
         aria-label="导入的 YAML 或 JSON 配置内容"
         placeholder="粘贴 YAML 或 JSON 配置内容"
-        class="import-textarea"
+        class="w-full"
       />
       <el-upload
         :auto-upload="false"
@@ -186,7 +186,7 @@
       >
         <el-button :icon="Upload">选择文件（.yaml/.yml/.json）</el-button>
       </el-upload>
-      <div class="hint" style="margin-top: 8px">粘贴内容或选择本地文件；掩码字段 <span class="mono">***</span> 回传即保持原值。</div>
+      <div class="hint mt-2">粘贴内容或选择本地文件；掩码字段 <span class="mono">***</span> 回传即保持原值。</div>
       <template #footer>
         <el-button @click="importVisible = false">取消</el-button>
         <el-button type="primary" :loading="savingConfig" :disabled="savingConfig" @click="doImport">
@@ -384,43 +384,34 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.card {
-  margin-bottom: 16px;
-}
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.pwd-hint {
-  margin: 0 0 12px;
-  line-height: 1.7;
-}
 .config-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--nx-space-3);
   flex-wrap: wrap;
 }
 .config-collapse {
-  margin-top: 12px;
+  margin-top: var(--nx-space-3);
 }
 .config-error {
-  margin-top: 12px;
+  margin-top: var(--nx-space-3);
 }
 .notes-title {
   font-size: var(--nx-font-body);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 .config-pre {
   margin: 0;
+  padding: var(--nx-space-3);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--nx-font-small);
   line-height: 1.6;
-  background: var(--el-fill-color-light);
-  padding: 12px;
-  border-radius: var(--nx-radius);
   max-height: 420px;
   overflow: auto;
 }
@@ -430,15 +421,12 @@ onMounted(() => {
   word-break: break-all;
 }
 .diag-hints {
-  margin-top: 12px;
+  margin-top: var(--nx-space-3);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-.import-textarea {
-  width: 100%;
+  gap: var(--nx-space-2);
 }
 .import-upload {
-  margin-top: 10px;
+  margin-top: var(--nx-space-3);
 }
 </style>

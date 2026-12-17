@@ -9,14 +9,14 @@
   color-scheme: light;
 
   /* ---------- 画布 / 表面 ---------- */
-  --nx-canvas: #f7f8fa;
+  --nx-canvas: #f4f5f8;
   --nx-brand: #46b96e;
   --nx-on-brand: #102c1b;
   --nx-surface: #ffffff;
-  --nx-inset: #f2f4f7;
+  --nx-inset: #eef1f5;
   --nx-floating: #ffffff;
   --nx-subtle: #f7f8fa;
-  --nx-hover: #eef1f5;
+  --nx-hover: #e7ebf0;
 
   /* ---------- 骨架屏 ---------- */
   --nx-skeleton-base: #e8ebef;
@@ -26,12 +26,14 @@
   --nx-border: #e3e6eb;
   --nx-border-subtle: #eef0f3;
   --nx-border-strong: #c9ced6;
+  /* 交互控件边界（≥3:1 对比度）；装饰性描边继续使用 --nx-border* */
+  --nx-border-control: #8a8f98;
 
   /* ---------- 文本 ---------- */
   --nx-text: #1a1a1a;
-  --nx-text-2: #5f6368;
+  --nx-text-2: #4d5359;
   --nx-text-3: #667085;
-  --nx-text-placeholder: #98a2b3;
+  --nx-text-placeholder: #636d7d;
   --nx-text-disabled: #c4c7cc;
 
   /* ---------- 品牌绿 / 功能绿 ---------- */
@@ -109,12 +111,19 @@
   --nx-chart-6: #8a7a4a;
   --nx-chart-7: #3e7e83;
   --nx-chart-8: #5c6b73;
-  --nx-chart-axis: #8a8f98;
+  --nx-chart-axis: #667085;
   --nx-chart-split: #e3e6eb;
   --nx-chart-tooltip-bg: #ffffff;
   --nx-chart-tooltip-border: #e3e6eb;
   --nx-chart-tooltip-text: #1a1a1a;
   --nx-chart-loading-mask: rgba(255, 255, 255, 0.78);
+  /* 指标语义色：统计卡与趋势图共用（深浅主题随 --nx-chart-* 自动切换） */
+  --nx-chart-metric-requests: var(--nx-chart-1);
+  --nx-chart-metric-success: var(--nx-chart-7);
+  --nx-chart-metric-tokens: var(--nx-chart-3);
+  --nx-chart-metric-cost: var(--nx-chart-2);
+  --nx-chart-metric-cache: var(--nx-chart-5);
+  --nx-chart-metric-hit: var(--nx-chart-6);
 
   /* ---------- 代码块 ---------- */
   --nx-code-bg: #1e241f;
@@ -128,11 +137,23 @@
   --nx-shadow-dialog: 0 20px 56px rgba(16, 24, 40, 0.18);
   --nx-shadow-bar: 0 -4px 16px rgba(16, 24, 40, 0.06);
 
+  /* ---------- 卡片口径 ---------- */
+  --nx-card-bg: var(--nx-surface);
+  --nx-card-border: var(--nx-border-subtle);
+  --nx-card-radius: var(--nx-radius-lg);
+  --nx-card-shadow: var(--nx-shadow-card);
+  --nx-card-subtle-bg: var(--nx-subtle);
+  --nx-card-subtle-border: var(--nx-border-subtle);
+
   /* ---------- 层级 / 布局尺寸 ---------- */
   --nx-z-nav-mask: 900;
   --nx-z-nav: 910;
   --nx-z-skip: 3000;
   --nx-header-h: 56px;
+  --nx-page-pad: 32px;
+  --nx-touch: 40px;
+  --nx-navbar-h: 58px;
+  --nx-safe-bottom: env(safe-area-inset-bottom, 0px);
 
   /* ---------- 滚动条 ---------- */
   --nx-scrollbar-thumb: #c9ced6;
@@ -145,6 +166,7 @@
   --nx-font-title: 16px;
   --nx-font-lg: 20px;
   --nx-font-stat: 24px;
+  --nx-font-stat-lg: 28px;
   /* 顶栏页面标题（h1）：与正文 h2 区分层级 */
   --nx-font-page-title: 18px;
 
@@ -270,7 +292,7 @@ html.dark {
   --el-card-border-radius: var(--nx-radius-lg);
   --el-input-border-radius: var(--nx-radius);
 
-  --el-component-size: 40px;
+  --el-component-size: 32px;
   --el-component-size-small: 28px;
   --el-component-size-large: 48px;
 
@@ -308,6 +330,7 @@ html.dark {
   --nx-border: #3a3d43;
   --nx-border-subtle: #2f3238;
   --nx-border-strong: #4b4f57;
+  --nx-border-control: #8a8f98;
 
   --nx-text: #f2f3f5;
   --nx-text-2: #c4c7cc;
@@ -403,6 +426,12 @@ html.dark {
   --nx-shadow-dialog: 0 20px 56px rgba(0, 0, 0, 0.60);
   --nx-shadow-bar: 0 -4px 16px rgba(0, 0, 0, 0.35);
 
+  --nx-card-bg: var(--nx-surface);
+  --nx-card-border: var(--nx-border-subtle);
+  --nx-card-shadow: var(--nx-shadow-card);
+  --nx-card-subtle-bg: var(--nx-subtle);
+  --nx-card-subtle-border: var(--nx-border-subtle);
+
   --nx-scrollbar-thumb: #3e4147;
   --nx-scrollbar-thumb-hover: #565a61;
 
@@ -451,8 +480,8 @@ html.dark {
 }
 
 html.dark .el-card {
-  --el-card-bg-color: var(--nx-surface);
-  --el-fill-color-blank: var(--nx-surface);
+  --el-card-bg-color: var(--nx-card-bg);
+  --el-fill-color-blank: var(--nx-card-bg);
 }
 
 /* ==========================================================================
@@ -581,25 +610,25 @@ html.dark .el-card {
 
 .el-button--default {
   --el-button-bg-color: var(--nx-surface);
-  --el-button-border-color: var(--nx-border);
+  --el-button-border-color: var(--nx-border-control);
   --el-button-text-color: var(--nx-text-2);
   --el-button-hover-bg-color: var(--nx-accent-soft);
-  --el-button-hover-border-color: var(--nx-accent-soft);
-  --el-button-hover-text-color: var(--nx-accent);
+  --el-button-hover-border-color: var(--nx-accent);
+  --el-button-hover-text-color: var(--nx-accent-hover);
   --el-button-active-bg-color: var(--nx-accent-soft);
-  --el-button-active-border-color: var(--nx-accent-soft);
+  --el-button-active-border-color: var(--nx-accent);
   --el-button-active-text-color: var(--nx-accent-active);
 }
 
 /* 卡片：1px 细边框 + 轻投影定轮廓；hover 只强化边框，不再叠阴影 */
 .el-card {
-  --el-card-border-color: var(--nx-border-subtle);
-  --el-card-border-radius: var(--nx-radius-lg);
+  --el-card-border-color: var(--nx-card-border);
+  --el-card-border-radius: var(--nx-card-radius);
   --el-card-padding: var(--nx-space-5);
-  --el-card-bg-color: var(--nx-surface);
-  border-radius: var(--nx-radius-lg);
+  --el-card-bg-color: var(--nx-card-bg);
+  border-radius: var(--nx-card-radius);
   color: var(--nx-text);
-  box-shadow: var(--nx-shadow-card);
+  box-shadow: var(--nx-card-shadow);
 }
 /* 表格 */
 .el-table {
@@ -627,12 +656,12 @@ html.dark .el-card {
 .el-textarea__inner {
   border-radius: var(--nx-radius);
   background-color: var(--nx-inset);
-  box-shadow: 0 0 0 1px transparent inset;
+  box-shadow: 0 0 0 1px var(--nx-border-control) inset;
 }
 .el-input__wrapper:hover,
 .el-select__wrapper:hover,
 .el-textarea__inner:hover {
-  box-shadow: 0 0 0 1px var(--nx-border) inset;
+  box-shadow: 0 0 0 1px var(--nx-text-3) inset;
 }
 .el-input__wrapper.is-focus,
 .el-select__wrapper.is-focused,
@@ -643,6 +672,7 @@ html.dark .el-card {
 .el-select__wrapper.is-disabled,
 .el-textarea.is-disabled .el-textarea__inner {
   background-color: var(--nx-inset);
+  box-shadow: 0 0 0 1px var(--nx-border) inset;
 }
 .el-input-group__append,
 .el-input-group__prepend {
@@ -858,6 +888,7 @@ html[data-density='compact'] {
   --nx-font-title: 15px;
   --nx-font-lg: 19px;
   --nx-font-stat: 22px;
+  --nx-font-stat-lg: 24px;
   --nx-font-page-title: 17px;
   --nx-space-1: 3px;
   --nx-space-2: 6px;
@@ -877,6 +908,7 @@ html[data-density='relaxed'] {
   --nx-font-title: 17px;
   --nx-font-lg: 21px;
   --nx-font-stat: 26px;
+  --nx-font-stat-lg: 30px;
   --nx-font-page-title: 19px;
   --nx-space-1: 5px;
   --nx-space-2: 10px;
@@ -884,9 +916,9 @@ html[data-density='relaxed'] {
   --nx-space-4: 18px;
   --nx-space-5: 24px;
   --nx-space-6: 28px;
-  --el-component-size: 34px;
-  --el-component-size-small: 26px;
-  --el-component-size-large: 42px;
+  --el-component-size: 40px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 48px;
 }
 
 /* 表格行高跟随密度：日志表一屏能多放 3-4 行 */
@@ -900,12 +932,13 @@ html[data-density='relaxed'] .el-table th.el-table__cell {
   padding: 12px 0;
 }
 
-/* 手机 / 折叠屏：默认控件提升到 40px；small/large 保持语义 */
+/* 手机 / 折叠屏：所有密度统一提升到 40px 触控高度（放在密度块之后覆盖） */
 @media (max-width: 839px) {
-  .page,
-  .el-dialog,
-  .el-drawer {
-    --el-component-size: 40px;
+  /* 同时覆盖 :root / 深色 html.dark / 各密度档，保证手机控件统一 40px */
+  :root,
+  html.dark,
+  html[data-density] {
+    --el-component-size: var(--nx-touch);
   }
   .page .el-input__wrapper,
   .page .el-select__wrapper,
@@ -913,37 +946,38 @@ html[data-density='relaxed'] .el-table th.el-table__cell {
   .el-dialog .el-select__wrapper,
   .el-drawer .el-input__wrapper,
   .el-drawer .el-select__wrapper {
-    min-height: 40px;
+    min-height: var(--nx-touch);
   }
-  .page .el-button:not(.el-button--small):not(.el-button--large):not(.is-link):not(.is-text),
-  .el-dialog .el-button:not(.el-button--small):not(.el-button--large):not(.is-link):not(.is-text),
-  .el-drawer .el-button:not(.el-button--small):not(.el-button--large):not(.is-link):not(.is-text) {
-    min-height: 40px;
+  .page .el-button:not(.is-link):not(.is-text),
+  .el-dialog .el-button:not(.is-link):not(.is-text),
+  .el-drawer .el-button:not(.is-link):not(.is-text) {
+    min-height: var(--nx-touch);
   }
-  .page .el-button--small,
-  .el-dialog .el-button--small,
-  .el-drawer .el-button--small {
-    min-height: 32px;
-  }
-  /* 表格行 / 卡片行内的 link、text 操作按钮：触控高度补到 36px。
-     只加块方向内边距与 min-height，不改字号与横向 padding，
-     紧凑表格里不会明显撑破行高（桌面端仍保持行内紧凑排布）。 */
   .page .el-button.is-link,
   .page .el-button.is-text,
   .el-dialog .el-button.is-link,
   .el-dialog .el-button.is-text,
   .el-drawer .el-button.is-link,
   .el-drawer .el-button.is-text {
-    min-height: 36px;
-    padding-top: 6px;
-    padding-bottom: 6px;
+    min-height: var(--nx-touch);
   }
-  /* 表格单元格内块方向内边距再收一档：min-height 已给足触控高度，
-     额外的 padding 只会把行撑高 */
+  /* 表格单元格内块方向内边距再收一档：min-height 已给足触控高度，避免行高被 padding 叠高 */
   .el-table .el-button.is-link,
   .el-table .el-button.is-text {
     padding-top: 4px;
     padding-bottom: 4px;
+  }
+}
+
+/* 平板/中屏页边距与手机页边距（顶栏与 .page 共用 --nx-page-pad） */
+@media (max-width: 1439px) {
+  :root {
+    --nx-page-pad: 24px;
+  }
+}
+@media (max-width: 599px) {
+  :root {
+    --nx-page-pad: 16px;
   }
 }
 

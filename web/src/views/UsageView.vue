@@ -38,6 +38,7 @@
 </template>
 
 <script setup lang="ts">
+import { scrollBehavior } from '@/utils/scroll'
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import OverviewSection from '@/views/usage/OverviewSection.vue'
@@ -150,7 +151,7 @@ function focusLogsHeading() {
 async function scrollToLogs() {
   forceLogsReady()
   await nextTick()
-  document.getElementById('usage-logs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById('usage-logs')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   focusLogsHeading()
   drillAnnouncement.value = model.value
     ? `已按模型「${model.value}」筛选并定位到请求日志`

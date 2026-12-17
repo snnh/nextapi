@@ -164,7 +164,7 @@ function reset() {
   padding-left: 18px;
   line-height: 1.9;
   font-size: var(--nx-font-small);
-  color: var(--el-text-color-regular);
+  color: var(--nx-text-2);
 }
 
 .step-row {
@@ -174,9 +174,10 @@ function reset() {
 .url {
   word-break: break-all;
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
-  background: var(--el-fill-color-light);
-  padding: 6px 8px;
+  color: var(--nx-text-3);
+  background: var(--nx-card-subtle-bg);
+  padding: var(--nx-space-2);
+  border: 1px solid var(--nx-card-subtle-border);
   border-radius: var(--nx-radius-sm);
 }
 

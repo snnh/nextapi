@@ -3,9 +3,6 @@
     <!-- 宽屏：页级说明与刷新；手机/平板把刷新放进首页工具条/详情头部 -->
     <div v-if="isWide" class="page-head">
       <div class="page-head-copy">
-        <p class="page-desc">
-          集中管理运行参数、代理、更新检查、审计与安全设置。热生效项保存后立即应用，标注「下次启动」的项需重启服务。
-        </p>
         <div v-if="settings.length" class="page-head-summary" aria-label="设置项概览">
           <span><b>{{ settings.length }}</b> 项可配置</span>
           <span>热生效 <b>{{ hotCount }}</b></span>
@@ -193,6 +190,7 @@
 </template>
 
 <script setup lang="ts">
+import { scrollBehavior } from '@/utils/scroll'
 import {
   computed,
   defineAsyncComponent,
@@ -388,8 +386,8 @@ watch(
       setHeader({
         title: currentTab.value.label,
         breadcrumb: [moduleTitle.value, currentTab.value.label],
-        // 说明只给手机端：桌面端详情头部已展示同一句 summary
-        help: isMobile.value ? currentTab.value.summary : undefined,
+        // 说明在所有断点都进顶栏（唯一说明位），避免仅手机端可见
+        help: currentTab.value.summary,
         back: isMobile.value ? { label: '返回全部设置', action: goHome } : undefined,
       })
     } else {
@@ -479,7 +477,7 @@ function queryWithoutTab() {
 
 function scrollMainTop() {
   nextTick(() => {
-    document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' })
+    document.getElementById('main')?.scrollTo({ top: 0, behavior: scrollBehavior() })
   })
 }
 
@@ -698,10 +696,6 @@ onMounted(() => {
   width: 100%;
   min-width: 0;
 }
-.page-head-summary {
-  margin-top: 6px;
-}
-
 /* ---------- 手机/平板设置首页 ---------- */
 .settings-home {
   width: 100%;
@@ -723,16 +717,16 @@ onMounted(() => {
 
 .settings-refresh {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: var(--nx-touch);
+  height: var(--nx-touch);
 }
 
 .settings-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: var(--nx-space-1) var(--nx-space-3);
   margin: 0 0 var(--nx-space-4);
-  padding: 0 4px;
+  padding: 0 var(--nx-space-1);
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   font-variant-numeric: tabular-nums;
@@ -744,7 +738,7 @@ onMounted(() => {
 }
 
 .settings-home-hint {
-  margin: var(--nx-space-4) 4px 0;
+  margin: var(--nx-space-4) var(--nx-space-1) 0;
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   line-height: 1.5;
@@ -764,7 +758,7 @@ onMounted(() => {
 
 .settings-side {
   position: sticky;
-  top: 16px;
+  top: var(--nx-space-4);
   min-width: 0;
 }
 .settings-side :deep(.settings-nav.is-wide) {
@@ -776,17 +770,9 @@ onMounted(() => {
   min-width: 0;
 }
 
-/* 内容卡统一为大圆角表面（--nx-radius-lg，与全局卡片体系一致），避免保留旧的描边卡片 */
-.set-page :deep(.section-card) {
-  border: 0;
-  border-radius: var(--nx-radius-lg);
-  box-shadow: var(--nx-shadow-card);
-}
+/* 卡片边界/圆角/投影一律由全局 .el-card 与 --nx-card-* 提供，页面不再覆写 */
 .set-page :deep(.section-card > .el-card__header) {
   border-bottom-color: var(--nx-border-subtle);
-}
-.set-page :deep(.search-input .el-input__wrapper) {
-  border-radius: var(--nx-radius-round);
 }
 
 .settings-detail-head {
@@ -798,11 +784,11 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--nx-space-2);
-  margin-bottom: 2px;
+  margin-bottom: var(--nx-space-1);
 }
 
 .settings-back {
-  min-height: 36px;
+  min-height: var(--nx-touch);
   padding-left: 0;
   font-size: var(--nx-font-small);
 }
@@ -829,11 +815,11 @@ onMounted(() => {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: var(--nx-touch);
+  height: var(--nx-touch);
   border-radius: var(--nx-radius-md);
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
   font-size: var(--nx-font-lg);
 }
 
@@ -888,12 +874,12 @@ onMounted(() => {
     top: 0;
     z-index: 3;
     margin: 0 0 var(--nx-space-4);
-    padding: 4px 0 10px;
+    padding: var(--nx-space-1) 0 var(--nx-space-2);
     background: var(--nx-canvas);
   }
 
   .settings-content {
-    padding-bottom: calc(var(--nx-space-6) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--nx-space-6) + var(--nx-safe-bottom));
   }
 }
 
@@ -913,16 +899,11 @@ onMounted(() => {
   }
 
   .settings-summary {
-    gap: 3px 12px;
+    gap: var(--nx-space-1) var(--nx-space-3);
   }
 
   .settings-detail-title {
-    gap: 10px;
-  }
-
-  .settings-detail-icon {
-    width: 38px;
-    height: 38px;
+    gap: var(--nx-space-3);
   }
 
   .settings-detail-copy h2 {

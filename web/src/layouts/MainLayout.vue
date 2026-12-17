@@ -345,7 +345,7 @@ async function onCommand(cmd: string) {
   display: block;
   margin-top: 2px;
   color: var(--nx-sidebar-muted);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
 }
 .menu {
   flex: 1;
@@ -366,7 +366,7 @@ async function onCommand(cmd: string) {
   padding: 12px 0 14px;
   text-align: center;
   color: var(--nx-sidebar-muted);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
   letter-spacing: 0.3px;
   user-select: none;
 }
@@ -411,7 +411,7 @@ async function onCommand(cmd: string) {
   padding: 6px 4px;
   border-radius: var(--nx-radius-md);
   color: var(--nx-sidebar-text);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
   line-height: 1.2;
   text-decoration: none;
   transition: background-color var(--nx-dur-fast) var(--nx-ease),
@@ -455,7 +455,7 @@ async function onCommand(cmd: string) {
   max-width: 1440px;
   min-width: 0;
   margin: 0 auto;
-  padding: 0 32px;
+  padding: 0 var(--nx-page-pad);
 }
 .header-left {
   display: flex;
@@ -557,11 +557,12 @@ async function onCommand(cmd: string) {
 .main {
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--nx-canvas);
   outline: none;
 }
 .main-phone {
-  padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nx-navbar-h) + var(--nx-safe-bottom));
 }
 
 /* ---------- 手机：底部主导航 ---------- */
@@ -573,8 +574,8 @@ async function onCommand(cmd: string) {
   z-index: var(--nx-z-nav);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  height: calc(58px + env(safe-area-inset-bottom, 0px));
-  padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+  height: calc(var(--nx-navbar-h) + var(--nx-safe-bottom));
+  padding: 4px 8px calc(4px + var(--nx-safe-bottom));
   border-top: 1px solid var(--nx-border-subtle);
   background: var(--nx-surface);
   box-shadow: var(--nx-shadow-bar);
@@ -588,7 +589,7 @@ async function onCommand(cmd: string) {
   min-width: 0;
   border-radius: var(--nx-radius-md);
   color: var(--nx-text-3);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
   line-height: 1.2;
   text-decoration: none;
   transition: background-color var(--nx-dur-fast) var(--nx-ease),
@@ -602,7 +603,7 @@ async function onCommand(cmd: string) {
   background: var(--nx-hover);
 }
 .bottom-item.is-active {
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
   background: var(--nx-accent-soft);
   font-weight: 600;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-accent) 10%, transparent);
@@ -612,31 +613,36 @@ async function onCommand(cmd: string) {
   outline-offset: -2px;
 }
 
-/* 中屏（平板 / 折叠屏）：与 .page 的 24px 页边距对齐 */
-@media (max-width: 1439px) {
-  .header-inner {
-    padding: 0 24px;
+/* 移动端顶栏图标按钮统一 40px 触控高度 */
+@media (max-width: 839px) {
+  .header-back {
+    width: var(--nx-touch);
+    height: var(--nx-touch);
+  }
+  .header-help {
+    min-width: var(--nx-touch);
+    min-height: var(--nx-touch);
+  }
+  .user {
+    min-height: var(--nx-touch);
   }
 }
 
 @media (max-width: 599px) {
-  .header-inner {
-    padding: 0 12px;
-  }
   .header-help {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: var(--nx-touch);
+    min-height: var(--nx-touch);
   }
   .user {
-    min-height: 40px;
+    min-height: var(--nx-touch);
     padding: 0 4px;
   }
   .header-left {
     gap: 0;
   }
   .header-back {
-    width: 40px;
-    height: 40px;
+    width: var(--nx-touch);
+    height: var(--nx-touch);
     margin-right: 2px;
   }
   .header-right {

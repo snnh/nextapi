@@ -327,7 +327,7 @@ async function load(probe: boolean) {
 .meta {
   display: flex;
   gap: 16px;
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   margin-bottom: 8px;
 }
@@ -342,17 +342,17 @@ async function load(probe: boolean) {
 }
 .balance-card {
   flex: 1 1 160px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--el-border-radius-base);
-  padding: 12px 14px;
-  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  background: var(--nx-card-subtle-bg);
 }
 .balance-currency {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .balance-amount {
-  font-size: 24px;
+  font-size: var(--nx-font-stat);
   font-weight: 600;
   line-height: 1.25;
   margin: 2px 0 4px;
@@ -363,7 +363,7 @@ async function load(probe: boolean) {
   gap: 12px;
   flex-wrap: wrap;
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .plan-line {
   margin-bottom: 10px;
@@ -375,9 +375,10 @@ async function load(probe: boolean) {
   margin-bottom: 12px;
 }
 .window-card {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--el-border-radius-base);
-  padding: 10px 12px;
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  padding: var(--nx-space-2) var(--nx-space-3);
+  background: var(--nx-card-subtle-bg);
 }
 .window-head {
   display: flex;
@@ -389,7 +390,7 @@ async function load(probe: boolean) {
 .window-reset {
   margin-top: 6px;
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .details {
   margin-top: 4px;

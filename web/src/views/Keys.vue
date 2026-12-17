@@ -12,9 +12,11 @@
       </div>
     </div>
 
-    <div class="keys-section-head">
-      <h2 class="keys-section-title">密钥概览</h2>
-      <span class="keys-section-note">全部密钥统计（不受搜索影响） · 点击卡片筛选</span>
+    <div class="section-head">
+      <div class="section-head-main">
+        <h2 class="section-title">密钥概览</h2>
+        <span class="hint keys-section-note">全部密钥统计（不受搜索影响） · 点击卡片筛选</span>
+      </div>
     </div>
 
     <section class="key-overview" aria-label="密钥概览与状态筛选">
@@ -35,9 +37,11 @@
       </button>
     </section>
 
-    <div class="keys-section-head">
-      <h2 class="keys-section-title">密钥列表</h2>
-      <span class="keys-section-note">{{ filteredKeys.length }} / {{ keys.length }} 个</span>
+    <div class="section-head">
+      <div class="section-head-main">
+        <h2 class="section-title">密钥列表</h2>
+        <span class="hint keys-section-note">{{ filteredKeys.length }} / {{ keys.length }} 个</span>
+      </div>
     </div>
 
     <div class="keys-toolbar">
@@ -107,7 +111,7 @@
       <div v-if="firstLoad && showCards" class="key-grid" aria-busy="true" aria-label="密钥加载中">
         <article v-for="i in 6" :key="i" class="key-card is-skeleton">
           <div class="key-card__top">
-            <SkeletonBlock width="40px" height="40px" radius="14px" />
+            <SkeletonBlock width="40px" height="40px" radius="var(--nx-radius)" />
             <div class="key-skeleton-lines">
               <SkeletonBlock width="58%" height="16" />
               <SkeletonBlock width="42%" height="12" />
@@ -115,11 +119,11 @@
           </div>
           <SkeletonBlock width="72%" height="12" />
           <div class="key-skeleton-metrics">
-            <SkeletonBlock v-for="n in 4" :key="n" height="34" radius="10px" />
+            <SkeletonBlock v-for="n in 4" :key="n" height="34" radius="var(--nx-radius-md)" />
           </div>
           <div class="key-skeleton-foot">
-            <SkeletonBlock width="80px" height="24" radius="8px" />
-            <SkeletonBlock width="120px" height="24" radius="8px" />
+            <SkeletonBlock width="80px" height="24" radius="var(--nx-radius-sm)" />
+            <SkeletonBlock width="120px" height="24" radius="var(--nx-radius-sm)" />
           </div>
         </article>
       </div>
@@ -132,7 +136,7 @@
           </div>
           <SkeletonBlock width="18%" height="12" />
           <SkeletonBlock width="12%" height="12" />
-          <SkeletonBlock width="64px" height="24" radius="8px" />
+          <SkeletonBlock width="64px" height="24" radius="var(--nx-radius-sm)" />
         </div>
       </section>
 
@@ -255,7 +259,7 @@
                         command="delete"
                         divided
                         :disabled="deletingSet.has(row.id)"
-                        style="color: var(--nx-danger)"
+                        class="text-danger"
                       >
                         {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
                       </el-dropdown-item>
@@ -371,7 +375,7 @@
                         command="delete"
                         divided
                         :disabled="deletingSet.has(row.id)"
-                        style="color: var(--nx-danger)"
+                        class="text-danger"
                       >
                         {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
                       </el-dropdown-item>
@@ -392,7 +396,7 @@
                           command="delete"
                           divided
                           :disabled="deletingSet.has(row.id)"
-                          style="color: var(--nx-danger)"
+                          class="text-danger"
                         >
                           {{ deletingSet.has(row.id) ? '删除中…' : '删除' }}
                         </el-dropdown-item>
@@ -451,8 +455,8 @@
             <el-button :icon="CopyDocument" @click="copyCurl">复制调用示例</el-button>
           </div>
 
-          <section class="secret-info">
-            <div class="form-section-head">
+          <section class="secret-info nx-form-section">
+            <div class="nx-form-section-head">
               <div>
                 <h3>调用信息</h3>
                 <p>OpenAI / Anthropic / Gemini SDK 均可直接使用</p>
@@ -485,8 +489,8 @@
         class="keys-form"
         @submit.prevent
       >
-        <section class="form-section">
-          <div class="form-section-head">
+        <section class="nx-form-section">
+          <div class="nx-form-section-head">
             <div>
               <h3>基本信息</h3>
               <p>用于识别密钥与管理当前状态</p>
@@ -496,15 +500,15 @@
             <el-input v-model="form.name" placeholder="名称（可留空）" clearable />
           </el-form-item>
           <el-form-item v-if="isEdit" label="启用">
-            <div class="switch-line">
+            <div class="nx-switch-line">
               <el-switch v-model="form.enabled" />
-              <span class="form-hint">关闭后该密钥的调用会立即被拒绝</span>
+              <span class="nx-form-hint">关闭后该密钥的调用会立即被拒绝</span>
             </div>
           </el-form-item>
         </section>
 
-        <section class="form-section">
-          <div class="form-section-head">
+        <section class="nx-form-section">
+          <div class="nx-form-section-head">
             <div>
               <h3>模型与限流</h3>
               <p>控制可访问的模型范围与请求频率</p>
@@ -522,10 +526,10 @@
                   : '每行一个模型，支持 * 通配；留空表示不限制'
               "
             />
-            <p class="form-hint">支持 * 通配，每行一个；留空表示不限制。</p>
+            <div class="nx-form-hint">支持 * 通配，每行一个；留空表示不限制。</div>
             <el-checkbox v-if="isEdit" v-model="form.modelsClear">清除模型白名单（恢复全部模型）</el-checkbox>
           </el-form-item>
-          <div class="form-grid">
+          <div class="nx-form-grid">
             <el-form-item label="RPM 限制">
               <el-input-number
                 v-model="form.rpm"
@@ -536,7 +540,7 @@
                 :controls="false"
                 placeholder="留空不限"
               />
-              <div class="form-hint">0 或留空 = 不限；编辑时清空输入可移除限制。</div>
+              <div class="nx-form-hint">0 或留空 = 不限；编辑时清空输入可移除限制。</div>
             </el-form-item>
             <el-form-item label="TPM 限制">
               <el-input-number
@@ -548,7 +552,7 @@
                 :controls="false"
                 placeholder="留空不限"
               />
-              <div class="form-hint form-hint-with-tip">
+              <div class="nx-form-hint form-hint-with-tip">
                 <span>0 或留空 = 不限；编辑时清空输入可移除限制。</span>
                 <HelpTip
                   aria-label="TPM 限额计算方式说明"
@@ -559,15 +563,15 @@
           </div>
         </section>
 
-        <section class="form-section">
-          <div class="form-section-head">
+        <section class="nx-form-section">
+          <div class="nx-form-section-head">
             <div>
               <h3>配额与时效</h3>
               <p>设置用量上限与密钥有效期</p>
             </div>
           </div>
           <el-form-item label="用量上限" prop="quota_limit">
-            <div v-if="form.quotaClear" class="form-hint">已清除（不限），如需重新设置请取消勾选「清除配额」。</div>
+            <div v-if="form.quotaClear" class="nx-form-hint">已清除（不限），如需重新设置请取消勾选「清除配额」。</div>
             <template v-else>
               <div class="field-row">
                 <el-input-number
@@ -586,7 +590,7 @@
                   <el-option v-for="o in QUOTA_WINDOW_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
                 </el-select>
               </div>
-              <p class="form-hint">设置上限时需同时选择单位和窗口；清空上限即不限。</p>
+              <div class="nx-form-hint">设置上限时需同时选择单位和窗口；清空上限即不限。</div>
             </template>
             <el-checkbox v-if="isEdit" v-model="form.quotaClear">清除配额（不限）</el-checkbox>
           </el-form-item>
@@ -605,7 +609,7 @@
           </el-form-item>
         </section>
 
-        <section class="form-section is-advanced">
+        <section class="nx-form-section is-advanced">
           <el-collapse v-model="advancedOpen" class="advanced-collapse">
             <el-collapse-item name="passthrough">
               <template #title>
@@ -613,9 +617,9 @@
                 <span class="collapse-hint">低频：仅在允许 /v1/upstream 透传时配置</span>
               </template>
               <el-form-item label="允许上游透传">
-                <div class="switch-line">
+                <div class="nx-switch-line">
                   <el-switch v-model="form.allow_upstream_passthrough" />
-                  <span class="form-hint">
+                  <span class="nx-form-hint">
                     开启后可按下方名单调用 /v1/upstream/{name}；协议按请求体自动识别
                   </span>
                 </div>
@@ -638,9 +642,9 @@
                 <span class="collapse-hint">完整记录请求/响应，到期自动关闭</span>
               </template>
               <el-form-item label="调试模式">
-                <div class="switch-line">
+                <div class="nx-switch-line">
                   <el-switch v-model="form.debug_enabled" />
-                  <span class="form-hint">完整记录请求与响应（已脱敏），到期自动关闭。</span>
+                  <span class="nx-form-hint">完整记录请求与响应（已脱敏），到期自动关闭。</span>
                 </div>
               </el-form-item>
 
@@ -1398,13 +1402,9 @@ function gotoModels() {
 <style scoped>
 /* ==========================================================================
    密钥页
-   - 视觉：ColorOS 的大圆角白卡、分组信息、彩色图标底座
-   - 结构：HarmonyOS 的清晰层级、40px 触控、断点响应
+   - 视觉：统一卡片口径（--nx-card-*，16px 圆角 + 1px 边界 + 极轻投影）、分组信息
+   - 结构：清晰层级、40px 触控、断点响应
    ========================================================================== */
-.keys-page {
-  --key-radius: 20px;
-  --key-tile-radius: 20px;
-}
 
 /* ---------- 页头（纯操作区，说明统一进顶栏 HelpTip） ---------- */
 .keys-head {
@@ -1415,27 +1415,8 @@ function gotoModels() {
   margin-left: auto;
 }
 
-/* ---------- 分组标题 ---------- */
-.keys-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 2px 10px;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-small);
-  line-height: 1.5;
-}
-.keys-section-title {
-  margin: 0;
-  color: var(--nx-text-2);
-  font-size: inherit;
-  font-weight: 600;
-  line-height: inherit;
-}
+/* ---------- 分组标题（结构走全局 .section-head，这里只保留数字等宽） ---------- */
 .keys-section-note {
-  color: var(--nx-text-3);
-  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1443,8 +1424,8 @@ function gotoModels() {
 .key-overview {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: var(--nx-space-3);
+  margin-bottom: var(--nx-space-4);
 }
 .key-overview-tile {
   appearance: none;
@@ -1453,46 +1434,43 @@ function gotoModels() {
   align-items: flex-start;
   min-width: 0;
   min-height: 142px;
-  padding: 16px;
-  border: 0;
-  border-radius: var(--key-tile-radius);
-  background: var(--nx-surface);
+  padding: var(--nx-space-4);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
   color: var(--nx-text);
   text-align: left;
   cursor: pointer;
-  box-shadow: var(--nx-shadow-card);
   transition:
-    transform var(--nx-dur-fast) var(--nx-ease),
-    box-shadow var(--nx-dur-fast) var(--nx-ease),
+    border-color var(--nx-dur-fast) var(--nx-ease),
     background-color var(--nx-dur-fast) var(--nx-ease);
 }
 .key-overview-tile:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--nx-shadow-pop);
+  border-color: var(--nx-border-strong);
 }
 .key-overview-tile.is-active {
-  background: linear-gradient(180deg, var(--nx-surface) 0%, var(--nx-accent-50) 100%);
-  box-shadow: inset 0 0 0 2px var(--nx-accent);
+  border-color: var(--nx-accent);
+  background: var(--nx-accent-soft);
 }
-.key-overview-tile.is-active:hover {
-  transform: none;
+.key-overview-tile.is-active .key-overview-label,
+.key-overview-tile.is-active .key-overview-value {
+  color: var(--nx-accent-hover);
 }
 .key-overview-tile:disabled {
   opacity: 0.48;
   cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
 }
 .key-overview-icon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 8px;
-  border-radius: 13px;
+  width: var(--nx-touch);
+  height: var(--nx-touch);
+  margin-bottom: var(--nx-space-2);
+  border-radius: var(--nx-radius);
   background: var(--nx-info-soft);
   color: var(--nx-info);
-  font-size: 20px;
+  font-size: var(--nx-font-lg);
 }
 .tone-success .key-overview-icon {
   background: var(--nx-success-soft);
@@ -1508,7 +1486,7 @@ function gotoModels() {
 }
 .tone-info .key-overview-icon {
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
 }
 .key-overview-label {
   color: var(--nx-text-2);
@@ -1518,45 +1496,30 @@ function gotoModels() {
 .key-overview-value {
   margin-top: 1px;
   color: var(--nx-text);
-  font-size: 28px;
+  font-size: var(--nx-font-stat-lg);
   font-weight: 600;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 .key-overview-hint {
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: var(--nx-space-2);
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   line-height: 1.4;
 }
 
-/* ---------- 搜索栏 ---------- */
+/* ---------- 搜索栏（输入框外观交给全局 token，不再覆写为 44px 胶囊） ---------- */
 .keys-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: var(--nx-space-3);
+  margin-bottom: var(--nx-space-4);
 }
 .keys-search {
   width: 420px;
   max-width: 100%;
-}
-.keys-search :deep(.el-input__wrapper) {
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: var(--nx-radius-round);
-  background: var(--nx-surface);
-  box-shadow: 0 0 0 1px var(--nx-border-subtle) inset;
-}
-.keys-search :deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px var(--nx-border-strong) inset;
-}
-.keys-search :deep(.el-input__wrapper.is-focus) {
-  box-shadow:
-    0 0 0 2px var(--nx-focus-ring-soft),
-    0 0 0 1px var(--nx-accent) inset;
 }
 .keys-toolbar .spacer {
   flex: 1;
@@ -1564,24 +1527,25 @@ function gotoModels() {
 
 /* ---------- 列表容器 ---------- */
 .keys-surface {
-  padding: 12px 16px;
-  border-radius: var(--key-radius);
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 .keys-empty {
-  padding: 24px 16px;
+  padding: var(--nx-space-6) var(--nx-space-4);
 }
 .keys-error {
-  padding: 20px 16px;
+  padding: var(--nx-space-5) var(--nx-space-4);
 }
 .keys-pager {
-  margin-top: 18px;
+  margin-top: var(--nx-space-4);
 }
 
 /* ---------- 列表视图 ---------- */
 .keys-list {
-  padding: 6px 14px;
+  padding: var(--nx-space-1) var(--nx-space-3);
 }
 .keys-table {
   --el-table-border-color: var(--nx-border-subtle);
@@ -1604,7 +1568,7 @@ function gotoModels() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--nx-space-1);
   min-width: 0;
 }
 .keys-table-name strong {
@@ -1616,10 +1580,10 @@ function gotoModels() {
   white-space: nowrap;
 }
 .keys-table .key-prefix {
-  margin-top: 3px;
+  margin-top: var(--nx-space-1);
 }
 .keys-table-flags {
-  margin-top: 3px;
+  margin-top: var(--nx-space-1);
 }
 .keys-table-limits {
   display: flex;
@@ -1639,8 +1603,8 @@ function gotoModels() {
 .key-list-skeleton-row {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 13px 4px;
+  gap: var(--nx-space-4);
+  padding: var(--nx-space-3) var(--nx-space-1);
   border-bottom: 1px solid var(--nx-border-subtle);
 }
 .key-list-skeleton-row:last-child {
@@ -1655,84 +1619,50 @@ function gotoModels() {
 .key-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 16px;
+  gap: var(--nx-space-4);
   align-items: stretch;
 }
 .key-card {
-  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 18px;
-  border-radius: var(--key-radius);
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  padding: var(--nx-space-5);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
   overflow: hidden;
   transition:
-    transform var(--nx-dur-fast) var(--nx-ease),
-    box-shadow var(--nx-dur-fast) var(--nx-ease);
+    border-color var(--nx-dur-fast) var(--nx-ease),
+    background-color var(--nx-dur-fast) var(--nx-ease);
 }
-.key-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    90% 70% at 100% 0%,
-    color-mix(in srgb, var(--nx-accent) 9%, transparent),
-    transparent 65%
-  );
-}
-.key-card.is-disabled::before {
-  background: radial-gradient(
-    90% 70% at 100% 0%,
-    color-mix(in srgb, var(--nx-info) 8%, transparent),
-    transparent 65%
-  );
-}
-.key-card.is-expired::before {
-  background: radial-gradient(
-    90% 70% at 100% 0%,
-    color-mix(in srgb, var(--nx-danger) 8%, transparent),
-    transparent 65%
-  );
-}
-.key-card > * {
-  position: relative;
-  z-index: 1;
-}
+/* 卡片不做 hover 抬升：只强化边界 */
 .key-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--nx-shadow-pop);
+  border-color: var(--nx-border-strong);
 }
 .key-card.is-skeleton {
   pointer-events: none;
   box-shadow: none;
 }
-.key-card.is-skeleton::before {
-  display: none;
-}
 .key-card.is-skeleton:hover {
-  transform: none;
-  box-shadow: none;
+  border-color: var(--nx-card-border);
 }
 
 .key-card__top {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--nx-space-3);
 }
 .key-avatar {
   display: grid;
   place-items: center;
   flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
+  width: var(--nx-touch);
+  height: var(--nx-touch);
+  border-radius: var(--nx-radius);
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
-  font-size: 19px;
+  color: var(--nx-accent-hover);
+  font-size: var(--nx-font-lg);
 }
 .key-card.is-disabled .key-avatar {
   background: var(--nx-inset);
@@ -1750,7 +1680,7 @@ function gotoModels() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--nx-space-1);
   min-width: 0;
 }
 .key-card__name {
@@ -1772,12 +1702,13 @@ function gotoModels() {
 .key-prefix {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: var(--nx-space-1);
   max-width: 100%;
-  margin-top: 5px;
-  padding: 2px 8px;
+  margin-top: var(--nx-space-1);
+  padding: 2px var(--nx-space-2);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--nx-radius-sm);
   background: var(--nx-inset);
   color: var(--nx-text-2);
   font-size: var(--nx-font-caption);
@@ -1794,20 +1725,20 @@ function gotoModels() {
 }
 .key-prefix .el-icon {
   flex: none;
-  font-size: 12px;
+  font-size: var(--nx-font-caption);
   opacity: 0.7;
 }
 .key-prefix:hover {
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
 }
 
 .key-card__models {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--nx-space-2);
   min-width: 0;
-  margin-top: 14px;
+  margin-top: var(--nx-space-4);
 }
 .key-card__caption {
   flex: none;
@@ -1819,14 +1750,14 @@ function gotoModels() {
 .model-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--nx-space-1);
   min-width: 0;
 }
 .model-chip {
   max-width: 180px;
   overflow: hidden;
-  padding: 2px 8px;
-  border-radius: 8px;
+  padding: 2px var(--nx-space-2);
+  border-radius: var(--nx-radius-sm);
   background: var(--nx-inset);
   color: var(--nx-text-2);
   font-size: var(--nx-font-caption);
@@ -1836,7 +1767,7 @@ function gotoModels() {
 }
 .model-chip.is-all {
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
 }
 .model-chip.is-more {
   padding-right: 0;
@@ -1848,11 +1779,12 @@ function gotoModels() {
 .key-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-  margin-top: 14px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--nx-subtle);
+  gap: var(--nx-space-2) var(--nx-space-3);
+  margin-top: var(--nx-space-4);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .key-metric {
   display: flex;
@@ -1862,7 +1794,7 @@ function gotoModels() {
 }
 .key-metric__label {
   color: var(--nx-text-3);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
   line-height: 1.4;
 }
 .key-metric__value {
@@ -1886,23 +1818,23 @@ function gotoModels() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
-  padding-top: 12px;
+  gap: var(--nx-space-2);
+  margin-top: var(--nx-space-4);
+  padding-top: var(--nx-space-3);
   border-top: 1px solid var(--nx-border-subtle);
 }
 .key-flags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--nx-space-1);
   min-width: 0;
 }
 .key-flag {
-  padding: 1px 7px;
-  border-radius: 6px;
+  padding: 1px var(--nx-space-2);
+  border-radius: var(--nx-radius-sm);
   background: var(--nx-inset);
   color: var(--nx-text-3);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
   line-height: 1.7;
 }
 .key-flag.is-warning {
@@ -1911,7 +1843,7 @@ function gotoModels() {
 }
 .key-card__actions {
   display: flex;
-  gap: 4px;
+  gap: var(--nx-space-1);
   margin-left: auto;
 }
 
@@ -1920,58 +1852,32 @@ function gotoModels() {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--nx-space-2);
   min-width: 0;
 }
 .key-skeleton-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 14px;
+  gap: var(--nx-space-2);
+  margin-top: var(--nx-space-4);
 }
 .key-skeleton-foot {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
+  gap: var(--nx-space-2);
+  margin-top: var(--nx-space-4);
 }
 .key-card.is-skeleton > .skeleton-block {
-  margin-top: 14px;
+  margin-top: var(--nx-space-4);
 }
 
 .keys-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-.form-section {
-  padding: 16px;
-  border-radius: 18px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
-}
-.form-section-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.form-section-head h3 {
-  margin: 0;
-  color: var(--nx-text);
-  font-size: var(--nx-font-title);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.form-section-head p {
-  margin: 2px 0 0;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-  line-height: 1.5;
+  gap: var(--nx-space-3);
 }
 .keys-form :deep(.el-form-item) {
-  margin-bottom: 16px;
+  margin-bottom: var(--nx-space-4);
 }
 .keys-form :deep(.el-form-item:last-child) {
   margin-bottom: 0;
@@ -1980,43 +1886,22 @@ function gotoModels() {
   flex-wrap: wrap;
 }
 .keys-form :deep(.el-form-item__label) {
-  padding-bottom: 6px;
+  padding-bottom: var(--nx-space-1);
   color: var(--nx-text-2);
   font-size: var(--nx-font-caption);
   line-height: 1.4;
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
-}
-.form-hint {
-  width: 100%;
-  margin: 6px 0 0;
-  color: var(--nx-text-3);
-  font-size: var(--nx-font-caption);
-  line-height: 1.5;
 }
 /* 长说明折叠进 HelpTip：提示行只保留一句话，问号紧随其后 */
 .form-hint-with-tip {
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-.switch-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.switch-line .form-hint {
-  margin: 0;
+  gap: var(--nx-space-1);
 }
 .field-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--nx-space-2);
 }
 .quota-limit {
   width: 160px;
@@ -2029,8 +1914,9 @@ function gotoModels() {
   max-width: 320px;
 }
 
-.form-section.is-advanced {
-  padding: 4px 8px;
+/* 高级分组：折叠面板贴着分区边，不再单独成卡 */
+.nx-form-section.is-advanced {
+  padding: var(--nx-space-1) var(--nx-space-2);
 }
 .advanced-collapse {
   border: 0;
@@ -2038,7 +1924,7 @@ function gotoModels() {
 .advanced-collapse :deep(.el-collapse-item__header) {
   height: auto;
   min-height: 48px;
-  padding: 10px 8px;
+  padding: var(--nx-space-2);
   border-bottom: 0;
   background: transparent;
   font-size: var(--nx-font-body);
@@ -2049,14 +1935,14 @@ function gotoModels() {
   background: transparent;
 }
 .advanced-collapse :deep(.el-collapse-item__content) {
-  padding: 4px 8px 12px;
+  padding: var(--nx-space-1) var(--nx-space-2) var(--nx-space-3);
 }
 .collapse-title {
   color: var(--nx-text);
   font-weight: 600;
 }
 .collapse-hint {
-  margin-left: 8px;
+  margin-left: var(--nx-space-2);
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
 }
@@ -2072,8 +1958,8 @@ function gotoModels() {
 .secret-hero {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 4px 0 16px;
+  gap: var(--nx-space-3);
+  padding: var(--nx-space-1) 0 var(--nx-space-4);
 }
 .secret-hero-icon {
   display: grid;
@@ -2081,10 +1967,10 @@ function gotoModels() {
   flex: none;
   width: 48px;
   height: 48px;
-  border-radius: 16px;
+  border-radius: var(--nx-radius-lg);
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
-  font-size: 24px;
+  color: var(--nx-accent-hover);
+  font-size: var(--nx-font-stat);
 }
 .secret-hero h3 {
   margin: 0;
@@ -2094,7 +1980,7 @@ function gotoModels() {
   line-height: 1.35;
 }
 .secret-hero p {
-  margin: 3px 0 0;
+  margin: var(--nx-space-1) 0 0;
   color: var(--nx-text-3);
   font-size: var(--nx-font-small);
   line-height: 1.5;
@@ -2103,11 +1989,12 @@ function gotoModels() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 18px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  gap: var(--nx-space-3);
+  padding: var(--nx-space-4);
+  border: 1px solid var(--nx-card-border);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 .secret-key-main {
   flex: 1;
@@ -2115,12 +2002,12 @@ function gotoModels() {
 }
 .secret-key-label {
   color: var(--nx-text-3);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
   font-weight: 600;
   letter-spacing: 0.12em;
 }
 .secret-key {
-  margin-top: 4px;
+  margin-top: var(--nx-space-1);
   color: var(--nx-text);
   font-size: var(--nx-font-body);
   line-height: 1.6;
@@ -2129,21 +2016,18 @@ function gotoModels() {
 .secret-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--nx-space-2);
+  margin-top: var(--nx-space-3);
 }
+/* 调用信息：外框走全局 .nx-form-section，这里只补块间距 */
 .secret-info {
-  margin-top: 12px;
-  padding: 16px;
-  border-radius: 18px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  margin-top: var(--nx-space-3);
 }
 .secret-desc {
   width: 100%;
 }
 .secret-info .code {
-  margin-top: 12px;
+  margin-top: var(--nx-space-3);
   background: var(--nx-inset);
   color: var(--nx-text);
 }
@@ -2151,10 +2035,10 @@ function gotoModels() {
   width: 100%;
   box-sizing: border-box;
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--nx-space-3);
   background: var(--nx-inset);
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: var(--nx-radius);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
   font-size: var(--nx-font-caption);
   line-height: 1.6;
   white-space: pre-wrap;
@@ -2182,12 +2066,19 @@ function gotoModels() {
   .keys-toolbar .spacer {
     display: none;
   }
-  .form-grid {
-    grid-template-columns: minmax(0, 1fr);
+  /* 手机统一 40px 触控：卡片内的可点元素不再被页面样式压回更小 */
+  .key-overview-tile {
+    min-height: var(--nx-touch);
+  }
+  .key-card .key-prefix {
+    min-height: var(--nx-touch);
+  }
+  .keys-search :deep(.el-input__wrapper) {
+    min-height: var(--nx-touch);
   }
 }
 
-@media (max-width: 380px) {
+@media (max-width: 390px) {
   .key-metrics {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2201,18 +2092,14 @@ function gotoModels() {
     flex: 1;
   }
   .key-overview {
-    gap: 10px;
-  }
-  .keys-page {
-    --key-radius: 20px;
-    --key-tile-radius: 20px;
+    gap: var(--nx-space-2);
   }
   .key-overview-tile {
     min-height: 124px;
-    padding: 14px;
+    padding: var(--nx-space-3);
   }
   .key-overview-value {
-    font-size: 24px;
+    font-size: var(--nx-font-stat);
   }
   .keys-search {
     flex: 1 1 100%;
@@ -2220,10 +2107,10 @@ function gotoModels() {
   }
   .key-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: var(--nx-space-3);
   }
   .keys-list {
-    padding: 4px 10px;
+    padding: var(--nx-space-1) var(--nx-space-2);
   }
   .keys-table :deep(td.el-table__cell) {
     padding: 9px 0;
@@ -2233,20 +2120,20 @@ function gotoModels() {
   }
   .key-list-skeleton-row {
     flex-wrap: wrap;
-    gap: 8px 14px;
+    gap: var(--nx-space-2) var(--nx-space-3);
   }
   .key-list-skeleton-row .key-skeleton-lines {
     flex-basis: 100%;
   }
   .key-card {
-    padding: 16px;
+    padding: var(--nx-space-4);
   }
   .key-card__name {
     font-size: var(--nx-font-body);
   }
   .key-metrics {
-    gap: 8px 10px;
-    padding: 10px 12px;
+    gap: var(--nx-space-2);
+    padding: var(--nx-space-3);
   }
   .key-metric__value {
     font-size: var(--nx-font-small);
@@ -2258,22 +2145,15 @@ function gotoModels() {
     width: 100%;
     justify-content: flex-end;
   }
-  .form-section {
-    padding: 14px;
-    border-radius: 16px;
-  }
   .secret-key-panel {
     align-items: stretch;
-    padding: 14px;
+    padding: var(--nx-space-3);
   }
   .secret-key-main {
     min-width: 0;
   }
   .secret-key-panel > .el-button {
     width: 100%;
-  }
-  .secret-info {
-    padding: 14px;
   }
   .quota-limit,
   .quota-select,
@@ -2287,7 +2167,7 @@ function gotoModels() {
 <!-- 弹窗外壳被 teleport 到 body，scoped 选择器命中不到，单独用全局样式约束 -->
 <style>
 .keys-dialog .el-dialog__body {
-  padding: 16px 20px 20px;
+  padding: var(--nx-space-4) var(--nx-space-5) var(--nx-space-5);
   background: var(--nx-canvas);
 }
 .keys-dialog .el-dialog__header,
@@ -2295,7 +2175,7 @@ function gotoModels() {
   background: var(--nx-surface);
 }
 .keys-dialog .el-dialog__footer {
-  padding-top: 12px;
+  padding-top: var(--nx-space-3);
   border-top: 1px solid var(--nx-border-subtle);
 }
 @media (min-width: 840px) {
@@ -2318,28 +2198,28 @@ function gotoModels() {
 }
 @media (max-width: 599px) {
   .keys-dialog .el-dialog__body {
-    padding: 12px;
+    padding: var(--nx-space-3);
   }
 }
 .keys-bulk-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding: 10px 14px;
-  border: 1px solid var(--nx-accent-soft);
+  gap: var(--nx-space-3);
+  margin-bottom: var(--nx-space-3);
+  padding: var(--nx-space-2) var(--nx-space-3);
+  border: 1px solid var(--nx-accent-200);
   border-radius: var(--nx-radius-md);
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 .keys-bulk-bar .spacer {
   flex: 1;
 }
 .key-card__select {
   flex: none;
-  height: 40px;
-  margin-right: -4px;
+  height: var(--nx-touch);
+  margin-right: calc(-1 * var(--nx-space-1));
 }
 .keys-select-col :deep(.cell) {
   padding-left: 0;

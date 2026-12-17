@@ -63,7 +63,7 @@ defineSlots<{ default?: () => unknown }>()
 }
 .context-icon {
   flex: none;
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
   font-size: 14px;
 }
 .context-lead {
@@ -81,7 +81,7 @@ defineSlots<{ default?: () => unknown }>()
   border: 1px solid var(--nx-accent-200);
   border-radius: var(--nx-radius-round);
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
   font-size: var(--nx-font-small);
   font-weight: 500;
 }
@@ -136,8 +136,8 @@ defineSlots<{ default?: () => unknown }>()
     width: 100%;
   }
   .context-chip-close {
-    width: 28px;
-    height: 28px;
+    width: var(--nx-touch);
+    height: var(--nx-touch);
   }
 }
 </style>

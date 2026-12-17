@@ -37,7 +37,7 @@ withDefaults(
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 32px 16px;
+  padding: var(--nx-space-7) var(--nx-space-4);
   text-align: center;
 }
 .empty-icon {
@@ -45,13 +45,13 @@ withDefaults(
   color: var(--nx-text-placeholder);
 }
 .empty-title {
-  margin: 10px 0 0;
+  margin: var(--nx-space-2) 0 0;
   color: var(--nx-text);
-  font-size: var(--nx-font-body);
+  font-size: var(--nx-font-title);
   font-weight: 600;
 }
 .empty-desc {
-  margin: 4px 0 0;
+  margin: var(--nx-space-1) 0 0;
   max-width: 460px;
   color: var(--nx-text-3);
   font-size: var(--nx-font-small);
@@ -62,6 +62,6 @@ withDefaults(
   gap: 8px;
   flex-wrap: wrap;
   justify-content: center;
-  margin-top: 14px;
+  margin-top: var(--nx-space-3);
 }
 </style>

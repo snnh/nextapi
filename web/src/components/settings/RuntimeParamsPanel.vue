@@ -68,18 +68,15 @@
               >
                 未保存 {{ dirtyCountOfGroup(g) }}
               </el-tag>
-              <el-button
-                v-if="dirtyCountOfGroup(g)"
-                link
-                type="primary"
-                size="small"
-                class="group-reset"
-                @click.stop="resetGroup(g)"
-              >
-                撤销本组
-              </el-button>
             </div>
           </template>
+
+          <!-- 组级操作放在折叠体首行：折叠头本身是 role="button"，不能内嵌按钮 -->
+          <div v-if="dirtyCountOfGroup(g)" class="group-actions">
+            <el-button link type="primary" size="small" @click="resetGroup(g)">
+              撤销本组
+            </el-button>
+          </div>
 
           <div
             v-for="it in g.items"
@@ -219,17 +216,19 @@
     </template>
 
     <!-- 吸底保存栏 -->
-    <div v-if="groups.length" class="savebar" aria-live="polite">
-      <button
-        v-if="dirtyCount"
-        type="button"
-        class="dirty-count is-dirty is-jumpable"
-        title="定位到第一处未保存项"
-        @click="jumpToFirstDirty"
-      >
-        变更 {{ dirtyCount }} 项
-      </button>
-      <span v-else class="dirty-count">无变更</span>
+    <div v-if="groups.length" class="savebar">
+      <span class="dirty-count" role="status">
+        <button
+          v-if="dirtyCount"
+          type="button"
+          class="dirty-jump"
+          title="定位到第一处未保存项"
+          @click="jumpToFirstDirty"
+        >
+          变更 {{ dirtyCount }} 项
+        </button>
+        <template v-else>无变更</template>
+      </span>
       <span v-if="dirtyCount" class="save-shortcut"><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>S</kbd> 保存</span>
       <div class="spacer" />
       <el-button :disabled="!dirtyCount" @click="resetAll">重置改动</el-button>
@@ -239,6 +238,7 @@
 </template>
 
 <script setup lang="ts">
+import { scrollBehavior } from '@/utils/scroll'
 import EmptyState from '@/components/common/EmptyState.vue'
 import HelpTip from '@/components/common/HelpTip.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -741,7 +741,7 @@ function focusKey(key: string) {
   flashKey.value = key
   nextTick(() => {
     const el = rowEls.get(key)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
     if (flashTimer !== null) window.clearTimeout(flashTimer)
     flashTimer = window.setTimeout(() => {
       flashTimer = null
@@ -911,8 +911,8 @@ onBeforeUnmount(() => {
    工具栏：搜索 / 来源 / 改动筛选与统计
    --------------------------------------------------------------------------- */
 .settings-toolbar {
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: var(--nx-space-2);
+  margin-bottom: var(--nx-space-3);
 }
 .settings-toolbar .search-input {
   width: 300px;
@@ -929,19 +929,19 @@ onBeforeUnmount(() => {
   justify-content: center;
   min-width: 26px;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--nx-space-2);
   border: 1px solid var(--nx-border);
   border-bottom-width: 2px;
   border-radius: var(--nx-radius-sm);
   background: var(--nx-subtle);
   color: var(--nx-text-3);
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
   line-height: 1;
   user-select: none;
 }
 .search-kbd kbd {
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
 }
 .dot.file {
   background: var(--nx-text-3);
@@ -960,24 +960,26 @@ onBeforeUnmount(() => {
 .group-collapse {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--nx-space-3);
   border: none;
 }
+/* 分组卡：走全局卡片口径（1px 边界 + 极轻投影 + 16px 圆角） */
 .group-collapse :deep(.el-collapse-item) {
   overflow: hidden;
-  border: 1px solid var(--nx-border);
+  border: 1px solid var(--nx-card-border);
   border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 .group-collapse :deep(.el-collapse-item__header) {
   height: auto;
   min-height: 60px;
-  padding: 10px 16px;
+  padding: var(--nx-space-3) var(--nx-space-4);
   border-bottom: none;
   background: transparent;
   font-size: var(--nx-font-body);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
   line-height: 1.4;
 }
 .group-collapse :deep(.el-collapse-item__header:hover) {
@@ -988,12 +990,13 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 .group-collapse :deep(.el-collapse-item__content) {
-  padding: 0 16px 10px;
+  padding: 0 var(--nx-space-4) var(--nx-space-3);
 }
 .group-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--nx-space-1) var(--nx-space-2);
   width: 100%;
   min-width: 0;
 }
@@ -1004,10 +1007,10 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--nx-radius-md);
   color: var(--nx-accent);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  font-size: 16px;
+  background: var(--nx-accent-soft);
+  font-size: var(--nx-font-title);
 }
 .group-title {
   flex-shrink: 0;
@@ -1016,7 +1019,7 @@ onBeforeUnmount(() => {
 .group-desc {
   min-width: 0;
   overflow: hidden;
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   font-weight: 400;
   text-overflow: ellipsis;
@@ -1024,16 +1027,19 @@ onBeforeUnmount(() => {
 }
 .group-count {
   flex-shrink: 0;
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   font-weight: 400;
 }
 .group-dirty {
   flex-shrink: 0;
 }
-.group-reset {
-  flex-shrink: 0;
-  margin-left: 2px;
+/* 组级操作行（撤销本组）：贴在分组体首行右侧 */
+.group-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--nx-space-2);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1044,7 +1050,7 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
   align-items: start;
   gap: var(--nx-space-5);
-  padding: 13px 12px;
+  padding: var(--nx-space-3);
   border-bottom: 1px solid var(--nx-border-subtle);
   border-radius: var(--nx-radius);
   transition:
@@ -1053,10 +1059,10 @@ onBeforeUnmount(() => {
 }
 /* 行高跟随界面密度，避免设置页成为密度唯一失效的区域 */
 html[data-density='compact'] .setting-row {
-  padding: 9px 10px;
+  padding: var(--nx-space-2);
 }
 html[data-density='relaxed'] .setting-row {
-  padding: 16px 14px;
+  padding: var(--nx-space-4) var(--nx-space-3);
 }
 .setting-row:last-child {
   border-bottom: none;
@@ -1080,7 +1086,7 @@ html[data-density='relaxed'] .setting-row {
 .setting-title {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--nx-space-1) var(--nx-space-2);
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -1098,9 +1104,9 @@ html[data-density='relaxed'] .setting-row {
 .setting-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--nx-space-1) var(--nx-space-2);
   flex-wrap: wrap;
-  margin-top: 4px;
+  margin-top: var(--nx-space-1);
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
   line-height: 1.5;
@@ -1125,7 +1131,7 @@ html[data-density='relaxed'] .setting-row {
 .source-text {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--nx-space-1);
 }
 .source-text::before {
   content: '';
@@ -1152,7 +1158,7 @@ html[data-density='relaxed'] .setting-row {
 }
 .help-line {
   display: -webkit-box;
-  margin: 5px 0 0;
+  margin: var(--nx-space-1) 0 0;
   overflow: hidden;
   color: var(--nx-text-3);
   font-size: var(--nx-font-small);
@@ -1174,7 +1180,7 @@ html[data-density='relaxed'] .setting-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--nx-space-2);
   width: 100%;
   min-width: 0;
 }
@@ -1193,7 +1199,7 @@ html[data-density='relaxed'] .setting-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--nx-space-2);
   width: 100%;
 }
 .tag-input {
@@ -1217,10 +1223,10 @@ html[data-density='relaxed'] .setting-row {
   z-index: 6;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--nx-space-3);
   flex-wrap: wrap;
-  padding: 12px 4px;
-  margin-top: 12px;
+  padding: var(--nx-space-3) var(--nx-space-1);
+  margin-top: var(--nx-space-3);
   background: var(--nx-surface);
   border-top: 1px solid var(--nx-border-subtle);
   box-shadow: var(--nx-shadow-bar);
@@ -1228,39 +1234,48 @@ html[data-density='relaxed'] .setting-row {
 .savebar .spacer {
   flex: 1;
 }
+/* 未保存计数：live region 只包含文本/按钮本身，不带保存按钮 */
 .dirty-count {
   color: var(--nx-text-3);
   font-size: var(--nx-font-small);
 }
-.dirty-count.is-dirty {
-  color: var(--nx-warning);
-  font-weight: 600;
-}
 /* 可点击的「变更 N 项」：跳到第一处未保存项 */
-.dirty-count.is-jumpable {
-  padding: 2px 8px;
+.dirty-jump {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: var(--nx-space-1) var(--nx-space-2);
   border: 1px solid var(--nx-warning-border);
   border-radius: var(--nx-radius-sm);
   background: var(--nx-warning-soft);
+  color: var(--nx-warning);
+  font-family: inherit;
   font-size: var(--nx-font-small);
+  font-weight: 600;
+  line-height: 1.4;
   cursor: pointer;
+  transition: border-color var(--nx-dur-fast) var(--nx-ease);
 }
-.dirty-count.is-jumpable:hover {
+.dirty-jump:hover {
   border-color: var(--nx-warning);
+}
+.dirty-jump:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 2px;
 }
 .save-shortcut {
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
 }
 .save-shortcut kbd {
-  padding: 1px 4px;
+  padding: 1px var(--nx-space-1);
   border: 1px solid var(--nx-border);
   border-bottom-width: 2px;
   border-radius: var(--nx-radius-sm);
   background: var(--nx-subtle);
   color: var(--nx-text-2);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--nx-font-caption);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1269,7 +1284,7 @@ html[data-density='relaxed'] .setting-row {
 @media (max-width: 1399px) {
   .setting-row {
     grid-template-columns: 1fr;
-    gap: 9px;
+    gap: var(--nx-space-2);
   }
   .setting-control {
     width: 100%;
@@ -1306,7 +1321,13 @@ html[data-density='relaxed'] .setting-row {
   .savebar {
     align-items: stretch;
     /* 贴底时避开 iOS 安全区 */
-    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--nx-space-3) + var(--nx-safe-bottom));
+  }
+  /* 手机统一 40px 触控：计数按钮与保存按钮同高 */
+  .dirty-jump {
+    min-height: var(--nx-touch);
+    padding-top: 0;
+    padding-bottom: 0;
   }
   .view-chips {
     width: 100%;
@@ -1325,16 +1346,18 @@ html[data-density='relaxed'] .setting-row {
 }
 /* 手机：保存条固定在底部导航上方，内容区留出可滚动空间 */
 @media (max-width: 599px) {
+  /* 内容区底部留出固定保存条的高度 */
   .runtime-panel {
-    padding-bottom: 72px;
+    padding-bottom: calc(var(--nx-touch) + var(--nx-space-6));
   }
+  /* 保存条固定在底部导航上方 */
   .savebar {
     position: fixed;
     right: 0;
-    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--nx-navbar-h) + var(--nx-safe-bottom));
     left: 0;
     margin: 0;
-    padding: 10px 12px;
+    padding: var(--nx-space-2) var(--nx-space-3);
     z-index: 5;
   }
 }

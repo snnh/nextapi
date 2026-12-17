@@ -44,8 +44,8 @@ function select(mode: ListViewMode) {
   gap: 2px;
   height: var(--el-component-size);
   padding: 3px;
-  border: 1px solid var(--nx-border);
-  border-radius: 10px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: var(--nx-radius-md);
   background: var(--nx-inset);
 }
 
@@ -56,7 +56,7 @@ function select(mode: ListViewMode) {
   height: 100%;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--nx-radius-sm);
   background: transparent;
   color: var(--nx-text-3);
   font-size: 16px;
@@ -79,7 +79,7 @@ function select(mode: ListViewMode) {
 }
 
 .view-toggle__btn:focus-visible {
-  outline: 2px solid var(--nx-accent);
+  outline: 2px solid var(--nx-focus-ring);
   outline-offset: 1px;
 }
 
@@ -90,8 +90,8 @@ function select(mode: ListViewMode) {
     margin-left: auto;
   }
   .view-toggle__btn {
-    width: 40px;
-    height: 40px;
+    width: var(--nx-touch);
+    height: var(--nx-touch);
   }
 }
 </style>

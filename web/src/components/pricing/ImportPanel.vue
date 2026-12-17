@@ -6,7 +6,7 @@
           <template #header>
             <div class="card-title"><span>本地文件导入</span></div>
           </template>
-          <div class="hint" style="margin-bottom: 12px">
+          <div class="hint mb-3">
             支持本系统导出的 XML / JSON 价格文件。先「预览」核对写入条数，确认无误后再「导入」；预览不会写入数据。
           </div>
           <el-upload
@@ -51,10 +51,10 @@
           <template #header>
             <div class="card-title"><span>URL 导入</span></div>
           </template>
-          <div class="hint" style="margin-bottom: 12px">
+          <div class="hint mb-3">
             从 HTTPS 地址读取价格文件（单文件 ≤ 1MB）。先「预览」核对写入条数，确认后再「导入」。
           </div>
-          <el-input v-model="url" placeholder="https://example.com/prices.xml" clearable style="margin-bottom: 12px" />
+          <el-input v-model="url" class="mb-3" placeholder="https://example.com/prices.xml" clearable />
           <div class="import-action">
             <el-button :disabled="!url.trim()" :loading="urlPreviewLoading" @click="previewUrl">
               预览

@@ -193,14 +193,13 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.usage-filter-bar {
-  margin-bottom: var(--nx-space-4);
-}
+/* 口径注 / 全部时间警示：仅本页使用的两行说明，其余筛选样式全部复用全局
+   .filter-card / .filter-row / .filter-* 配方，页面不再自建副本 */
 .filter-hint,
 .filter-warning {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--nx-space-2);
   margin: var(--nx-space-2) 0 0;
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
@@ -209,15 +208,23 @@ onMounted(() => {
 .filter-warning {
   color: var(--nx-warning);
 }
+
 @media (max-width: 839px) {
   .filter-hint {
     display: none;
   }
   .filter-warning {
-    margin-top: 8px;
-    font-size: 12px;
+    margin-top: var(--nx-space-2);
   }
-  /* 手机/平板移动形态：操作行样式与 isMobile 断点对齐（600–839px 也不再裸奔） */
+  /* 收起时只是一行摘要 + 两个按钮，内边距再收紧一档 */
+  .usage-filter-bar :deep(.el-card__body) {
+    padding: var(--nx-space-2) var(--nx-space-3);
+  }
+}
+
+/* 平板（600–839px）：操作行的排布与全局只在 ≤599px 生效的 .filter-actions-mobile
+   对齐，避免这一段断点区间裸奔；≤599px 交给全局配方，不在这里重复声明 */
+@media (min-width: 600px) and (max-width: 839px) {
   .filter-actions-mobile {
     display: flex;
     justify-content: flex-end;
@@ -227,14 +234,11 @@ onMounted(() => {
   .filter-actions-mobile .el-button {
     margin-left: 0;
   }
-  /* 收起时只是一行摘要 + 两个按钮，内边距再收紧一档 */
-  .usage-filter-bar :deep(.el-card__body) {
-    padding: 8px 12px;
-  }
 }
+
 @media (max-width: 599px) {
+  /* 本页操作行只有一个「重置筛选」：全局两列栅格里让它独占整行 */
   .filter-actions-mobile {
-    display: grid;
     grid-template-columns: 1fr;
   }
   .filter-actions-mobile .el-button {

@@ -363,7 +363,7 @@
                     v-if="row.unitMap[u].segments?.length"
                     size="small"
                     effect="plain"
-                    style="margin-left: 4px"
+                    class="ml-1"
                   >
                     {{ row.unitMap[u].segments.length }}段
                   </el-tag>
@@ -372,7 +372,7 @@
                     size="small"
                     type="info"
                     effect="plain"
-                    style="margin-left: 4px"
+                    class="ml-1"
                   >
                     已停用
                   </el-tag>
@@ -444,7 +444,7 @@
           :closable="false"
           show-icon
           title="未设置价格的模型仍可调用，但成本会显示为空，也不计入成本统计。"
-          style="margin-bottom: 14px"
+          class="mb-4"
         />
         <div class="toolbar pricing-toolbar">
           <el-input
@@ -607,7 +607,7 @@
                 placeholder="（可选）默认当前时间"
                 clearable
                 />
-              <span class="hint" style="margin-left: 10px">留空 = 当前时间</span>
+              <span class="hint ml-2">留空 = 当前时间</span>
             </el-form-item>
 
             <div class="form-subhead">本次用量（可不填）</div>
@@ -663,7 +663,7 @@
             show-icon
             title="参数已变更，结果未刷新"
             description="下方展示的是上一次试算结果，请修改参数后重新试算。"
-            style="margin-bottom: 14px"
+            class="mb-4"
           />
           <PreviewPanel :resp="previewResp" />
         </el-card>
@@ -676,7 +676,7 @@
           <template #header>
             <div class="card-title"><span>导出价格</span></div>
           </template>
-          <div class="hint" style="margin-bottom: 12px">
+          <div class="hint mb-3">
             导出全部价格规则，可用于备份或迁移到其他实例。XML 为缩进格式，便于阅读；JSON 适合程序处理。
           </div>
           <div class="export-row">
@@ -1643,9 +1643,13 @@ onMounted(async () => {
 }
 .price-line + .price-line::before {
   content: ' · ';
-  color: var(--el-text-color-placeholder);
+  color: var(--nx-text-placeholder);
 }
 @media (max-width: 839px) {
+  /* 手机触控：价格卡片内的折叠头 ≥ 40px（--nx-touch） */
+  .price-rules :deep(.el-collapse-item__header) {
+    min-height: var(--nx-touch);
+  }
   .price-line {
     display: block;
   }
@@ -1655,7 +1659,7 @@ onMounted(async () => {
 }
 .rule-expand {
   padding: 4px 16px 8px 48px;
-  background: var(--el-fill-color-lighter);
+  background: var(--nx-subtle);
 }
 
 /* 手机：价格卡片 */
@@ -1665,10 +1669,10 @@ onMounted(async () => {
   gap: 10px;
 }
 .price-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .price-card-head {
   display: flex;
@@ -1702,7 +1706,8 @@ onMounted(async () => {
   border-bottom: 0;
 }
 .price-rules :deep(.el-collapse-item__header) {
-  height: 36px;
+  height: auto;
+  min-height: 36px;
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
 }
@@ -1748,15 +1753,17 @@ onMounted(async () => {
 }
 
 /* 手机：页名与说明在顶栏，内容区直接进 3 个主 Tab + 更多 */
+/* 手机分段页签：与全局 .nx-tabs 同一套口径（inset 底 / surface 选中 / md 圆角 / 40px 触控） */
 .mobile-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 12px;
+  margin-bottom: var(--nx-space-3);
   overflow-x: auto;
-  border-radius: 16px;
-  background: var(--nx-subtle);
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-inset);
   scrollbar-width: none;
 }
 .mobile-tabs::-webkit-scrollbar {
@@ -1766,23 +1773,38 @@ onMounted(async () => {
   flex: 1 1 0;
   min-width: 0;
   /* 触控友好：命中区不低于 40px */
-  min-height: 40px;
-  height: 40px;
-  padding: 0 8px;
+  min-height: var(--nx-touch);
+  height: var(--nx-touch);
+  padding: 0 var(--nx-space-2);
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--nx-radius-md);
   background: transparent;
   color: var(--nx-text-2);
   font-size: var(--nx-font-small);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--nx-dur-fast) var(--nx-ease),
+    color var(--nx-dur-fast) var(--nx-ease);
+}
+.mobile-tab:hover {
+  background: var(--nx-hover);
+  color: var(--nx-text);
 }
 .mobile-tab.is-active {
   background: var(--nx-surface);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
   font-weight: 600;
   box-shadow: var(--nx-shadow-card);
+}
+.mobile-tab:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 1px;
+}
+/* Element 页签头：高度与手机分段页签同档（--nx-touch 40px） */
+.page-tabs :deep(.el-tabs__item) {
+  height: var(--nx-touch);
+  font-size: var(--nx-font-body);
 }
 .mobile-tab-more {
   flex: 0 0 auto;
@@ -1790,8 +1812,8 @@ onMounted(async () => {
 .mobile-tab-more-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 0 var(--nx-space-3);
 }
 
 @media (max-width: 839px) {
@@ -1870,12 +1892,11 @@ onMounted(async () => {
 .unpriced-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: 16px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  gap: var(--nx-space-2);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .unpriced-card-head {
   font-weight: 600;
@@ -1894,6 +1915,14 @@ onMounted(async () => {
 .price-card-foot .spacer {
   flex: 1;
 }
+@media (max-width: 839px) {
+  .price-card-upstream-btn,
+  .unpriced-meta-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--nx-touch);
+  }
+}
 .price-card-upstream-btn,
 .unpriced-meta-link {
   padding: 0;
@@ -1911,19 +1940,5 @@ onMounted(async () => {
 .unpriced-meta-link:focus-visible {
   outline: 2px solid var(--nx-focus-ring);
   outline-offset: 2px;
-}
-.cell-link-btn {
-  max-width: 100%;
-  height: auto;
-  padding: 0;
-  font-weight: 400;
-  justify-content: flex-start;
-}
-.cell-link-btn :deep(span) {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

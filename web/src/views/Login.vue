@@ -7,7 +7,14 @@
         <h1 class="title">NextAPI 管理后台</h1>
         <div class="subtitle">自托管 LLM 网关</div>
       </div>
-      <p v-if="errorMsg" class="login-error" role="alert">{{ errorMsg }}</p>
+      <p
+        v-if="errorMsg"
+        class="login-msg"
+        :class="errorTone === 'error' ? 'is-error' : 'is-info'"
+        :role="errorTone === 'error' ? 'alert' : 'status'"
+      >
+        {{ errorMsg }}
+      </p>
       <el-form
         ref="formRef"
         :model="form"
@@ -66,12 +73,14 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { Key, Lock, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { errCode, errMsg } from '@/api/http'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import AppLogo from '@/components/common/AppLogo.vue'
 
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
+const { isMobile } = useBreakpoint()
 
 const formRef = ref<FormInstance>()
 const usernameInput = ref<{ focus: () => void } | null>(null)
@@ -80,6 +89,8 @@ const loading = ref(false)
 /** 后端返回 totp_required 后展示验证码输入框 */
 const needTotp = ref(false)
 const errorMsg = ref('')
+/** 提示语义：info=引导（如「请输入验证码」），error=认证失败 */
+const errorTone = ref<'info' | 'error'>('error')
 const form = reactive({
   username: '',
   password: '',
@@ -96,7 +107,7 @@ const rules: FormRules = {
  * 手机端不聚焦——自动弹出软键盘会把错误提示和「登录」按钮挤出可视区。
  */
 onMounted(async () => {
-  if (window.matchMedia('(max-width: 839px)').matches) return
+  if (isMobile.value) return
   await nextTick()
   usernameInput.value?.focus()
 })
@@ -126,6 +137,7 @@ async function handleLogin() {
     return
   }
   errorMsg.value = ''
+  errorTone.value = 'error'
   loading.value = true
   try {
     await auth.login(form.username, form.password, form.totpCode || undefined)
@@ -133,13 +145,15 @@ async function handleLogin() {
   } catch (e) {
     const code = errCode(e)
     if (code === 'totp_required') {
-      // 密码已通过，进入二次验证步骤
+      // 密码已通过，进入二次验证步骤（引导提示，不是失败）
       needTotp.value = true
+      errorTone.value = 'info'
       errorMsg.value = '该账号已启用二次验证，请输入认证器验证码'
       await nextTick()
       totpInput.value?.focus()
     } else if (code === 'totp_invalid') {
       needTotp.value = true
+      errorTone.value = 'error'
       form.totpCode = ''
       errorMsg.value = '验证码错误或已过期，请重新输入'
       await nextTick()
@@ -147,6 +161,7 @@ async function handleLogin() {
     } else {
       // 普通失败（多为密码错误）：重置二次验证展示，避免残留误导
       needTotp.value = false
+      errorTone.value = 'error'
       form.totpCode = ''
       errorMsg.value = errMsg(e)
     }
@@ -162,7 +177,7 @@ async function handleLogin() {
   max-width: none;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 24px;
+  padding: var(--nx-space-6);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -173,25 +188,26 @@ async function handleLogin() {
 
 .login-theme {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: var(--nx-space-4);
+  right: var(--nx-space-4);
 }
 
+/* 卡片走全局卡片口径：16px 圆角 + 1px 边界 + 极轻投影 */
 .login-card {
   width: 400px;
   max-width: 100%;
-  border-radius: var(--nx-radius-xl);
-  border: 1px solid var(--nx-border-subtle);
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  border-radius: var(--nx-card-radius);
+  border: 1px solid var(--nx-card-border);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
 }
 .login-card :deep(.el-card__body) {
-  padding: 30px 28px 24px;
+  padding: var(--nx-space-6) var(--nx-space-5) var(--nx-space-5);
 }
 
 .login-head {
   text-align: center;
-  margin-bottom: 26px;
+  margin-bottom: var(--nx-space-6);
 }
 
 .logo {
@@ -200,8 +216,8 @@ async function handleLogin() {
 }
 
 .title {
-  margin: 14px 0 4px;
-  font-size: 21px;
+  margin: var(--nx-space-3) 0 var(--nx-space-1);
+  font-size: var(--nx-font-lg);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--nx-text);
@@ -212,49 +228,56 @@ async function handleLogin() {
   color: var(--nx-text-3);
 }
 
-.login-error {
-  margin: 0 0 16px;
-  padding: 9px 12px;
-  border: 1px solid var(--nx-danger-border);
+/* 提示条：引导信息用 info，认证失败用 danger；只共用排版 */
+.login-msg {
+  margin: 0 0 var(--nx-space-4);
+  padding: var(--nx-space-2) var(--nx-space-3);
+  border: 1px solid transparent;
   border-radius: var(--nx-radius);
-  background: var(--nx-danger-soft);
-  color: var(--nx-danger);
   font-size: var(--nx-font-small);
   line-height: 1.6;
 }
+.login-msg.is-info {
+  border-color: var(--nx-info-border);
+  background: var(--nx-info-soft);
+  color: var(--nx-info);
+}
+.login-msg.is-error {
+  border-color: var(--nx-danger-border);
+  background: var(--nx-danger-soft);
+  color: var(--nx-danger);
+}
 
 .login-card :deep(.el-form-item) {
-  margin-bottom: 18px;
+  margin-bottom: var(--nx-space-4);
 }
 .login-card :deep(.el-form-item__label) {
-  padding-bottom: 6px;
+  padding-bottom: var(--nx-space-1);
   color: var(--nx-text-2);
   font-size: var(--nx-font-caption);
 }
 
 .login-btn {
   width: 100%;
-  min-height: 44px;
-  margin-top: 2px;
+  min-height: var(--nx-touch);
+  margin-top: var(--nx-space-1);
 }
 
 @media (max-width: 599px) {
+  /* 手机：内容顶部对齐，软键盘弹出时不会把表单居中裁掉 */
   .login-page {
-    padding: 16px;
-    align-items: center;
+    padding: var(--nx-page-pad);
+    align-items: flex-start;
   }
   .login-theme {
-    top: 10px;
-    right: 10px;
-  }
-  .login-card {
-    border-radius: var(--nx-radius-lg);
+    top: var(--nx-space-2);
+    right: var(--nx-space-2);
   }
   .login-card :deep(.el-card__body) {
-    padding: 24px 18px 18px;
+    padding: var(--nx-space-5) var(--nx-space-4) var(--nx-space-4);
   }
   .login-head {
-    margin-bottom: 20px;
+    margin-bottom: var(--nx-space-5);
   }
 }
 </style>

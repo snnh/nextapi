@@ -1,6 +1,6 @@
 <template>
   <div class="update-panel">
-    <el-card shadow="never" class="summary-card">
+    <el-card shadow="never" class="section-card">
       <template #header>
         <div class="card-title"><span>更新检查现状</span></div>
       </template>
@@ -11,7 +11,7 @@
         </div>
       </div>
       <div v-else class="hint">暂无 update_check.* 配置项。</div>
-      <div class="hint" style="margin-top: 12px">
+      <div class="hint mt-2">
         修改请到「运行参数 → 更新检查」分组。
         <el-button link type="primary" size="small" @click="emit('goto-runtime')">
           前往运行参数 →
@@ -35,7 +35,7 @@
       :closable="false"
       show-icon
       title="未配置仓库：请先在「运行参数 → 更新检查」填写 update_check.repo（如 owner/nextapi）。"
-      style="margin-bottom: 16px"
+      class="mb-4"
     >
       <el-button link type="primary" size="small" @click="emit('goto-runtime')">
         前往运行参数 →
@@ -46,7 +46,7 @@
       尚未检查：点击上方「立即检查更新」获取最新版本。
     </div>
 
-    <el-card v-if="resp" shadow="never" class="result-card">
+    <el-card v-if="resp" shadow="never" class="section-card">
       <template #header>
         <div class="card-title"><span>检查结果</span></div>
       </template>
@@ -154,89 +154,87 @@ async function check() {
 </script>
 
 <style scoped>
-.summary-card,
-.result-card {
-  margin-bottom: 16px;
-}
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
+  gap: var(--nx-space-2);
 }
 .summary-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
-  background: var(--el-fill-color-light);
-  border-radius: var(--nx-radius);
+  gap: var(--nx-space-1);
+  padding: var(--nx-space-2) var(--nx-space-3);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .summary-label {
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
 }
 .summary-value {
+  color: var(--nx-text);
   font-size: var(--nx-font-body);
-  color: var(--el-text-color-primary);
   word-break: break-all;
 }
 .check-btn {
-  margin-top: 14px;
+  margin-top: var(--nx-space-4);
 }
 .check-hint {
-  margin-bottom: 16px;
+  margin-bottom: var(--nx-space-4);
 }
 .version-row {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: var(--nx-space-5);
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: var(--nx-space-4);
 }
 .version-cell {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--nx-space-1);
 }
 .version-sub {
+  color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
 }
 .version-big {
+  color: var(--nx-text);
   font-size: var(--nx-font-stat);
   font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 .version-arrow {
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .version-tag {
-  font-size: 15px;
+  font-size: var(--nx-font-body);
 }
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .release-desc {
-  margin-bottom: 12px;
+  margin-bottom: var(--nx-space-3);
 }
 .notes-collapse {
-  margin-top: 4px;
+  margin-top: var(--nx-space-1);
 }
 .notes-title {
+  color: var(--nx-text);
   font-size: var(--nx-font-body);
   font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 .notes-pre {
   margin: 0;
+  padding: var(--nx-space-3);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--nx-font-small);
   line-height: 1.7;
-  background: var(--el-fill-color-light);
-  padding: 12px;
-  border-radius: var(--nx-radius);
   max-height: 360px;
   overflow: auto;
 }

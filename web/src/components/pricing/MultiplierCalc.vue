@@ -94,15 +94,15 @@ function clear() {
 }
 .mc-unit-hint {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .mc-op {
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .mc-result {
-  font-size: 15px;
+  font-size: var(--nx-font-title);
   font-weight: 600;
-  color: var(--el-color-primary);
+  color: var(--nx-accent);
   font-variant-numeric: tabular-nums;
 }
 .mc-actions {

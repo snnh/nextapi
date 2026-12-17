@@ -16,13 +16,13 @@
           root.dataset.theme = dark ? 'dark' : 'light';
           root.dataset.themeMode = mode;
           // 界面密度：同样在首屏前应用，避免布局跳动
-          var density = localStorage.getItem('nextapi.density') || 'compact';
+          var density = localStorage.getItem('nextapi.density') || 'standard';
           if (density !== 'standard') root.setAttribute('data-density', density);
         } catch (e) {}
       })();
     </script>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <!-- 部署前缀占位：后端返回 index.html 时按 X-Forwarded-Prefix / 请求路径替换（M15 §6.4） -->
     <base href="/" />

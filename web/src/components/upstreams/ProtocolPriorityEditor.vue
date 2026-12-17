@@ -1,6 +1,6 @@
 <template>
   <div class="priority-editor">
-    <div class="hint" style="margin-bottom: 8px">
+    <div class="hint mb-2">
       标准协议请求优先级：越靠前处理优先级越高。「已选」协议可通过上下按钮调整顺序，「未选」协议固定排在最后。
     </div>
     <div
@@ -110,24 +110,24 @@ function move(idx: number, delta: number) {
 .priority-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius);
-  margin-bottom: 6px;
-  background: var(--nx-surface);
-  transition: background 0.15s ease;
+  gap: var(--nx-space-3);
+  padding: var(--nx-space-2) var(--nx-space-3);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  margin-bottom: var(--nx-space-2);
+  background: var(--nx-card-subtle-bg);
+  transition: background-color var(--nx-dur-fast) var(--nx-ease);
 }
 .priority-row:hover {
   background: var(--nx-subtle);
 }
 .priority-row.is-unselected {
   opacity: 0.65;
-  background: var(--el-fill-color-lighter);
+  background: var(--nx-inset);
 }
 .priority-state {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .priority-ops {
   margin-left: auto;

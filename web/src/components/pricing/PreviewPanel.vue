@@ -6,23 +6,30 @@
       :closable="false"
       show-icon
       title="该模型未设置价格：本次请求不计价（成本记 NULL 并提示未定价）"
-      style="margin-bottom: 14px"
+      class="mb-4"
     />
 
+    <!-- 手机：收起数量 / 单价 / 命中分段三列，折到「计价单位」列的副行，避免表格宽于弹窗 -->
     <el-table :data="resp.lines" size="small" empty-text="无可计价行">
-      <el-table-column label="计价单位" min-width="180">
-        <template #default="{ row }">{{ UNIT_LABEL(row.unit) }}</template>
+      <el-table-column label="计价单位" :min-width="isMobile ? 150 : 180">
+        <template #default="{ row }">
+          <div>{{ UNIT_LABEL(row.unit) }}</div>
+          <template v-if="isMobile">
+            <div class="sub-line">{{ fmtMoney(row.price) }} {{ priceDenom(row.unit) }} × {{ fmtInt(Number(row.quantity)) }}</div>
+            <div v-if="row.matched_segment" class="sub-line">分段 {{ row.matched_segment }}</div>
+          </template>
+        </template>
       </el-table-column>
-      <el-table-column label="数量" min-width="110" align="right">
+      <el-table-column v-if="!isMobile" label="数量" min-width="110" align="right">
         <template #default="{ row }">{{ fmtInt(Number(row.quantity)) }}</template>
       </el-table-column>
-      <el-table-column label="单价" min-width="140" align="right">
+      <el-table-column v-if="!isMobile" label="单价" min-width="140" align="right">
         <template #default="{ row }">{{ fmtMoney(row.price) }} {{ priceDenom(row.unit) }}</template>
       </el-table-column>
-      <el-table-column label="成本" min-width="120" align="right">
+      <el-table-column label="成本" :min-width="isMobile ? 100 : 120" align="right">
         <template #default="{ row }">{{ fmtMoney(row.cost) }}</template>
       </el-table-column>
-      <el-table-column label="命中分段" min-width="160">
+      <el-table-column v-if="!isMobile" label="命中分段" min-width="160">
         <template #default="{ row }">
           <el-tooltip v-if="segDetailLines(row)" placement="top">
             <template #content>
@@ -47,12 +54,12 @@
       </div>
     </div>
 
-    <el-collapse style="margin-top: 12px">
+    <el-collapse class="json-collapse">
       <el-collapse-item name="price_used" title="price_used（命中的价格规则明细）">
-        <pre class="mono json-pre">{{ jsonOf(resp.price_used) }}</pre>
+        <pre class="mono code-block json-pre">{{ jsonOf(resp.price_used) }}</pre>
       </el-collapse-item>
       <el-collapse-item name="fx_snapshot" title="fx_snapshot（汇率快照）">
-        <pre class="mono json-pre">{{ jsonOf(resp.fx_snapshot) }}</pre>
+        <pre class="mono code-block json-pre">{{ jsonOf(resp.fx_snapshot) }}</pre>
       </el-collapse-item>
     </el-collapse>
   </div>
@@ -69,9 +76,13 @@
 import EmptyState from '@/components/common/EmptyState.vue'
 import { UNIT_LABEL } from '@/utils/consts'
 import { fmtInt, fmtMoney } from '@/utils/format'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import type { PreviewLine, PreviewResp, PriceUnit } from '@/api/types'
 
 const props = defineProps<{ resp: PreviewResp | null }>()
+
+/** 手机：表格收起低优先列（数量 / 单价 / 命中分段），折到副行避免横向溢出 */
+const { isMobile } = useBreakpoint()
 
 function priceDenom(unit: PriceUnit): string {
   switch (unit) {
@@ -135,34 +146,36 @@ function jsonOf(v: unknown): string {
 }
 .total-card {
   display: flex;
-  gap: 24px;
-  margin-top: 14px;
-  padding: 12px 16px;
-  background: var(--el-fill-color-light);
-  border-radius: var(--nx-radius);
+  flex-wrap: wrap;
+  gap: var(--nx-space-4);
+  margin-top: var(--nx-space-4);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .total-item {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--nx-space-2);
 }
 .total-label {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .total-amount {
   font-size: var(--nx-font-lg);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
   font-variant-numeric: tabular-nums;
+}
+.json-collapse {
+  margin-top: var(--nx-space-3);
 }
 .json-pre {
   max-height: 260px;
   overflow: auto;
-  background: var(--nx-code-bg);
-  color: var(--nx-code-text);
-  padding: 10px;
-  border-radius: var(--nx-radius);
   font-size: var(--nx-font-caption);
+  word-break: break-word;
 }
 </style>

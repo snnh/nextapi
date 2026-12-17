@@ -3,8 +3,8 @@ import { computed, readonly, ref } from 'vue'
 export type Density = 'compact' | 'standard' | 'relaxed'
 
 const STORAGE_KEY = 'nextapi.density'
-/** 首次访问默认紧凑：网关以看数据为主，一屏多放内容 */
-const DEFAULT_DENSITY: Density = 'compact'
+/** 首次访问默认标准：与设计规范的桌面 32px 控件保持一致 */
+const DEFAULT_DENSITY: Density = 'standard'
 
 const density = ref<Density>(DEFAULT_DENSITY)
 let initialized = false

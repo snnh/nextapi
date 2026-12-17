@@ -60,7 +60,7 @@
         :closable="false"
         show-icon
         title="在这里一次配置同一模型的四类 token 价格：勾选即创建或更新，取消勾选即删除。图片、视频等按规格计价，请使用「高级规则」。"
-        style="margin-bottom: 14px"
+        class="mb-4"
       />
 
       <!-- 四种 token 计价单位卡片 -->
@@ -115,6 +115,7 @@
 </template>
 
 <script setup lang="ts">
+import { scrollBehavior } from '@/utils/scroll'
 import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
@@ -317,7 +318,7 @@ async function submit() {
     ElMessage.warning('请为已启用的计价单位填写大于 0 的单价')
     await nextTick()
     const card = document.querySelector(`.model-price-dialog .unit-card[data-unit="${firstUnitError}"]`)
-    card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    card?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
     card?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
     return
   }
@@ -399,7 +400,7 @@ defineExpose({ open })
 .head-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  column-gap: 18px;
+  column-gap: var(--nx-space-4);
 }
 .head-grid :deep(.el-form-item__label) {
   padding-bottom: 6px;
@@ -417,19 +418,19 @@ defineExpose({ open })
 .unit-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--nx-space-3);
   margin-top: 2px;
 }
+/* 计价单位卡：内层浅底卡口径（1px 描边 + 10px 圆角 + 无阴影） */
 .unit-card {
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: 16px;
-  padding: 14px;
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  background: var(--nx-card-subtle-bg);
 }
 .unit-card.off {
+  border-color: var(--nx-border-subtle);
   background: var(--nx-inset);
-  box-shadow: none;
 }
 .unit-head {
   display: flex;
@@ -457,8 +458,14 @@ defineExpose({ open })
   flex-shrink: 0;
 }
 .unit-segs {
-  margin-top: 8px;
-  --el-collapse-header-height: 34px;
+  margin-top: var(--nx-space-2);
+  --el-collapse-header-height: 36px;
+}
+@media (max-width: 839px) {
+  /* 手机触控：分段折叠头 ≥ 40px（--nx-touch） */
+  .unit-segs {
+    --el-collapse-header-height: var(--nx-touch);
+  }
 }
 .segs-title {
   font-size: var(--nx-font-caption);
@@ -476,7 +483,6 @@ defineExpose({ open })
 }
 .unit-card.has-error {
   border-color: var(--nx-danger-border);
-  box-shadow: 0 0 0 1px var(--nx-danger-border);
 }
 /* 模型 ID 输入框 suffix 局部加载旋转图标 */
 .spin-icon {

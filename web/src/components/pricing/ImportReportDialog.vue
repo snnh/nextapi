@@ -13,7 +13,7 @@
         :closable="false"
         show-icon
         title="预览模式：此次未落库，确认无误后请点击「确认导入」"
-        style="margin-bottom: 8px"
+        class="mb-2"
       />
       <div v-if="report.dry_run" class="hint upsert-note">
         导入按（上游 + 模型 + 计价单位 + 币种 + 维度）幂等键 upsert：同键已有规则会被覆盖，其他条目不受影响。
@@ -24,7 +24,7 @@
         :closable="false"
         show-icon
         :title="`导入完成：共 ${report.total} 条，成功 ${report.succeeded}，跳过 ${report.skipped}，失败 ${report.failed.length}`"
-        style="margin-bottom: 12px"
+        class="mb-3"
       />
 
       <div class="report-stats">
@@ -158,27 +158,29 @@ async function copyFailed() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 10px 18px;
-  background: var(--el-fill-color-light);
-  border-radius: var(--nx-radius);
+  padding: var(--nx-space-2) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .stat-num {
-  font-size: 22px;
+  font-size: var(--nx-font-stat);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
+  font-variant-numeric: tabular-nums;
 }
 .stat-num.success {
-  color: var(--el-color-success);
+  color: var(--nx-success);
 }
 .stat-num.skip {
-  color: var(--el-color-warning-dark-2);
+  color: var(--nx-warning-strong);
 }
 .stat-num.danger {
-  color: var(--el-color-danger);
+  color: var(--nx-danger);
 }
 .stat-label {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   margin-top: 2px;
 }
 .failed-actions {

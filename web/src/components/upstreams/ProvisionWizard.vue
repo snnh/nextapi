@@ -40,7 +40,7 @@
         placeholder="搜索供应商名称 / 类型"
         clearable
         :prefix-icon="Search"
-        style="margin-bottom: 12px"
+        class="mb-3"
       />
       <div class="preset-list">
         <div
@@ -235,7 +235,7 @@
         show-icon
         :title="`拉取模型失败：${modelsErr}`"
       >
-        <el-button size="small" :icon="Refresh" style="margin-top: 6px" @click="fetchModels">
+        <el-button size="small" :icon="Refresh" class="mt-2" @click="fetchModels">
           重试拉取
         </el-button>
       </el-alert>
@@ -821,7 +821,15 @@ function gotoRoutes() {
 .step-link:focus-visible {
   outline: 2px solid var(--nx-focus-ring);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--nx-radius-sm);
+}
+@media (max-width: 839px) {
+  /* 手机触控：步骤标题上的回退链接 ≥ 40px（--nx-touch） */
+  .step-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--nx-touch);
+  }
 }
 .re-edit-hint {
   margin-bottom: 12px;
@@ -843,19 +851,25 @@ function gotoRoutes() {
   gap: 10px;
 }
 .preset-item {
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius);
-  padding: 10px 12px;
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  padding: var(--nx-space-3);
+  background: var(--nx-card-bg);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color var(--nx-dur-fast) var(--nx-ease),
+    background-color var(--nx-dur-fast) var(--nx-ease);
 }
 .preset-item:hover {
-  border-color: var(--el-border-color);
+  border-color: var(--nx-border-strong);
   background: var(--nx-subtle);
 }
 .preset-item.active {
-  border-color: var(--el-color-primary);
+  border-color: var(--nx-accent);
   background: var(--nx-accent-soft);
+}
+/* 选中态：浅绿底上的文字用 accent-hover 保证对比度 */
+.preset-item.active .preset-name {
+  color: var(--nx-accent-hover);
 }
 .preset-head {
   display: flex;
@@ -865,28 +879,28 @@ function gotoRoutes() {
 }
 .preset-name {
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 .check {
   margin-left: auto;
-  color: var(--el-color-primary);
+  color: var(--nx-accent);
 }
 .domain-hint {
   margin: -6px 0 10px;
   padding: 8px 10px;
   border-radius: var(--nx-radius);
   background: var(--nx-accent-soft);
-  color: var(--el-text-color-regular);
+  color: var(--nx-text-2);
 }
 .conflict {
-  color: var(--el-color-warning-dark-2);
+  color: var(--nx-warning-strong);
   padding-left: 100px;
 }
 .group-title {
   margin: 16px 0 8px;
   font-size: var(--nx-font-body);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 .sync-actions {
   display: flex;

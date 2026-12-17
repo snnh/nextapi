@@ -14,7 +14,7 @@ body,
 
 body {
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI',
-    'PingFang SC', 'Microsoft YaHei', sans-serif;
+    'PingFang SC', 'Microsoft YaHei', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', sans-serif;
   background: var(--nx-canvas);
   color: var(--nx-text);
   font-size: var(--nx-font-body);
@@ -32,6 +32,8 @@ body {
 html {
   scrollbar-width: thin;
   scrollbar-color: var(--nx-scrollbar-thumb) transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 ::-webkit-scrollbar {
   width: 10px;
@@ -78,7 +80,7 @@ html {
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 32px;
+  padding: var(--nx-page-pad);
 }
 
 /* 页面说明行：标题由顶栏负责，内容区只放说明与页级摘要/操作 */
@@ -121,19 +123,212 @@ html {
   gap: var(--nx-space-2);
   flex-wrap: wrap;
 }
-
-/* 普通容器卡片（用于 div；el-card 请直接用 section-card，避免双内边距） */
-.page-card {
-  background: var(--nx-surface);
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  padding: var(--nx-space-5);
-  margin-bottom: var(--nx-space-4);
+/* 说明进入顶栏 HelpTip 后，页头只剩操作区时保持右对齐 */
+.page-head > .page-head-actions:only-child {
+  margin-left: auto;
 }
 
 /* el-card 的间距工具类：不叠加 padding */
 .section-card {
   margin-bottom: var(--nx-space-4);
+}
+
+/* 内层浅底卡：与内容卡区分层级，无阴影、不嵌套内容卡 */
+.card-subtle {
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
+}
+
+/* 通用页签配方：PageTabs 与页面自定义页签共用（全宽分段导航） */
+.nx-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-inset);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nx-tabs::-webkit-scrollbar {
+  display: none;
+}
+.nx-tab {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: max-content;
+  height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--nx-radius-md);
+  background: transparent;
+  color: var(--nx-text-2);
+  font-family: inherit;
+  font-size: var(--nx-font-body);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--nx-dur-fast) var(--nx-ease),
+    color var(--nx-dur-fast) var(--nx-ease),
+    box-shadow var(--nx-dur-fast) var(--nx-ease);
+}
+.nx-tab:hover {
+  background: var(--nx-hover);
+  color: var(--nx-text);
+}
+.nx-tab.is-active {
+  background: var(--nx-surface);
+  color: var(--nx-accent);
+  font-weight: 600;
+  box-shadow: var(--nx-shadow-card);
+}
+.nx-tab:focus-visible {
+  outline: 2px solid var(--nx-focus-ring);
+  outline-offset: 1px;
+}
+.nx-tab-icon {
+  font-size: 16px;
+}
+.nx-tab-label-short {
+  display: none;
+}
+.nx-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--nx-radius-round);
+  background: var(--nx-warning-soft);
+  color: var(--nx-warning-strong);
+  font-size: var(--nx-font-caption);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 表单分区套件：长表单抽屉/弹窗统一使用，避免页面各写一份 */
+.nx-form-nav {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 var(--nx-space-2);
+  padding: 6px;
+  overflow-x: auto;
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-subtle);
+  scrollbar-width: none;
+}
+.nx-form-nav::-webkit-scrollbar {
+  display: none;
+}
+.nx-form-nav .el-button {
+  flex: none;
+  margin-left: 0;
+  border-radius: var(--nx-radius-round);
+}
+.nx-form-section {
+  padding: var(--nx-space-4);
+  border: 1px solid var(--nx-border-subtle);
+  border-radius: var(--nx-radius-lg);
+  background: var(--nx-surface);
+  box-shadow: var(--nx-shadow-card);
+  scroll-margin-top: 56px;
+}
+.nx-form-section-head {
+  margin-bottom: var(--nx-space-3);
+}
+.nx-form-section-head h3 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: var(--nx-font-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.nx-form-section-head p {
+  margin: 2px 0 0;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.nx-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--nx-space-4);
+}
+.nx-form-grid-full {
+  grid-column: 1 / -1;
+}
+.nx-form-hint {
+  width: 100%;
+  margin-top: var(--nx-space-1);
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+}
+.nx-form-hint-error {
+  color: var(--nx-danger);
+}
+.nx-switch-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: var(--el-component-size);
+}
+.nx-switch-line .nx-form-hint {
+  width: auto;
+  margin-top: 0;
+}
+
+/* 常用间距 / 语义工具类 */
+.mb-0 {
+  margin-bottom: 0;
+}
+.mt-2 {
+  margin-top: var(--nx-space-2);
+}
+.mb-2 {
+  margin-bottom: var(--nx-space-2);
+}
+.mb-3 {
+  margin-bottom: var(--nx-space-3);
+}
+.mb-4 {
+  margin-bottom: var(--nx-space-4);
+}
+.ml-1 {
+  margin-left: var(--nx-space-1);
+}
+.ml-2 {
+  margin-left: var(--nx-space-2);
+}
+.text-danger {
+  color: var(--nx-danger);
+}
+.code-block {
+  margin: 0;
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-code-bg);
+  color: var(--nx-code-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: var(--nx-font-small);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 按需加载面板的首帧占位（defineAsyncComponent 的 loadingComponent 复用）：
@@ -443,12 +638,6 @@ html {
 }
 
 /* 中屏（平板 / 折叠屏展开）：页边距 24，筛选网格保持两列自适应 */
-@media (max-width: 1439px) {
-  .page {
-    padding: 24px;
-  }
-}
-
 @media (min-width: 600px) and (max-width: 839px) {
   .filter-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -460,16 +649,9 @@ html {
 
 /* 手机（sm）：16 页边距，筛选、工具栏、页面头全部单列 */
 @media (max-width: 599px) {
-  .page {
-    padding: 16px;
-  }
   .page-head {
     flex-direction: column;
     gap: 8px;
-  }
-  .page-card {
-    padding: 16px;
-    border-radius: var(--nx-radius-md);
   }
   .filter-grid {
     grid-template-columns: 1fr;
@@ -501,6 +683,49 @@ html {
   }
   .meta-item {
     white-space: normal;
+  }
+  .el-card {
+    --el-card-padding: 16px;
+  }
+}
+
+/* 分段导航手机形态：高度 40px、隐藏图标与长标签（短标签由页面/组件提供） */
+@media (max-width: 839px) {
+  .nx-tab {
+    height: var(--nx-touch);
+    padding: 0 10px;
+    gap: 6px;
+    font-size: var(--nx-font-small);
+  }
+  .nx-tab-badge {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+  }
+}
+@media (max-width: 599px) {
+  .nx-tab {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .nx-tab-icon {
+    display: none;
+  }
+  .nx-tab-label-full {
+    display: none;
+  }
+  .nx-tab-label-short {
+    display: inline;
+  }
+  .nx-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .nx-form-grid-full {
+    grid-column: auto;
+  }
+  .nx-form-section {
+    padding: 14px;
+    border-radius: var(--nx-radius-lg);
   }
 }
 /* 纵向流页面（/usage）：段头、段容器 */
@@ -558,7 +783,7 @@ html {
 
 /* 筛选/设置区：浅底紧凑卡，与内容卡区分层级（纵向流页面共用） */
 .filter-card {
-  background: var(--nx-subtle);
+  background: var(--nx-inset);
   border-color: var(--nx-border-subtle);
 }
 .filter-card .el-card__body {
@@ -641,7 +866,7 @@ html {
   padding: 0 4px;
   border-radius: 8px;
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
   font-size: var(--nx-font-caption);
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -684,7 +909,7 @@ html {
 .view-chip.is-active {
   border-color: var(--nx-accent);
   background: var(--nx-accent-soft);
-  color: var(--nx-accent);
+  color: var(--nx-accent-hover);
 }
 .view-chip:disabled {
   opacity: 0.5;

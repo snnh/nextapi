@@ -35,7 +35,7 @@
         </template>
       </el-alert>
 
-      <nav class="form-nav" aria-label="表单分区">
+      <nav class="nx-form-nav" aria-label="表单分区">
         <el-button link size="small" @click="scrollToSection('up-basic')">基础</el-button>
         <el-button
           v-if="!isCodex && !isDevin"
@@ -189,7 +189,7 @@
               class="auth-json-warn"
               title="auth.json 格式异常：无法解析为 JSON 或缺少 tokens 字段，请确认粘贴的是完整文件"
             />
-            <div class="hint" style="margin-top: 4px">
+            <div class="hint mt-2">
               获取方式：本机安装 codex CLI 执行 <span class="mono">codex login</span>
               后复制 ~/.codex/auth.json。凭证会加密保存，到期自动刷新；内置授权流程（免 CLI）将在后续版本提供。
             </div>
@@ -212,7 +212,7 @@
         <!-- 官方客户端指纹模拟：预设开启，避免上游按非官方流量区别对待 -->
         <el-form-item label="指纹模拟">
           <el-switch v-model="form.codexFingerprint" />
-          <span class="hint" style="margin-left: 8px">
+          <span class="hint ml-2">
             模拟官方客户端请求头（User-Agent / originator / session-id / x-client-request-id /
             x-codex-window-id / x-codex-turn-metadata）与请求体字段（client_metadata / include /
             prompt_cache_key / reasoning / parallel_tool_calls / tool_choice）；已有值一律保留。
@@ -317,7 +317,7 @@
       <!-- Devin 渠道：CLI 环境模拟（头提示词 / sentry-trace / <system_info>） -->
       <el-form-item v-if="isDevin" label="CLI 环境模拟">
         <el-switch v-model="form.cliEmulation" />
-        <span class="hint" style="margin-left: 8px">
+        <span class="hint ml-2">
           按官方 devin CLI 形态出站：f2 用 CLI 头提示词（17682B，末行按模型渲染）并把调用方的
           system 提示词追加在后，出站头补 <span class="mono">sentry-trace</span>（不发 UA），
           并按下方模板注入 <span class="mono">&lt;system_info&gt;</span>。关闭则用极简身份提示词。
@@ -326,7 +326,7 @@
       <template v-if="isDevin && form.cliEmulation">
         <el-form-item label="注入 system_info">
           <el-switch v-model="form.systemInfoEnabled" />
-          <span class="hint" style="margin-left: 8px">
+          <span class="hint ml-2">
             以 source=1 注入会话首条环境信息（官方 CLI 行为）；关闭即不注入。
           </span>
         </el-form-item>
@@ -524,7 +524,7 @@
               <el-radio-button value="manual">手动管理</el-radio-button>
               <el-radio-button value="auto">跟随上游自动更新</el-radio-button>
             </el-radio-group>
-            <div class="hint" style="margin-top: 6px">
+            <div class="hint mt-2">
               自动模式会按系统设置的间隔拉取上游模型并同步路由：新模型自动创建，消失的模型自动移除；
               手动创建的路由不受影响。保存后生效。
             </div>
@@ -618,7 +618,7 @@
               <span v-if="modelsFetchedAt && !usingCache" class="hint">最近拉取：{{ fmtTime(modelsFetchedAt) }}</span>
               <span v-if="usingCache" class="hint">以下为缓存列表，点击「拉取模型列表」获取最新状态</span>
             </div>
-            <el-alert v-if="modelsError" type="error" :closable="false" :title="modelsError" style="margin-bottom: 8px" />
+            <el-alert v-if="modelsError" type="error" :closable="false" :title="modelsError" class="mb-2" />
             <el-checkbox-group v-if="filteredItems.length && !usingCache" v-model="selectedModels">
               <div v-for="it in filteredItems" :key="it.name" class="model-row">
                 <el-tooltip :disabled="!rowDisabled(it)" :content="rowDisabledReason(it)" placement="top">
@@ -684,7 +684,7 @@
               v-if="syncReport"
               type="success"
               :closable="false"
-              style="margin-top: 8px"
+              class="mt-2"
               :title="syncReportText"
             />
             <!-- 手动输入模型 ID：无 /models 能力或拉取失败的渠道的兜底入口 -->
@@ -743,7 +743,7 @@
         </el-col>
         <el-col :xs="24" :sm="12">
           <el-form-item label="自动禁用" prop="autoDisable">
-            <div class="switch-line">
+            <div class="nx-switch-line">
               <el-switch v-model="form.autoDisable" />
               <span class="hint">
                 {{ form.autoDisable
@@ -833,7 +833,7 @@
                 placeholder="tokens"
                 />
             </div>
-            <div class="hint" style="margin-top: 6px">
+            <div class="hint mt-2">
               标记「不支持」的能力，带该需求的请求路由时自动跳过此上游；最大上下文仅记录展示，暂不参与过滤。
             </div>
           </el-form-item>
@@ -902,7 +902,7 @@
                 </el-select>
               </template>
             </div>
-            <div class="hint" style="margin-top: 6px">
+            <div class="hint mt-2">
               同一协议下各上游对思考与采样参数的接受形状不同：按上游官方文档声明后，网关会在透传和协议转换时统一改写请求体；
               全部留空表示不改写（保持客户端原样）。Anthropic 兼容渠道若不接受 messages[role=system]，
               请把「消息级 system」设为合并到顶层；使用 DeepSeek 延迟加载/工具追加（tool_addition）时
@@ -2333,7 +2333,7 @@ defineExpose({ open })
 }
 .kind-hint {
   font-size: var(--nx-font-caption);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .oauth-state {
   display: flex;
@@ -2351,7 +2351,7 @@ defineExpose({ open })
 }
 .caps-label {
   font-size: var(--nx-font-small);
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
 }
 .models-block {
   width: 100%;
@@ -2386,7 +2386,7 @@ defineExpose({ open })
 }
 .pbu-label {
   font-size: var(--nx-font-small);
-  color: var(--el-text-color-regular);
+  color: var(--nx-text-2);
   text-align: right;
 }
 .models-toolbar {
@@ -2410,11 +2410,11 @@ defineExpose({ open })
   margin-top: 6px;
 }
 .configured-block {
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--nx-border-subtle);
+  margin-bottom: var(--nx-space-3);
+  padding: var(--nx-space-3);
+  border: 1px solid var(--nx-card-subtle-border);
   border-radius: var(--nx-radius-md);
-  background: var(--nx-subtle);
+  background: var(--nx-card-subtle-bg);
 }
 .configured-head {
   display: flex;
@@ -2471,14 +2471,14 @@ defineExpose({ open })
   width: 24px;
   height: 24px;
   padding: 0;
-  color: var(--el-text-color-secondary);
+  color: var(--nx-text-3);
   margin-left: auto;
   margin-right: 6px;
   border-radius: var(--nx-radius-sm);
 }
 .model-copy:hover {
-  color: var(--el-text-color-primary);
-  background: var(--el-fill-color-light);
+  color: var(--nx-text);
+  background: var(--nx-hover);
 }
 .manual-add {
   margin-top: 14px;
@@ -2495,7 +2495,7 @@ defineExpose({ open })
 .manual-add-title {
   font-size: var(--nx-font-small);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
 }
 .manual-add-row {
   display: flex;
@@ -2545,40 +2545,13 @@ defineExpose({ open })
   gap: 8px;
   flex-wrap: wrap;
 }
-.switch-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-/* 分区导航：吸顶胶囊条；手机横向滑动，不折成两行 */
-.form-nav {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
-  padding: 6px;
-  margin: -4px 0 8px;
-  overflow-x: auto;
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-subtle);
-  scrollbar-width: none;
-}
-.form-nav::-webkit-scrollbar {
-  display: none;
-}
-.form-nav :deep(.el-button) {
-  flex: none;
-  margin-left: 0;
+/* 分区导航沿用全局 .nx-form-nav；这里只保留按钮的扁平外观 */
+.nx-form-nav :deep(.el-button) {
   border: 1px solid transparent;
-  border-radius: 999px;
   background: transparent;
   color: var(--nx-text-2);
 }
-.form-nav :deep(.el-button:hover) {
+.nx-form-nav :deep(.el-button:hover) {
   border-color: var(--nx-border-subtle);
   background: var(--nx-surface);
   color: var(--nx-text);
@@ -2621,6 +2594,12 @@ defineExpose({ open })
 @media (max-width: 839px) {
   .form-note {
     margin-left: 0;
+  }
+  /* 手机触控：复制模型名图标按钮 ≥ 40px（--nx-touch） */
+  .model-copy {
+    width: var(--nx-touch);
+    height: auto;
+    min-height: var(--nx-touch);
   }
 }
 .anchor-toggle {

@@ -5,7 +5,7 @@
       :closable="false"
       show-icon
       title="汇率说明"
-      style="margin-bottom: 16px"
+      class="mb-4"
     >
       <template #default>
         <div class="hint">
@@ -238,7 +238,7 @@ async function refreshAuto() {
 .manual-pair {
   font-size: var(--nx-font-small);
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--nx-text);
   width: 110px;
 }
 .manual-actions {
@@ -253,10 +253,10 @@ async function refreshAuto() {
   gap: 10px;
 }
 .fx-card {
-  padding: 12px 14px;
-  border: 1px solid var(--nx-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
 }
 .fx-card-head {
   display: flex;
@@ -265,9 +265,9 @@ async function refreshAuto() {
   gap: 10px;
 }
 .fx-card-rate {
-  margin-top: 4px;
+  margin-top: var(--nx-space-1);
   color: var(--nx-text);
-  font-size: 20px;
+  font-size: var(--nx-font-lg);
   font-weight: 600;
   line-height: 1.3;
 }

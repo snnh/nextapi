@@ -13,12 +13,26 @@ export interface ScrollSectionOptions {
   behavior?: ScrollBehavior
 }
 
+/** 是否开启系统「减少动态效果」 */
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+/** JS 滚动行为：遵循 prefers-reduced-motion */
+export function scrollBehavior(): ScrollBehavior {
+  return prefersReducedMotion() ? 'auto' : 'smooth'
+}
+
 /** 平滑滚动到指定 id 的分区；元素不存在时静默忽略 */
 export async function scrollToSection(id: string, opts: ScrollSectionOptions = {}): Promise<void> {
   opts.before?.()
   if (opts.before) await nextTick()
   document.getElementById(id)?.scrollIntoView({
-    behavior: opts.behavior ?? 'smooth',
+    behavior: opts.behavior ?? scrollBehavior(),
     block: 'start',
   })
 }

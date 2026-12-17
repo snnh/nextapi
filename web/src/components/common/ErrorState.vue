@@ -31,11 +31,11 @@ function copy() {
 
 <style scoped>
 .error-state {
-  padding: 28px 16px;
+  padding: var(--nx-space-7) var(--nx-space-4);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--nx-space-2);
   text-align: center;
 }
 .error-icon {
@@ -58,9 +58,9 @@ function copy() {
 }
 .error-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--nx-space-2);
   flex-wrap: wrap;
   justify-content: center;
-  margin-top: 6px;
+  margin-top: var(--nx-space-1);
 }
 </style>

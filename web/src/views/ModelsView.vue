@@ -2,30 +2,14 @@
   <div class="page models-page">
     <!-- 一级页签：四个子页并排直达；窄屏不再经过「列表 → 详情」两步 -->
     <div class="models-nav">
-      <nav class="models-tabs" role="tablist" aria-label="模型接入子页">
-        <button
-          v-for="(it, i) in navItems"
-          :id="`models-tab-${it.key}`"
-          :key="it.key"
-          type="button"
-          role="tab"
-          class="models-tab"
-          :class="{ 'is-active': it.key === activeTab }"
-          :aria-selected="it.key === activeTab"
-          :aria-controls="visited.has(it.key) ? `models-panel-${it.key}` : undefined"
-          :tabindex="it.key === activeTab ? 0 : -1"
-          :aria-label="it.badge && it.badgeTitle ? `${it.label}，${it.badgeTitle}` : it.label"
-          @click="onNavSelect(it.key)"
-          @keydown="onTabKeydown($event, i)"
-        >
-          <el-icon class="models-tab-icon" aria-hidden="true"><component :is="it.icon" /></el-icon>
-          <span class="models-tab-label">
-            <span class="label-full">{{ it.label }}</span>
-            <span class="label-short" aria-hidden="true">{{ it.short }}</span>
-          </span>
-          <span v-if="it.badge" class="models-tab-badge" :title="it.badgeTitle">{{ it.badge }}</span>
-        </button>
-      </nav>
+      <PageTabs
+        :items="navItems"
+        :model-value="activeTab"
+        id-prefix="models"
+        panel-prefix="models-panel"
+        aria-label="模型接入子页"
+        @update:model-value="onNavSelect"
+      />
     </div>
 
     <div class="models-content">
@@ -71,6 +55,7 @@
 </template>
 
 <script setup lang="ts">
+import { scrollBehavior } from '@/utils/scroll'
 import {
   computed,
   defineAsyncComponent,
@@ -87,6 +72,7 @@ import {
 import { useRoute, useRouter } from 'vue-router'
 import { Coin, Connection, Operation, Switch } from '@element-plus/icons-vue'
 import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
+import PageTabs from '@/components/common/PageTabs.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useModelBadges } from '@/composables/useModelBadges'
 import { usePageHeader } from '@/composables/usePageHeader'
@@ -236,28 +222,13 @@ async function refreshUnpricedBadge() {
 
 /** 页面滚动容器是 MainLayout 的 #main（不是 window） */
 function scrollContentTop() {
-  document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' })
+  document.getElementById('main')?.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
 /** 手动点页签：清掉联动上下文，避免从别处带来的模型/上游条件继续生效 */
 function onNavSelect(key: string) {
   if (key === activeTab.value) return
   switchTab(key, true)
-}
-
-/** 页签键盘导航：左右 / Home / End */
-function onTabKeydown(e: KeyboardEvent, index: number) {
-  const len = navItems.value.length
-  let next = -1
-  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (index + 1) % len
-  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (index - 1 + len) % len
-  else if (e.key === 'Home') next = 0
-  else if (e.key === 'End') next = len - 1
-  if (next < 0) return
-  e.preventDefault()
-  const key = navItems.value[next].key
-  onNavSelect(key)
-  nextTick(() => document.getElementById(`models-tab-${key}`)?.focus())
 }
 
 const activeLabel = computed(() => navItems.value.find((item) => item.key === activeTab.value)?.label ?? '')
@@ -280,8 +251,8 @@ watch(
       title: activeLabel.value,
       // 桌面端：面包屑「模型接入 / 上游供应商」；手机端只用 title 显示当前页名
       breadcrumb: [moduleTitle.value, activeLabel.value],
-      // 说明只给手机端（桌面端子页正文里已有 page-desc，避免重复）
-      help: isMobile.value ? TAB_HELP[activeTab.value] : undefined,
+      // 页面说明统一由顶栏 HelpTip 提供，各断点一致
+      help: TAB_HELP[activeTab.value],
     })
   },
   { immediate: true },
@@ -321,139 +292,28 @@ onMounted(() => {
   padding: var(--nx-space-2) 0;
   background: var(--nx-canvas);
 }
-.models-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  padding: 4px;
-  border: 1px solid var(--nx-border-subtle);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-inset);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.models-tabs::-webkit-scrollbar {
-  display: none;
-}
-.models-tab {
-  display: inline-flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: max-content;
-  height: 38px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: var(--nx-radius-md);
-  background: transparent;
-  color: var(--nx-text-2);
-  font-family: inherit;
-  font-size: var(--nx-font-body);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--nx-dur-fast) var(--nx-ease),
-    color var(--nx-dur-fast) var(--nx-ease),
-    box-shadow var(--nx-dur-fast) var(--nx-ease);
-}
-.models-tab:hover {
-  background: var(--nx-hover);
-  color: var(--nx-text);
-}
-.models-tab.is-active {
-  background: var(--nx-surface);
-  color: var(--nx-accent);
-  font-weight: 600;
-  box-shadow: var(--nx-shadow-card);
-}
-.models-tab:focus-visible {
-  outline: 2px solid var(--nx-focus-ring);
-  outline-offset: 1px;
-}
-.models-tab-icon {
-  font-size: 16px;
-}
-.label-short {
-  display: none;
-}
-.models-tab-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--nx-radius-round);
-  background: var(--nx-warning-soft);
-  color: var(--nx-warning-strong);
-  font-size: var(--nx-font-caption);
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
 
 .models-content {
   min-width: 0;
 }
 
-/* 子页统一表面：大圆角（--nx-radius-xl）、无边框、轻阴影；表格与搜索沿用同一套层级 */
-.models-page :deep(.section-card) {
-  border: 0;
-  border-radius: var(--nx-radius-xl);
-  box-shadow: var(--nx-shadow-card);
+/* 页面说明统一在顶栏 HelpTip；子页正文不再重复说明行 */
+.models-page :deep(.page-desc) {
+  display: none;
 }
-.models-page :deep(.section-card > .el-card__header) {
-  border-bottom-color: var(--nx-border-subtle);
+/* 说明隐藏后页头只剩操作区，保持右对齐 */
+.models-page :deep(.page-head-actions) {
+  margin-left: auto;
 }
-.models-page :deep(.search-input .el-input__wrapper) {
-  border-radius: var(--nx-radius-round);
-}
-/* 卡片列表项比外框收一档圆角，形成嵌套层级 */
-.models-page :deep(.up-card),
-.models-page :deep(.route-card) {
-  border: 0;
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-surface);
-  box-shadow: var(--nx-shadow-card);
+/* 仅含说明的页头（价格管理）随说明一起隐藏，避免留下空白行 */
+.models-page :deep(.pricing-page-head) {
+  display: none;
 }
 
 @media (max-width: 839px) {
   .models-nav {
     margin-top: 0;
     padding: var(--nx-space-1) 0 var(--nx-space-2);
-  }
-  .models-tab {
-    height: 40px;
-    padding: 0 10px;
-    gap: 6px;
-    font-size: var(--nx-font-small);
-  }
-  .models-tab-badge {
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-  }
-  /* 页名与说明在顶栏，子页正文不再重复两行说明 */
-  .models-page :deep(.page-desc) {
-    display: none;
-  }
-}
-@media (max-width: 599px) {
-  .models-tab {
-    padding: 0 6px;
-    gap: 4px;
-  }
-  .models-tab-icon {
-    display: none;
-  }
-  .label-full {
-    display: none;
-  }
-  .label-short {
-    display: inline;
   }
 }
 </style>
