@@ -1,7 +1,7 @@
 <template>
   <div class="table-pager">
     <div v-if="isMobile" class="pager-mobile-bar">
-      <span class="pager-total">共 {{ total }} 条</span>
+      <span class="pager-total">共 {{ fmtInt(total) }} 条</span>
       <el-select v-model="size" size="small" class="pager-size" aria-label="每页条数">
         <el-option v-for="s in pageSizes" :key="s" :label="`${s} 条/页`" :value="s" />
       </el-select>
@@ -23,6 +23,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { fmtInt } from '@/utils/format'
 
 const props = withDefaults(
   defineProps<{

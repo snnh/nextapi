@@ -573,7 +573,9 @@ async function onCommand(cmd: string) {
   left: 0;
   z-index: var(--nx-z-nav);
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 菜单数量由路由表驱动，不写死列数 */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   height: calc(var(--nx-navbar-h) + var(--nx-safe-bottom));
   padding: 4px calc(8px + var(--nx-safe-right)) calc(4px + var(--nx-safe-bottom))
     calc(8px + var(--nx-safe-left));
@@ -591,6 +593,7 @@ async function onCommand(cmd: string) {
   border-radius: var(--nx-radius-md);
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
+  font-weight: 500;
   line-height: 1.2;
   text-decoration: none;
   transition: background-color var(--nx-dur-fast) var(--nx-ease),
@@ -604,9 +607,9 @@ async function onCommand(cmd: string) {
   background: var(--nx-hover);
 }
 .bottom-item.is-active {
+  /* 激活态只改颜色/底色/描边，不跳字重，避免点击时标签宽度抖动 */
   color: var(--nx-accent-hover);
   background: var(--nx-accent-soft);
-  font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--nx-accent-200);
 }
 .bottom-item:focus-visible {

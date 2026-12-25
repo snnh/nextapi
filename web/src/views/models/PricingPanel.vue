@@ -1,5 +1,5 @@
 <template>
-  <div class="section-body" v-loading="pageLoading">
+  <div class="section-body" v-loading="pageLoading && !firstLoad">
     <div class="page-head pricing-page-head">
       <p class="page-desc pricing-desc">{{ pricingDesc }}</p>
     </div>
@@ -107,10 +107,20 @@
         </div>
 
         <el-card shadow="never" class="section-card">
-          <ErrorState v-if="rulesError" title="价格规则加载失败" :message="rulesError" @retry="loadRules" />
+          <div v-if="firstLoad" class="price-skeleton" aria-busy="true" aria-label="价格规则加载中">
+            <div v-for="i in 5" :key="i" class="price-skeleton-row">
+              <div class="price-skeleton-lines">
+                <SkeletonBlock width="42%" height="15" />
+                <SkeletonBlock width="28%" height="12" />
+              </div>
+              <SkeletonBlock width="18%" height="12" />
+              <SkeletonBlock width="64px" height="24" radius="8px" />
+            </div>
+          </div>
+          <ErrorState v-else-if="rulesError" title="价格规则加载失败" :message="rulesError" @retry="loadRules" />
           <template v-else>
           <!-- 卡片视图：按模型聚合，展开后可逐条查看/操作规则 -->
-          <div v-if="showCards" v-loading="rulesLoading" class="price-cards">
+          <div v-if="showCards" v-loading="rulesLoading" class="price-cards nx-list-cards">
             <EmptyState v-if="!pageGroups.length" :title="rulesEmptyText" :description="rulesEmptyDesc">
               <template #actions>
                 <el-button type="primary" :icon="Plus" @click="openModelPrice()">按模型定价</el-button>
@@ -118,7 +128,7 @@
               </template>
             </EmptyState>
 
-            <article v-for="row in pageGroups" :key="row.key" class="price-card">
+            <article v-for="row in pageGroups" :key="row.key" class="price-card nx-list-card">
               <div class="price-card-head">
                 <CopyText :text="row.model_id" :truncate="28" />
                 <button
@@ -202,7 +212,15 @@
             </article>
           </div>
 
-          <el-table v-else :data="pageGroups" :empty-text="rulesEmptyText" v-loading="rulesLoading" row-key="key" size="small">
+          <el-table v-else :data="pageGroups" v-loading="rulesLoading" row-key="key" size="small">
+            <template #empty>
+              <EmptyState :title="rulesEmptyText" :description="rulesEmptyDesc">
+                <template #actions>
+                  <el-button type="primary" :icon="Plus" @click="openModelPrice()">按模型定价</el-button>
+                  <el-button :icon="Setting" @click="openCreate">高级规则</el-button>
+                </template>
+              </EmptyState>
+            </template>
             <el-table-column type="expand">
               <template #default="{ row }">
                 <div class="rule-expand">
@@ -428,6 +446,7 @@
             屏幕较窄，已收起部分次要列；展开行可查看全部规则，不影响编辑定价。
           </div>
           <TablePager
+            v-if="filteredGroups.length"
             v-model:page="page"
             v-model:size="pageSize"
             :total="filteredGroups.length"
@@ -467,7 +486,14 @@
           </el-select>
           <ListViewToggle v-model="unpricedListView" />
           <div class="spacer" />
-          <el-button :icon="Refresh" :loading="unpricedLoading" @click="loadUnpriced">
+          <el-button
+            class="tool-icon"
+            :icon="Refresh"
+            :loading="unpricedLoading"
+            title="刷新"
+            aria-label="刷新"
+            @click="loadUnpriced"
+          >
             {{ isNarrow ? '' : '刷新' }}
           </el-button>
         </div>
@@ -486,7 +512,7 @@
               <article
                 v-for="row in pagedUnpriced"
                 :key="`${row.upstream_id}:${row.model_id}`"
-                class="unpriced-card"
+                class="unpriced-card nx-list-card"
               >
                 <div class="unpriced-card-head">
                   <CopyText :text="row.model_id" :truncate="28" />
@@ -734,6 +760,7 @@ import { confirmDanger } from '@/utils/confirm'
 import ContextBar, { type ContextBarItem } from '@/components/common/ContextBar.vue'
 import CopyText from '@/components/common/CopyText.vue'
 import TablePager from '@/components/common/TablePager.vue'
+import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
@@ -872,6 +899,8 @@ const rules = ref<RuleItem[]>([])
 const rulesLoading = ref(false)
 /** 规则列表加载失败信息（非空时表格空态改为失败提示 + 重试） */
 const rulesError = ref('')
+/** 首屏骨架：首次加载且尚无规则数据时使用，刷新已有数据仍走蒙层 */
+const firstLoad = computed(() => pageLoading.value && rules.value.length === 0 && !rulesError.value)
 const filterUpstream = ref('')
 // 模型名过滤词：客户端过滤（见 filteredGroups），并驱动「未定价 → 查看已有规则」跳转。
 const filterModel = ref('')
@@ -1663,17 +1692,6 @@ onMounted(async () => {
 }
 
 /* 手机：价格卡片 */
-.price-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.price-card {
-  padding: var(--nx-space-3) var(--nx-space-4);
-  border: 1px solid var(--nx-card-subtle-border);
-  border-radius: var(--nx-radius-md);
-  background: var(--nx-card-subtle-bg);
-}
 .price-card-head {
   display: flex;
   align-items: center;
@@ -1691,10 +1709,15 @@ onMounted(async () => {
   word-break: break-word;
 }
 .price-card-upstream {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
   margin-left: auto;
+  overflow: hidden;
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .price-card-prices {
   margin-top: 8px;
@@ -1719,11 +1742,13 @@ onMounted(async () => {
 .price-rules :deep(.el-collapse-item__header) {
   height: auto;
   min-height: 36px;
+  background: transparent;
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
 }
 .price-rules :deep(.el-collapse-item__wrap) {
   border-bottom: 0;
+  background: transparent;
 }
 .price-rule {
   padding: 8px 0;
@@ -1911,22 +1936,36 @@ onMounted(async () => {
     align-items: start;
   }
 }
+.price-skeleton {
+  display: flex;
+  flex-direction: column;
+}
+.price-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-4);
+  padding: 13px 4px;
+  border-bottom: 1px solid var(--nx-border-subtle);
+}
+.price-skeleton-lines {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
 .unpriced-body {
   min-height: 120px;
 }
 .unpriced-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
+  gap: var(--nx-space-3);
 }
 .unpriced-card {
   display: flex;
   flex-direction: column;
   gap: var(--nx-space-2);
-  padding: var(--nx-space-3) var(--nx-space-4);
-  border: 1px solid var(--nx-card-subtle-border);
-  border-radius: var(--nx-radius-md);
-  background: var(--nx-card-subtle-bg);
 }
 .unpriced-card-head {
   font-weight: 600;

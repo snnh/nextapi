@@ -77,6 +77,7 @@ function withTheme(option: EChartsOption): EChartsOption {
   const theme = readChartTheme()
   const tooltip = isPlainObject(option.tooltip) ? option.tooltip : {}
   const legend = isPlainObject(option.legend) ? option.legend : {}
+  const legendText = isPlainObject(legend.textStyle) ? legend.textStyle : {}
   const textStyle = isPlainObject(option.textStyle) ? option.textStyle : {}
   const themed: PlainObject = {
     ...option,
@@ -89,7 +90,7 @@ function withTheme(option: EChartsOption): EChartsOption {
       textStyle: { color: theme.tooltipText },
       ...tooltip,
     },
-    legend: { textStyle: { color: theme.axis }, ...legend },
+    legend: { ...legend, textStyle: { color: theme.axis, ...legendText } },
   }
   if (option.xAxis !== undefined) themed.xAxis = themeAxis(option.xAxis, theme)
   if (option.yAxis !== undefined) themed.yAxis = themeAxis(option.yAxis, theme)

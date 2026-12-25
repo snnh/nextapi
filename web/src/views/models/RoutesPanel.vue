@@ -1,5 +1,5 @@
 <template>
-  <div class="section-body" v-loading="pageLoading">
+  <div class="section-body" v-loading="pageLoading && !firstLoad">
     <div class="page-head routes-head">
       <p class="page-desc">{{ MODEL_TAB_COPY.routes.pageDesc }}</p>
       <div class="page-head-actions routes-head-actions">
@@ -82,9 +82,20 @@
         </div>
       </template>
 
+      <!-- 首次加载：骨架占位；已有数据后的刷新仍走外层 loading 蒙层 -->
+      <div v-if="firstLoad" class="route-skeleton" aria-busy="true" aria-label="模型路由加载中">
+        <div v-for="i in 5" :key="i" class="route-skeleton-row">
+          <div class="route-skeleton-lines">
+            <SkeletonBlock width="38%" height="15" />
+            <SkeletonBlock width="24%" height="12" />
+          </div>
+          <SkeletonBlock width="18%" height="12" />
+          <SkeletonBlock width="64px" height="24" radius="8px" />
+        </div>
+      </div>
       <!-- 加载失败：不展示空表格，给出重试入口 -->
       <ErrorState
-        v-if="listError"
+        v-else-if="listError"
         title="模型路由加载失败"
         :message="listError"
         @retry="loadData"
@@ -99,14 +110,14 @@
         </div>
 
         <!-- 手机：模型卡片，聚合上游、价格与健康度 -->
-        <div v-if="showCards" class="route-cards">
+        <div v-if="showCards" class="route-cards nx-list-cards">
           <EmptyState v-if="!filteredOverviewRows.length" :title="modelsEmptyTitle" :description="modelsEmptyText">
             <template #actions>
               <el-button v-if="hasOverviewFilter" @click="clearOverviewFilters">清空筛选</el-button>
               <el-button type="primary" :icon="Plus" @click="openCreateFromContext">新增路由</el-button>
             </template>
           </EmptyState>
-          <article v-for="row in pagedOverviewRows" :key="row.model" class="route-card">
+          <article v-for="row in pagedOverviewRows" :key="row.model" class="route-card nx-list-card">
             <div class="route-card-head">
               <CopyText :text="row.model" :truncate="26" />
               <el-tag v-if="row.wildcard" size="small" type="warning" effect="plain">通配</el-tag>
@@ -331,14 +342,14 @@
         </div>
 
         <!-- 手机：路由草稿卡片，保留启用、编辑与删除 -->
-        <div v-if="showCards" class="route-cards">
+        <div v-if="showCards" class="route-cards nx-list-cards">
           <EmptyState v-if="!filteredRoutes.length" :title="routesEmptyTitle" :description="routesEmptyDesc">
             <template #actions>
               <el-button v-if="hasRouteFilter" @click="clearRouteFilters">清空筛选</el-button>
               <el-button type="primary" :icon="Plus" @click="openCreateFromContext">新增路由</el-button>
             </template>
           </EmptyState>
-          <article v-for="row in pagedRoutes" :key="rowKey(row)" class="route-card">
+          <article v-for="row in pagedRoutes" :key="rowKey(row)" class="route-card nx-list-card">
             <div class="route-card-head">
               <CopyText :text="row.model_pattern" :truncate="24" />
               <el-tag v-if="row.managed_by === 'auto'" size="small" type="primary" effect="plain">自动</el-tag>
@@ -725,6 +736,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ListViewToggle from '@/components/common/ListViewToggle.vue'
 import TablePager from '@/components/common/TablePager.vue'
+import SkeletonBlock from '@/components/common/SkeletonBlock.vue'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useListView } from '@/composables/useListView'
@@ -767,6 +779,8 @@ const aliases = ref<ModelAliasRow[]>([])
 const serverCommit = ref<RouteOut[]>([])
 /** 本地草稿（可编辑工作副本） */
 const drafts = ref<RouteRow[]>([])
+/** 首屏骨架：首次加载且尚无路由草稿时使用 */
+const firstLoad = computed(() => pageLoading.value && drafts.value.length === 0 && !listError.value)
 
 /** 窄屏/平板：隐藏次要列；≤900 再隐藏价格列，保证 801–1280 不横向滚动 */
 const { isMobile: isNarrow, isCompact, isTablet, isDense } = useBreakpoint()
@@ -1783,16 +1797,23 @@ function computeDiff(): { added: number; modified: number; deleted: number } {
 }
 
 /* 手机：路由 / 模型卡片 */
-.route-cards {
+.route-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
-.route-card {
-  padding: var(--nx-space-3) var(--nx-space-4);
-  border: 1px solid var(--nx-card-subtle-border);
-  border-radius: var(--nx-radius-md);
-  background: var(--nx-card-subtle-bg);
+.route-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--nx-space-4);
+  padding: 13px 4px;
+  border-bottom: 1px solid var(--nx-border-subtle);
+}
+.route-skeleton-lines {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
 }
 .route-card-head {
   display: flex;

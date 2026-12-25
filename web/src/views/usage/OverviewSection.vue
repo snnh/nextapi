@@ -104,6 +104,13 @@
           </EmptyState>
         </div>
         <div class="hint metric-note">
+          <span class="metric-updated">
+            <template v-if="lastLoadedAt">
+              {{ granularityHint }} · 更新于
+              <span :title="fmtTime(lastLoadedAt)">{{ fmtLogTime(lastLoadedAt) }}</span>{{ ' · ' }}
+            </template>
+            <template v-else>{{ granularityHint }}{{ ' · ' }}</template>
+          </span>
           Token = 输入 + 输出 + 缓存读 + 缓存写；命中率只统计输入侧。
           <template v-if="axisThinned">
             · 当前 {{ bucketCount }} 个数据点，横轴标签已自动稀疏显示，数值在明细表与 CSV 中完整保留。
@@ -125,13 +132,13 @@
           <el-table-column v-if="!isMobile && !isCompact" label="时间" :width="splitLayout ? 116 : 140">
             <template #default="{ row }">{{ row.bucketText }}</template>
           </el-table-column>
-          <el-table-column label="维度" :min-width="isMobile ? 118 : isCompact ? 126 : 140" show-overflow-tooltip>
+          <el-table-column label="维度" :min-width="isMobile ? 104 : isCompact ? 126 : 140" show-overflow-tooltip>
             <template #default="{ row }">
               <span>{{ row.dimLabel }}</span>
               <span v-if="isMobile || isCompact" class="hint dim-time">{{ row.bucketText }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="请求数" :width="splitLayout ? 84 : isMobile ? 68 : isCompact ? 78 : 104" align="right">
+          <el-table-column label="请求数" :width="splitLayout ? 84 : isMobile ? 60 : isCompact ? 78 : 104" align="right">
             <template #default="{ row }">{{ fmtInt(row.requests) }}</template>
           </el-table-column>
           <el-table-column v-if="!isTablet" label="错误" :width="splitLayout ? 68 : 88" align="right">
@@ -146,7 +153,7 @@
           <el-table-column v-if="!isTablet" label="命中率" :width="splitLayout ? 80 : 96" align="right">
             <template #default="{ row }">{{ fmtPctOrNull(hitRateOf(row)) }}</template>
           </el-table-column>
-          <el-table-column label="成本" :width="isMobile ? 84 : isCompact ? 108 : 128" align="right">
+          <el-table-column label="成本" :width="isMobile ? 76 : isCompact ? 108 : 128" align="right">
             <template #default="{ row }">{{ fmtMoney(row.cost_display) }}</template>
           </el-table-column>
         </el-table>
@@ -952,7 +959,8 @@ const chartOption = computed<EChartsOption>(() => {
   void themeResolved.value
   void accentColor.value
   // 指标语义色：与统计卡同一份 token（--nx-chart-metric-*），同一指标全局同色
-  const metricColor = readChartTheme().metric
+  const chartTheme = readChartTheme()
+  const metricColor = chartTheme.metric
 
   // 单指标语义：每个 metric 只画自身序列；单轴即可，双轴仅未来出现双单位序列时才引入。
   const axisLabel = {
@@ -1067,8 +1075,21 @@ const chartOption = computed<EChartsOption>(() => {
     legend: {
       type: 'scroll',
       data: topDims.map((d) => d.label),
-      formatter: (name: string) => truncateLabel(name, 20),
+      formatter: (name: string) => truncateLabel(name, isMobile.value ? 14 : 20),
       top: 8,
+      left: isMobile.value ? 0 : 'center',
+      right: isMobile.value ? 0 : undefined,
+      itemWidth: isMobile.value ? 12 : 25,
+      itemHeight: isMobile.value ? 8 : 14,
+      itemGap: isMobile.value ? 8 : 10,
+      textStyle: {
+        color: chartTheme.axis,
+        fontSize: isMobile.value ? 11 : 12,
+      },
+      pageIconColor: chartTheme.palette[0],
+      pageIconInactiveColor: chartTheme.split,
+      pageIconSize: 12,
+      pageTextStyle: { color: chartTheme.axis, fontSize: 10 },
     },
     grid,
     xAxis: {
@@ -1268,6 +1289,14 @@ defineExpose({ refresh: loadData })
   margin-top: var(--nx-space-3);
   overflow-wrap: anywhere;
 }
+.metric-updated {
+  display: none;
+}
+@media (max-width: 839px) {
+  .metric-updated {
+    display: inline;
+  }
+}
 
 
 
@@ -1440,10 +1469,20 @@ defineExpose({ refresh: loadData })
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--nx-space-2);
   margin-top: var(--nx-space-2);
   padding-top: var(--nx-space-2);
   border-top: 1px solid var(--nx-border-subtle);
+}
+@media (max-width: 599px) {
+  .table-foot .hint:last-child {
+    flex-basis: 100%;
+  }
+  .stats-split :deep(.el-table__cell .cell) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
 }
 
 /* 指标切换：窄屏允许换行，避免最后一个指标被裁掉 */

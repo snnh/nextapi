@@ -150,18 +150,25 @@ async function copyFailed() {
 }
 
 .report-stats {
-  display: flex;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--nx-space-2);
   margin-bottom: 8px;
 }
 .stat {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: var(--nx-space-2) var(--nx-space-4);
+  min-width: 0;
+  padding: var(--nx-space-2) var(--nx-space-3);
   border: 1px solid var(--nx-card-subtle-border);
   border-radius: var(--nx-radius-md);
   background: var(--nx-card-subtle-bg);
+}
+@media (max-width: 599px) {
+  .report-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .stat-num {
   font-size: var(--nx-font-stat);

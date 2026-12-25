@@ -143,6 +143,26 @@ html {
   background: var(--nx-card-subtle-bg);
 }
 
+/* 窄屏列表卡片统一配方：浅底内层卡同款（无阴影、md 圆角、space-3 间距） */
+.nx-list-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nx-space-3);
+  min-height: 80px;
+}
+.nx-list-card {
+  min-width: 0;
+  padding: var(--nx-space-3) var(--nx-space-4);
+  border: 1px solid var(--nx-card-subtle-border);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-subtle-bg);
+}
+@media (max-width: 599px) {
+  .nx-list-card {
+    padding: var(--nx-space-3);
+  }
+}
+
 /* 通用页签配方：PageTabs 与页面自定义页签共用（全宽分段导航） */
 .nx-tabs {
   display: flex;
@@ -629,9 +649,11 @@ html {
     margin-left: 0 !important;
   }
 }
-.el-dialog.long-form .el-dialog__body {
-  max-height: calc(100vh - 220px);
-  overflow-y: auto;
+@media (min-width: 840px) {
+  .el-dialog.long-form .el-dialog__body {
+    max-height: calc(100vh - 220px);
+    overflow-y: auto;
+  }
 }
 
 .el-card__header {

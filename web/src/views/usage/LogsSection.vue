@@ -69,6 +69,7 @@
         <template #reference>
           <el-button :icon="Filter" :title="`已启用 ${activeLogFilterCount} 条筛选`">
             {{ isMobile ? '筛选' : '日志条件' }}
+            <span v-if="isMobile && activeLogFilterCount" class="filter-count">{{ activeLogFilterCount }}</span>
           </el-button>
         </template>
         <div class="quick-more">
@@ -189,7 +190,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="模型" :min-width="isMobile ? 150 : 160">
+        <el-table-column label="模型" :min-width="isMobile ? 118 : 160">
           <template #default="{ row }">
             <div class="model-cell">
               <span class="model-main" :title="row.model || '-'">{{ row.model || '-' }}</span>
@@ -234,7 +235,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" :width="isMobile ? 92 : 118" align="center">
+        <el-table-column label="状态" :width="isMobile ? 72 : 118" align="center">
           <template #default="{ row }">
             <div class="status-cell">
               <el-tooltip :disabled="!row.error" :content="row.error || ''" placement="top">
@@ -281,7 +282,7 @@
             <span v-else class="hint">未计价</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="isMobile ? 56 : 60" :fixed="isMobile ? false : 'right'">
+        <el-table-column label="操作" :width="isMobile ? 54 : 60" :fixed="isMobile ? false : 'right'">
           <template #default="{ row }">
             <el-button
               size="small"
@@ -297,7 +298,7 @@
       </el-table>
 
       <!-- 卡片视图：窄屏默认；宽屏也可切换为卡片，错误与 Token 信息更集中 -->
-      <div v-else v-loading="loading && displayRows.length > 0" class="log-cards">
+      <div v-else v-loading="loading && displayRows.length > 0" class="log-cards nx-list-cards">
         <div v-if="firstLoad" class="log-skeleton" aria-busy="true" aria-label="日志加载中">
           <div v-for="i in 4" :key="i" class="log-skeleton-card">
             <SkeletonBlock width="56%" height="13" />
@@ -312,17 +313,12 @@
             <el-button v-if="activeLogFilterCount > 0" @click="resetAllFilters">清空筛选</el-button>
           </template>
         </EmptyState>
-        <!-- 整卡可点：同时提供键盘可达（tabindex + role="button"），Enter/Space 打开详情 -->
+        <!-- 卡片点击可打开详情；键盘入口由卡片内的「详情」按钮承担，避免嵌套按钮语义 -->
         <article
           v-for="row in displayRows"
           :key="row.request_id"
-          class="log-card"
-          role="button"
-          tabindex="0"
-          :aria-label="`查看请求 ${row.request_id} 详情，模型 ${row.model || '未知'}，状态 ${row.status}`"
+          class="log-card nx-list-card"
           @click="openDetail(row)"
-          @keydown.enter="openDetailByKey($event, row)"
-          @keydown.space="openDetailByKey($event, row)"
         >
           <div class="log-card-head">
             <el-tag effect="plain" :type="statusType(row.status)" size="small">{{ row.status }}</el-tag>
@@ -381,7 +377,7 @@
           <span v-else class="hint">没有更多了</span>
         </div>
         <TablePager
-          v-else
+          v-else-if="displayRows.length"
           v-model:page="currentPage"
           v-model:size="pageSize"
           :total="total"
@@ -1070,18 +1066,6 @@ function openDetail(row: LogItem) {
   fetchDetail()
 }
 
-/**
- * 卡片键盘激活：Enter / Space 打开详情。
- * 只响应落在卡片自身的按键（event.target === currentTarget），
- * 卡片内的「详情」按钮等自有交互不会因为冒泡被重复触发。
- */
-function openDetailByKey(e: KeyboardEvent, row: LogItem) {
-  // 仅处理卡片自身获得焦点时的 Enter/Space：内部按钮/链接按键不能被 preventDefault 拦掉
-  if (e.target !== e.currentTarget) return
-  e.preventDefault()
-  openDetail(row)
-}
-
 function retryDetail() {
   fetchDetail()
 }
@@ -1245,8 +1229,9 @@ defineExpose({ refresh })
   align-items: center;
   gap: var(--nx-space-2);
   flex-wrap: wrap;
-  padding: var(--nx-space-2) 0;
-  margin-bottom: var(--nx-space-3);
+  /* 吸顶条铺满内容区：负边距抵消 .page 左右 padding，避免内容从两侧缝隙穿过 */
+  margin: 0 calc(var(--nx-page-pad) * -1) var(--nx-space-3);
+  padding: var(--nx-space-2) var(--nx-page-pad);
   background: var(--nx-canvas);
   border-bottom: 1px solid var(--nx-border-subtle);
 }
@@ -1311,7 +1296,7 @@ defineExpose({ refresh })
     flex-wrap: nowrap;
     gap: var(--nx-space-2);
     /* 按钮已是 40px 触控高度，纵向留 4px 即可保持吸顶条总高不涨 */
-    padding: var(--nx-space-1) 0;
+    padding: var(--nx-space-1) var(--nx-page-pad);
   }
   .log-quick-filters .el-button {
     flex: none;
@@ -1324,6 +1309,10 @@ defineExpose({ refresh })
     width: var(--nx-touch);
     height: var(--nx-touch);
     min-height: var(--nx-touch);
+  }
+  .log-table :deep(.el-table__cell .cell) {
+    padding-left: 8px;
+    padding-right: 8px;
   }
   /* 摘要已说明当前条件，标签让位给操作按钮（320px 下不再挤掉按钮） */
   .quick-label {
@@ -1406,20 +1395,9 @@ defineExpose({ refresh })
   white-space: normal;
 }
 
-/* 移动端日志卡片 */
-.log-cards {
-  display: flex;
-  flex-direction: column;
-  gap: var(--nx-space-2);
-  min-height: 80px;
-}
-/* 日志卡片：与全站内容卡同一配方（1px 边框 + 极轻阴影 + 16px 圆角） */
+/* 移动端日志卡片：基础配方来自全局 .nx-list-card */
 .log-card {
-  padding: var(--nx-space-3);
-  border: 1px solid var(--nx-card-border);
-  border-radius: var(--nx-radius-lg);
-  background: var(--nx-card-bg);
-  box-shadow: var(--nx-card-shadow);
+  cursor: pointer;
 }
 .log-card-head,
 .log-card-meta,

@@ -91,7 +91,7 @@
       />
 
       <!-- 卡片视图：窄屏默认；宽屏也可手动切换为卡片，便于一眼看到状态、凭证与额度。 -->
-      <div v-else-if="showCards" class="up-cards">
+      <div v-else-if="showCards" class="up-cards nx-list-cards">
         <EmptyState
           v-if="!filteredUpstreams.length && hasFilter"
           title="没有匹配的上游"
@@ -114,7 +114,7 @@
           </template>
         </EmptyState>
 
-        <article v-for="row in pagedUpstreams" :key="row.id" class="up-card">
+        <article v-for="row in pagedUpstreams" :key="row.id" class="up-card nx-list-card">
           <div class="up-card-head">
             <div class="up-card-name">{{ row.name || '(未命名)' }}</div>
             <el-switch
@@ -1170,17 +1170,6 @@ function closeRevealSecret() {
 }
 
 /* 手机卡片：状态、凭证与额度不再塞进表格列 */
-.up-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.up-card {
-  padding: var(--nx-space-3) var(--nx-space-4);
-  border: 1px solid var(--nx-card-subtle-border);
-  border-radius: var(--nx-radius-md);
-  background: var(--nx-card-subtle-bg);
-}
 .up-card-head {
   display: flex;
   align-items: center;
@@ -1310,13 +1299,6 @@ function closeRevealSecret() {
 }
 
 @media (max-width: 599px) {
-  /* 手机卡片头收紧：减少上半区留白，让数据区更早出现 */
-  .section-body :deep(.el-card__header) {
-    padding: var(--nx-space-3) var(--nx-space-4);
-  }
-  .up-cards {
-    gap: var(--nx-space-2);
-  }
 }
 .quota-summary {
   display: inline-block;

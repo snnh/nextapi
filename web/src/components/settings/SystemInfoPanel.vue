@@ -116,7 +116,7 @@
       </el-descriptions>
       <template v-if="status?.recent_errors.length">
         <el-divider content-position="left">最近错误</el-divider>
-        <el-table :data="status.recent_errors" size="small">
+        <el-table v-if="!isMobile" :data="status.recent_errors" size="small">
           <el-table-column label="时间" width="170">
             <template #default="{ row }">{{ fmtTime(row.ts) }}</template>
           </el-table-column>
@@ -124,6 +124,16 @@
           <el-table-column prop="status" label="状态码" width="80" align="center" />
           <el-table-column prop="error" label="错误摘要" min-width="240" show-overflow-tooltip />
         </el-table>
+        <div v-else class="error-cards nx-list-cards">
+          <article v-for="(row, i) in status.recent_errors" :key="`${row.ts}-${i}`" class="error-card nx-list-card">
+            <div class="error-card-head">
+              <span class="mono">{{ fmtTime(row.ts) }}</span>
+              <el-tag effect="plain" size="small">{{ row.status }}</el-tag>
+            </div>
+            <div class="error-card-model mono">{{ row.model || '-' }}</div>
+            <div class="error-card-msg">{{ row.error }}</div>
+          </article>
+        </div>
       </template>
     </el-card>
 
@@ -429,4 +439,30 @@ onMounted(() => {
 .import-upload {
   margin-top: var(--nx-space-3);
 }
+/* 手机：最近错误改卡片列表，避免固定列宽导致横向滚动 */
+.error-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.error-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+}
+.error-card-model {
+  overflow-wrap: anywhere;
+  color: var(--nx-text-2);
+  font-size: var(--nx-font-small);
+}
+.error-card-msg {
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 </style>

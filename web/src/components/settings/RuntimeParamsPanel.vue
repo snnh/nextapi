@@ -1358,18 +1358,18 @@ html[data-density='relaxed'] .setting-row {
 }
 /* 手机：保存条固定在底部导航上方，内容区留出可滚动空间 */
 @media (max-width: 599px) {
-  /* 内容区底部留出固定保存条的高度 */
+  /* 内容区底部预留保存条高度（含保存条换行成两行的余量），避免最后一项被遮住 */
   .runtime-panel {
-    padding-bottom: calc(var(--nx-touch) + var(--nx-space-6));
+    padding-bottom: calc(var(--nx-touch) * 2 + var(--nx-space-4));
   }
-  /* 保存条固定在底部导航上方 */
+  /* 保存条固定在底部导航上方：遵守左右安全区，并与页边距基线对齐 */
   .savebar {
     position: fixed;
-    right: 0;
+    right: var(--nx-safe-right);
     bottom: calc(var(--nx-navbar-h) + var(--nx-safe-bottom));
-    left: 0;
+    left: var(--nx-safe-left);
     margin: 0;
-    padding: var(--nx-space-2) var(--nx-space-3);
+    padding: var(--nx-space-2) var(--nx-page-pad) calc(var(--nx-space-2) + var(--nx-safe-bottom));
     z-index: 5;
   }
 }

@@ -273,7 +273,7 @@
 
         <section v-else class="keys-surface keys-list">
           <el-table :data="pagedKeys" size="small" row-key="id" class="keys-table">
-            <el-table-column width="44" align="center" class-name="keys-select-col">
+            <el-table-column :width="isNarrow ? 40 : 44" align="center" class-name="keys-select-col">
               <template #header>
                 <el-checkbox
                   :model-value="pageAllSelected"
@@ -290,7 +290,7 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="密钥" :min-width="isNarrow ? 136 : 220">
+            <el-table-column label="密钥" :min-width="isNarrow ? 120 : 220">
               <template #default="{ row }">
                 <div class="keys-table-name">
                   <strong :title="rowName(row)">{{ rowName(row) }}</strong>
@@ -346,7 +346,7 @@
                 >{{ row.expires_at ? shortTime(row.expires_at) : '永不过期' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="启用" :width="isNarrow ? 56 : 76" align="center">
+            <el-table-column label="启用" :width="isNarrow ? 52 : 76" align="center">
               <template #default="{ row }">
                 <el-switch
                   v-model="row.enabled"
@@ -356,16 +356,19 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="操作" :width="isNarrow ? 76 : 154" align="right">
+            <el-table-column label="操作" :width="isNarrow ? 56 : 154" align="right">
               <template #default="{ row }">
                 <el-dropdown
                   v-if="isNarrow"
                   trigger="click"
                   @command="(c: string) => onRowAction(c, row)"
                 >
-                  <el-button size="small" :aria-label="`密钥操作：${rowName(row)}`">
-                    操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
-                  </el-button>
+                  <el-button
+                    size="small"
+                    :icon="MoreFilled"
+                    :aria-label="`密钥操作：${rowName(row)}`"
+                    :title="`密钥操作：${rowName(row)}`"
+                  />
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="edit">编辑</el-dropdown-item>
@@ -409,14 +412,12 @@
           </el-table>
         </section>
 
-        <div class="keys-pager">
-          <TablePager
-            v-model:page="currentPage"
-            v-model:size="pageSize"
-            :total="filteredKeys.length"
-            :page-sizes="[10, 20, 50]"
-          />
-        </div>
+        <TablePager
+          v-model:page="currentPage"
+          v-model:size="pageSize"
+          :total="filteredKeys.length"
+          :page-sizes="[10, 20, 50]"
+        />
       </template>
     </template>
 
@@ -681,7 +682,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { ArrowDown, CircleCheck, CircleClose, Clock, CopyDocument, Key, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, CircleCheck, CircleClose, Clock, CopyDocument, Key, MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { keyApi } from '@/api'
 import { errMsg } from '@/api/http'
@@ -1533,16 +1534,11 @@ function gotoModels() {
   background: var(--nx-card-bg);
   box-shadow: var(--nx-card-shadow);
 }
-.keys-empty {
-  padding: var(--nx-space-6) var(--nx-space-4);
-}
+.keys-empty,
 .keys-error {
-  padding: var(--nx-space-5) var(--nx-space-4);
+  /* 外层 .keys-surface 已提供卡片内边距，空态/错误态内部组件自带留白 */
+  padding: 0;
 }
-.keys-pager {
-  margin-top: var(--nx-space-4);
-}
-
 /* ---------- 列表视图 ---------- */
 .keys-list {
   padding: var(--nx-space-1) var(--nx-space-3);
@@ -2115,6 +2111,11 @@ function gotoModels() {
   .keys-table :deep(td.el-table__cell) {
     padding: 9px 0;
   }
+  /* 320px 下四列合计 268px，收紧单元格左右内边距避免内部横向滚动 */
+  .keys-table :deep(.el-table__cell .cell) {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
   .keys-table-name strong {
     max-width: 120px;
   }
@@ -2136,7 +2137,11 @@ function gotoModels() {
     padding: var(--nx-space-3);
   }
   .key-metric__value {
+    overflow: visible;
     font-size: var(--nx-font-small);
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .key-card__foot {
     align-items: flex-start;
@@ -2162,6 +2167,32 @@ function gotoModels() {
     max-width: none;
   }
 }
+.keys-bulk-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nx-space-3);
+  margin-bottom: var(--nx-space-3);
+  padding: var(--nx-space-2) var(--nx-space-3);
+  border: 1px solid var(--nx-accent-200);
+  border-radius: var(--nx-radius-md);
+  background: var(--nx-card-bg);
+  box-shadow: var(--nx-card-shadow);
+}
+.keys-bulk-bar .spacer {
+  flex: 1;
+}
+.key-card__select {
+  flex: none;
+  height: var(--nx-touch);
+  margin-right: calc(-1 * var(--nx-space-1));
+}
+/* 勾选列由表格内部渲染，必须从 .keys-table 作用域向下穿透才能命中 */
+.keys-table :deep(.keys-select-col .cell) {
+  padding-left: 0;
+  padding-right: 0;
+}
+
 </style>
 
 <!-- 弹窗外壳被 teleport 到 body，scoped 选择器命中不到，单独用全局样式约束 -->
@@ -2200,29 +2231,5 @@ function gotoModels() {
   .keys-dialog .el-dialog__body {
     padding: var(--nx-space-3);
   }
-}
-.keys-bulk-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--nx-space-3);
-  margin-bottom: var(--nx-space-3);
-  padding: var(--nx-space-2) var(--nx-space-3);
-  border: 1px solid var(--nx-accent-200);
-  border-radius: var(--nx-radius-md);
-  background: var(--nx-card-bg);
-  box-shadow: var(--nx-card-shadow);
-}
-.keys-bulk-bar .spacer {
-  flex: 1;
-}
-.key-card__select {
-  flex: none;
-  height: var(--nx-touch);
-  margin-right: calc(-1 * var(--nx-space-1));
-}
-.keys-select-col :deep(.cell) {
-  padding-left: 0;
-  padding-right: 0;
 }
 </style>

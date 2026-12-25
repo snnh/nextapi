@@ -297,8 +297,9 @@ onMounted(() => {
   position: sticky;
   top: 0;
   z-index: 5;
-  margin: calc(var(--nx-space-2) * -1) 0 var(--nx-space-2);
-  padding: var(--nx-space-2) 0;
+  /* 吸顶条铺满内容区：负边距抵消 .page 左右 padding，避免内容从两侧缝隙穿过 */
+  margin: calc(var(--nx-space-2) * -1) calc(var(--nx-page-pad) * -1) var(--nx-space-2);
+  padding: var(--nx-space-2) var(--nx-page-pad);
   background: var(--nx-canvas);
 }
 
@@ -325,7 +326,7 @@ onMounted(() => {
   }
   .models-nav {
     margin-top: 0;
-    padding: var(--nx-space-1) 0 var(--nx-space-2);
+    padding: var(--nx-space-1) var(--nx-page-pad) var(--nx-space-2);
   }
   .models-page :deep(.page-head) {
     margin-bottom: var(--nx-space-3);
@@ -339,8 +340,8 @@ onMounted(() => {
     padding-top: var(--nx-space-2);
   }
   .models-page .models-nav {
-    margin: 0 0 var(--nx-space-2);
-    padding: 0;
+    margin: 0 calc(var(--nx-page-pad) * -1) var(--nx-space-2);
+    padding: 0 var(--nx-page-pad);
   }
   .models-page :deep(.page-head) {
     margin-bottom: var(--nx-space-2);

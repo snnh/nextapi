@@ -74,6 +74,11 @@ defineSlots<{ default?: () => unknown }>()
     min-width: 40px;
     min-height: 40px;
   }
+  /* 带文字标签的说明触发器同样保证 40px 触控高度 */
+  .help-tip:not(.is-icon) {
+    min-height: var(--nx-touch);
+    padding-block: 8px;
+  }
 }
 .help-tip:hover .help-tip-icon {
   color: var(--nx-accent);

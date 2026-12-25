@@ -68,13 +68,13 @@
       />
       <template v-else>
       <!-- 卡片视图：窄屏默认；宽屏可切换为卡片，别名与目标模型更易扫读 -->
-      <div v-if="showCards" class="alias-cards">
+      <div v-if="showCards" class="alias-cards nx-list-cards">
         <EmptyState v-if="!pagedItems.length" :title="emptyTitle" :description="emptyText">
           <template #actions>
             <el-button type="primary" :icon="Plus" @click="openCreate()">新建别名</el-button>
           </template>
         </EmptyState>
-        <article v-for="row in pagedItems" :key="row.id" class="alias-card">
+        <article v-for="row in pagedItems" :key="row.id" class="alias-card nx-list-card">
           <div class="alias-card-head">
             <CopyText :text="row.alias" :truncate="20" />
             <el-switch
@@ -195,6 +195,7 @@
         </el-table-column>
       </el-table>
       <TablePager
+        v-if="filteredItems.length"
         v-model:page="currentPage"
         v-model:size="pageSize"
         :total="filteredItems.length"
@@ -730,18 +731,6 @@ onMounted(load)
   gap: 6px;
 }
 
-/* 窄屏折到别名下方的实际模型名 */
-.alias-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.alias-card {
-  padding: var(--nx-space-3) var(--nx-space-4);
-  border: 1px solid var(--nx-card-subtle-border);
-  border-radius: var(--nx-radius-md);
-  background: var(--nx-card-subtle-bg);
-}
 .alias-card-head {
   display: flex;
   align-items: center;

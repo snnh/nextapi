@@ -266,7 +266,8 @@ async function handleLogin() {
 @media (max-width: 599px) {
   /* 手机：内容顶部对齐，软键盘弹出时不会把表单居中裁掉 */
   .login-page {
-    padding: var(--nx-page-pad);
+    /* 顶部留出主题切换按钮高度，避免按钮压住卡片右上角 */
+    padding: calc(var(--nx-touch) + var(--nx-space-4)) var(--nx-page-pad) var(--nx-page-pad);
     align-items: flex-start;
   }
   .login-theme {

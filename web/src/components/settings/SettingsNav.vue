@@ -1,6 +1,7 @@
 <template>
   <nav class="settings-nav" :class="{ 'is-wide': isWide }" aria-label="设置分类">
     <section v-for="g in groups" :key="g.id" class="set-group">
+      <div v-if="!isWide && g.id" class="set-group-title">{{ groupLabel(g.id) }}</div>
       <div class="set-group-list">
         <button
           v-for="it in g.items"
@@ -60,6 +61,15 @@ const emit = defineEmits<{
 
 const { isWide } = useBreakpoint()
 
+const GROUP_LABELS: Record<string, string> = {
+  config: '基础配置',
+  ops: '运维',
+  system: '系统',
+}
+function groupLabel(id: string): string {
+  return GROUP_LABELS[id] ?? id
+}
+
 const groups = computed(() => {
   const out: { id: string; items: SettingsNavItem[] }[] = []
   for (const it of props.items) {
@@ -82,6 +92,15 @@ const groups = computed(() => {
 
 .set-group {
   min-width: 0;
+}
+
+.set-group-title {
+  margin: 0 0 var(--nx-space-2);
+  padding-inline: var(--nx-space-1);
+  color: var(--nx-text-3);
+  font-size: var(--nx-font-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 /* 分类列表 = 内容卡：1px 边界 + 极轻投影 + 16px 圆角 */
@@ -225,13 +244,17 @@ const groups = computed(() => {
   color: var(--nx-danger);
   background: transparent;
 }
+.set-status.tone-neutral {
+  color: var(--nx-text-3);
+  background: transparent;
+}
 .set-status.tone-neutral::before {
   display: none;
 }
 
 .set-arrow {
   flex: none;
-  color: var(--nx-text-disabled);
+  color: var(--nx-text-3);
   font-size: var(--nx-font-title);
 }
 
