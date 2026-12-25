@@ -235,15 +235,23 @@ onMounted(() => {
     align-items: center;
     gap: var(--nx-space-2);
   }
-  .filter-row-time > .filter-preset,
-  .filter-row-time > .filter-range {
+  .filter-row-time > .filter-preset {
+    grid-column: 1;
+    grid-row: 1;
     width: 100%;
     max-width: none;
   }
-  .filter-row-time > .filter-range {
+  /* Element 的日期选择器根节点不带 scoped 属性，需用 :deep 覆盖其固定 400px 宽度 */
+  .filter-row-time > :deep(.filter-range) {
     grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
   }
   .filter-mobile-actions {
+    grid-column: 2;
+    grid-row: 1;
     display: flex;
     align-items: center;
     gap: var(--nx-space-1);

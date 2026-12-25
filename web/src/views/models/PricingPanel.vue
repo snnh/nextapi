@@ -1677,10 +1677,21 @@ onMounted(async () => {
 .price-card-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
 }
+.price-card-head :deep(.copy-text) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.price-card-head :deep(.copy-text-value) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .price-card-upstream {
+  flex: 0 0 auto;
   margin-left: auto;
   color: var(--nx-text-3);
   font-size: var(--nx-font-caption);
@@ -1817,6 +1828,10 @@ onMounted(async () => {
 }
 
 @media (max-width: 839px) {
+  /* 手机：与 .toolbar 的 stretch 解耦，行内按钮与视图切换控件垂直居中对齐 */
+  .pricing-toolbar {
+    align-items: center;
+  }
   .pricing-page-head {
     display: none;
   }
@@ -1852,6 +1867,21 @@ onMounted(async () => {
   .pricing-toolbar > .mobile-more-actions :deep(.el-button) {
     width: 40px;
     padding: 0;
+  }
+}
+
+@media (max-width: 359px) {
+  /* 超窄屏：主操作独占一行，避免「更多」被挤到下一行落单 */
+  .pricing-toolbar > .mobile-more-actions {
+    order: 4;
+    margin-left: auto;
+  }
+  .pricing-toolbar > .primary-action {
+    order: 5;
+    flex: 1 1 100%;
+  }
+  .pricing-toolbar > :deep(.view-toggle) {
+    margin-left: 0;
   }
 }
 

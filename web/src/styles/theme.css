@@ -965,6 +965,10 @@ html.dark .el-card {
 .el-button.is-text {
   height: auto;
 }
+/* 仅图标按钮（窄屏隐藏文字时留下空 span）不要保留 icon 与文字之间的间距，保证图标居中 */
+.el-button > .el-icon + span:empty {
+  margin-left: 0;
+}
 .el-button.is-circle {
   width: var(--el-component-size);
 }

@@ -943,7 +943,7 @@ function axisTooltip(params: unknown): string {
 const grid = { left: 10, right: 24, top: 40, bottom: 10, containLabel: true }
 
 /** tooltip 外形统一（圆角 10、内边距 8/12）；配色由 EChart 统一注入主题色 */
-const TOOLTIP_BASE = { trigger: 'axis' as const, borderRadius: 10, padding: [8, 12] }
+const TOOLTIP_BASE = { trigger: 'axis' as const, borderRadius: 10, padding: [8, 12], confine: true }
 
 const chartOption = computed<EChartsOption>(() => {
   const pts = sortedPoints.value
@@ -1077,7 +1077,8 @@ const chartOption = computed<EChartsOption>(() => {
       data: dimLabels,
       axisLabel: xAxisLabelOf(dimLabels.length),
     },
-    yAxis: { type: 'value', name: metricName.value, axisLabel, ...yRange },
+    // 手机端图例占据顶部空间，隐藏纵轴名避免与图例重叠（指标选择器已标明当前指标）
+    yAxis: { type: 'value', name: isMobile.value ? undefined : metricName.value, axisLabel, ...yRange },
     series,
   }
 })
@@ -1265,6 +1266,7 @@ defineExpose({ refresh: loadData })
 
 .metric-note {
   margin-top: var(--nx-space-3);
+  overflow-wrap: anywhere;
 }
 
 
